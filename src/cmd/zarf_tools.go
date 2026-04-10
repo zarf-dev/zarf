@@ -5,6 +5,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -626,7 +627,7 @@ func newGenKeyCommand() *cobra.Command {
 	return cmd
 }
 
-func (o *genKeyOptions) validatePassword(bs []byte) error {
+func validatePassword(bs []byte) error {
 	for _, b := range bs {
 		if b < 32 || b > 126 {
 			return fmt.Errorf("invalid character (ascii code 0x%02X) in password", b)
@@ -640,7 +641,6 @@ func (o *genKeyOptions) run(cmd *cobra.Command, _ []string) error {
 	pubKeyFileName := "cosign.pub"
 
 	err := o.genKey(prvKeyFileName, pubKeyFileName)
-
 	if err != nil {
 		return err
 	}
@@ -655,8 +655,6 @@ func (o *genKeyOptions) run(cmd *cobra.Command, _ []string) error {
 func (o *genKeyOptions) genKey(prvKeyFileName, pubKeyFileName string) error {
 	var password []byte
 	var err error
-	var passwordFunc func(bool) ([]byte, error)
-	// Utility function to prompt the user for the password to the private key
 
 	if o.interactive {
 		var tmpPassword string
@@ -689,25 +687,27 @@ func (o *genKeyOptions) genKey(prvKeyFileName, pubKeyFileName string) error {
 		if err != nil {
 			return err
 		}
-		if len(password) == 0 {
-			return fmt.Errorf("empty password disallowed when using --password-stdin")
-		}
 	} else {
 		password = []byte(o.password)
 	}
 
-	passwordFunc = func(bool) ([]byte, error) {
-		err = o.validatePassword(password)
-		if err != nil {
-			return nil, err
-		}
-		return password, nil
+	fmt.Printf("Before trim: % x\n", password)
+
+	password = bytes.TrimFunc(password, func(r rune) bool {
+        return r < 32 || r > 126
+	})
+
+	passwordProvided := o.interactive || o.passwordStdin || o.password != ""
+
+	if passwordProvided && len(password) == 0 {
+		return fmt.Errorf("empty after trimming -- your password only contains non printable characters")
 	}
 
-	// Use cosign to generate the keypair
-	keyBytes, err := cosign.GenerateKeyPair(passwordFunc)
+	fmt.Printf("After trim:  % x\n", password)
+
+	err = validatePassword(password)
 	if err != nil {
-		return fmt.Errorf("unable to generate key pair: %w", err)
+		return err
 	}
 
 	// Check if we are about to overwrite existing key files
@@ -732,6 +732,14 @@ func (o *genKeyOptions) genKey(prvKeyFileName, pubKeyFileName string) error {
 		}
 	} else if keyfilesExist && !o.force {
 		return errors.New("cosign key file(s) already exist: pass --force to overwrite")
+	}
+
+	// Use cosign to generate the keypair
+	keyBytes, err := cosign.GenerateKeyPair(func(bool) ([]byte, error) {
+		return password, nil
+	})
+	if err != nil {
+		return fmt.Errorf("unable to generate key pair: %w", err)
 	}
 
 	// Write the key file contents to disk

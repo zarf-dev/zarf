@@ -153,6 +153,13 @@ func TestGenKey(t *testing.T) {
 			shouldFail: true,
 		},
 		{
+			name: "gen key password-stdin ensure work with newline",
+			options: genKeyOptions{
+				passwordStdin: true,
+				reader:        bytes.NewBuffer([]byte{10, 112, 97, 115, 115, 119, 111, 114, 100}),
+			},
+		},
+		{
 			name:       "gen key (key exists)",
 			options:    genKeyOptions{},
 			keysExist:  true,
