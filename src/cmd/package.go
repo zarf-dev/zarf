@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -338,6 +339,20 @@ func (o *packageCreateOptions) run(cmd *cobra.Command, args []string) error {
 		}
 	}
 
+	var sourceDateEpoch *time.Time
+	if sde := os.Getenv("SOURCE_DATE_EPOCH"); sde != "" {
+		epoch, err := strconv.ParseInt(sde, 10, 64)
+		if err != nil {
+			return fmt.Errorf("invalid SOURCE_DATE_EPOCH: %w", err)
+		} else if epoch < 0 {
+			return errors.New("invalid SOURCE_DATE_EPOCH: must be non-negative")
+		}
+		unix := time.Unix(epoch, 0).UTC()
+		sourceDateEpoch = &unix
+	} else {
+		sourceDateEpoch = nil
+	}
+
 	o.setVariables = helpers.TransformAndMergeMap(v.GetStringMapString(VPkgCreateSet), o.setVariables, strings.ToUpper)
 	overrides, err := parseRegistryOverrides(o.registryOverrides)
 	if err != nil {
@@ -365,6 +380,7 @@ func (o *packageCreateOptions) run(cmd *cobra.Command, args []string) error {
 		IsInteractive:           !o.confirm,
 		SkipVersionCheck:        o.skipVersionCheck,
 		WithBuildMachineInfo:    o.withBuildMachineInfo,
+		SourceDateEpoch:         sourceDateEpoch,
 	}
 	pkgPath, err := packager.Create(ctx, basePath, o.output, opt)
 	// NOTE(mkcp): LintErrors are rendered with a table
