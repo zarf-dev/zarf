@@ -32,6 +32,7 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/checksum"
 	"github.com/zarf-dev/zarf/src/pkg/archive"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/lint"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
@@ -465,6 +466,7 @@ type devDeployOptions struct {
 	setValues             map[string]string
 	registryOverrides     []string
 	flavor                string
+	imageOS               string
 	registryURL           string
 	takeOwnership         bool
 	timeout               time.Duration
@@ -490,6 +492,10 @@ func newDevDeployCommand(v *viper.Viper, architecture *architectureOptions) *cob
 	cmd.Flags().StringToStringVar(&o.createSetPkgTmpl, "create-set", v.GetStringMapString(VPkgCreateSet), lang.CmdPackageCreateFlagSetPkgTmpl)
 	cmd.Flags().StringArrayVar(&o.registryOverrides, "registry-override", v.GetStringSlice(VPkgCreateRegistryOverride), lang.CmdPackageCreateFlagRegistryOverride)
 	cmd.Flags().StringVarP(&o.flavor, "flavor", "f", v.GetString(VPkgCreateFlavor), lang.CmdPackageCreateFlagFlavor)
+	cmd.Flags().StringVar(&o.imageOS, "os", v.GetString(VPkgCreateOS), lang.CmdPackageCreateFlagOS)
+	if err := cmd.RegisterFlagCompletionFunc("os", cobra.FixedCompletions(images.SuggestedImageOSList, cobra.ShellCompDirectiveNoFileComp)); err != nil {
+		logger.Default().Debug("unable to register os flag completion", "error", err)
+	}
 
 	cmd.Flags().StringVar(&o.registryURL, "registry-url", defaultRegistry, lang.CmdDevFlagRegistry)
 	err := cmd.Flags().MarkHidden("registry-url")
@@ -550,6 +556,7 @@ func (o *devDeployOptions) run(cmd *cobra.Command, args []string) error {
 		Architecture:          o.selectedArchitecture(),
 		AirgapMode:            v.GetBool(VDevDeployNoYolo) || !o.connected,
 		Flavor:                o.flavor,
+		OS:                    o.imageOS,
 		RegistryURL:           o.registryURL,
 		RegistryOverrides:     overrides,
 		CreateSetVariables:    o.createSetPkgTmpl,

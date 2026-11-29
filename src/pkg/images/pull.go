@@ -42,10 +42,19 @@ import (
 	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
+// SuggestedImageOSList are the image OS values suggested for CLI completion of
+// PullOptions.OS. The OS is not restricted to this list.
+var SuggestedImageOSList = []string{"linux", "windows"}
+
 // PullOptions is the configuration for pulling images.
 type PullOptions struct {
-	OCIConcurrency        int
-	Arch                  string
+	OCIConcurrency int
+	Arch           string
+	// OS selects the image OS when resolving multi-platform images (e.g. "linux",
+	// "windows"); any value is passed through unvalidated. Empty defaults to
+	// "linux". The internal value "multi" disables platform filtering and pulls
+	// every platform in an index; it is not user-facing yet.
+	OS                    string
 	RegistryOverrides     []RegistryOverride
 	CacheDirectory        string
 	InsecureSkipTLSVerify bool
@@ -157,10 +166,17 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 		return nil, err
 	}
 
-	platform := &ocispec.Platform{
-		Architecture: opts.Arch,
-		// TODO: in the future we could support Windows images
-		OS: "linux",
+	imageOS := opts.OS
+	if imageOS == "" {
+		imageOS = "linux"
+	}
+	// A nil platform disables platform filtering so every platform in an index is pulled.
+	var platform *ocispec.Platform
+	if imageOS != "multi" {
+		platform = &ocispec.Platform{
+			Architecture: opts.Arch,
+			OS:           imageOS,
+		}
 	}
 	pulledImages := []PulledImage{}
 	imagesInfo := []imagePullInfo{}
@@ -229,7 +245,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			isIndexSha := image.request.Image.Digest != "" && IsIndex(desc.MediaType)
 			// If a manifest was returned from FetchBytes, either it's a tag with only one image or it's a non container image
 			// If it's not a manifest then we received an index and need to pull the manifest by platform
-			if !IsManifest(desc.MediaType) && !isIndexSha {
+			if platform != nil && !IsManifest(desc.MediaType) && !isIndexSha {
 				fetchOpts.FetchOptions.TargetPlatform = platform
 				desc, b, err = oras.FetchBytes(ectx, repo, image.overridden.Reference, fetchOpts)
 				if err != nil {
@@ -284,7 +300,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 	// index counted against imageCount. Daemon images go first, offsetting the registry images below.
 	daemonImageCount := len(dockerFallBackImages)
 	if daemonImageCount > 0 {
-		daemonImagesWithManifests, err := pullFromDockerDaemon(ctx, dockerFallBackImages, dst, opts.Arch, opts.OCIConcurrency, imageCount)
+		daemonImagesWithManifests, err := pullFromDockerDaemon(ctx, dockerFallBackImages, dst, opts.Arch, imageOS, opts.OCIConcurrency, imageCount)
 		if err != nil {
 			return nil, fmt.Errorf("failed to pull images from docker: %w", err)
 		}
@@ -326,7 +342,7 @@ func getDockerEndpointHost() (string, error) {
 	return endpoint.Host, nil
 }
 
-func pullFromDockerDaemon(ctx context.Context, daemonImages []imageWithOverride, dst *oci.Store, arch string, concurrency, count int) (_ []PulledImage, err error) {
+func pullFromDockerDaemon(ctx context.Context, daemonImages []imageWithOverride, dst *oci.Store, arch, imageOS string, concurrency, count int) (_ []PulledImage, err error) {
 	pulledImages := []PulledImage{}
 	dockerEndPointHost, err := getDockerEndpointHost()
 	if err != nil {
@@ -347,7 +363,7 @@ func pullFromDockerDaemon(ctx context.Context, daemonImages []imageWithOverride,
 		return nil, err
 	}
 	for index, daemonImage := range daemonImages {
-		if err := saveImageFromDockerDaemon(ctx, cli, dst, daemonImage, arch, concurrency, index+1, count); err != nil {
+		if err := saveImageFromDockerDaemon(ctx, cli, dst, daemonImage, arch, imageOS, concurrency, index+1, count); err != nil {
 			return nil, err
 		}
 		pulledImages = append(pulledImages, PulledImage{Image: daemonImage.request.Image})
@@ -376,7 +392,7 @@ func checkDaemonOCIExportSupport(ctx context.Context, cli *client.Client) error 
 
 // saveImageFromDockerDaemon exports a single image from the Docker daemon via the engine's OCI image export
 // (the equivalent of `docker save`) and copies it into dst.
-func saveImageFromDockerDaemon(ctx context.Context, cli *client.Client, dst *oci.Store, daemonImage imageWithOverride, arch string, concurrency, index, count int) (err error) {
+func saveImageFromDockerDaemon(ctx context.Context, cli *client.Client, dst *oci.Store, daemonImage imageWithOverride, arch, imageOS string, concurrency, index, count int) (err error) {
 	l := logger.From(ctx)
 	l.Debug("pulling image from the Docker Daemon using Docker SDK")
 	tmpDir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
@@ -391,8 +407,8 @@ func saveImageFromDockerDaemon(ctx context.Context, cli *client.Client, dst *oci
 	// Feb 2025); ImageSave errors if we send it to older clients, so we only set it when the negotiated version
 	// supports it.
 	var saveOpts []client.ImageSaveOption
-	if versions.GreaterThanOrEqualTo(cli.ClientVersion(), "1.48") {
-		saveOpts = append(saveOpts, client.ImageSaveWithPlatforms(ocispec.Platform{Architecture: arch, OS: "linux"}))
+	if imageOS != "multi" && versions.GreaterThanOrEqualTo(cli.ClientVersion(), "1.48") {
+		saveOpts = append(saveOpts, client.ImageSaveWithPlatforms(ocispec.Platform{Architecture: arch, OS: imageOS}))
 	}
 	imageReader, err := cli.ImageSave(ctx, []string{daemonImage.overridden.Reference}, saveOpts...)
 	if err != nil {
