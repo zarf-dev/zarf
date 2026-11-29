@@ -39,3 +39,6 @@ src/cmd/testdata/inspect-values-files/chart-remote/zarf.yaml
 # Local lychee reports
 /.lychee/results/
 /.lycheecache
+
+# src/test/e2e/24_variables_test.go test artifact
+modified-config.json
