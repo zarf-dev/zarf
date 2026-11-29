@@ -26,6 +26,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
+	"github.com/zarf-dev/zarf/src/cmd/dev"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/config/lang"
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
@@ -84,6 +85,7 @@ func newDevCommand(architecture *architectureOptions) *cobra.Command {
 	cmd.AddCommand(newDevLintCommand(v, architecture))
 	cmd.AddCommand(newDevUpgradeSchemaCommand())
 	cmd.AddCommand(newDevTemplateCommand(v))
+	cmd.AddCommand(dev.NewImageVolumeCommand(architecture.selectedArchitecture))
 
 	return cmd
 }
