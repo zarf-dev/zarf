@@ -38,9 +38,9 @@ $ zarf package inspect digest my-package
 ```
   -h, --help                     help for digest
   -n, --namespace string         [Alpha] Override the namespace for package inspection. Applicable only to packages deployed using the namespace flag.
-      --source-tls-ca string     Path to a PEM-encoded CA bundle used to verify source Zarf package registries (adds to system trust)
-      --source-tls-cert string   Path to a PEM-encoded client certificate chain used to authenticate to source Zarf package registries
-      --source-tls-key string    Path to the PEM-encoded private key for the source Zarf package registry client certificate
+      --source-tls-ca string     Path to a PEM-encoded CA bundle for the source Zarf package registry
+      --source-tls-cert string   Path to a PEM-encoded client certificate chain for the source Zarf package registry
+      --source-tls-key string    Path to a PEM-encoded client private key for the source Zarf package registry
 ```
 
 ### Options inherited from parent commands

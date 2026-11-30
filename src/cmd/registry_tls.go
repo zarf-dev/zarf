@@ -12,21 +12,21 @@ import (
 func addSourceRegistryTLSFlags(cmd *cobra.Command, v *viper.Viper, opts *types.RegistryTLSOptions) {
 	fs := cmd.Flags()
 	fs.StringVar(&opts.CAFile, "source-tls-ca", v.GetString(VPkgSourceTLSCA),
-		"Path to a PEM-encoded CA bundle used to verify source Zarf package registries (adds to system trust)")
+		"Path to a PEM-encoded CA bundle for the source Zarf package registry")
 	fs.StringVar(&opts.CertFile, "source-tls-cert", v.GetString(VPkgSourceTLSCert),
-		"Path to a PEM-encoded client certificate chain used to authenticate to source Zarf package registries")
+		"Path to a PEM-encoded client certificate chain for the source Zarf package registry")
 	fs.StringVar(&opts.KeyFile, "source-tls-key", v.GetString(VPkgSourceTLSKey),
-		"Path to the PEM-encoded private key for the source Zarf package registry client certificate")
+		"Path to a PEM-encoded client private key for the source Zarf package registry")
 	cmd.MarkFlagsRequiredTogether("source-tls-cert", "source-tls-key")
 }
 
 func addDestinationRegistryTLSFlags(cmd *cobra.Command, v *viper.Viper, opts *types.RegistryTLSOptions) {
 	fs := cmd.Flags()
 	fs.StringVar(&opts.CAFile, "destination-tls-ca", v.GetString(VPkgDestinationTLSCA),
-		"Path to a PEM-encoded CA bundle used to verify destination Zarf package registries (adds to system trust)")
+		"Path to a PEM-encoded CA bundle for the destination Zarf package registry")
 	fs.StringVar(&opts.CertFile, "destination-tls-cert", v.GetString(VPkgDestinationTLSCert),
-		"Path to a PEM-encoded client certificate chain used to authenticate to destination Zarf package registries")
+		"Path to a PEM-encoded client certificate chain for the destination Zarf package registry")
 	fs.StringVar(&opts.KeyFile, "destination-tls-key", v.GetString(VPkgDestinationTLSKey),
-		"Path to the PEM-encoded private key for the destination Zarf package registry client certificate")
+		"Path to a PEM-encoded client private key for the destination Zarf package registry")
 	cmd.MarkFlagsRequiredTogether("destination-tls-cert", "destination-tls-key")
 }

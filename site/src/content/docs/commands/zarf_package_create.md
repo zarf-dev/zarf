@@ -24,9 +24,9 @@ zarf package create [ PATH ] [flags]
 
 ```
   -c, --confirm                       Confirm package creation without prompting
-      --destination-tls-ca string     Path to a PEM-encoded CA bundle used to verify destination Zarf package registries (adds to system trust)
-      --destination-tls-cert string   Path to a PEM-encoded client certificate chain used to authenticate to destination Zarf package registries
-      --destination-tls-key string    Path to the PEM-encoded private key for the destination Zarf package registry client certificate
+      --destination-tls-ca string     Path to a PEM-encoded CA bundle for the destination Zarf package registry
+      --destination-tls-cert string   Path to a PEM-encoded client certificate chain for the destination Zarf package registry
+      --destination-tls-key string    Path to a PEM-encoded client private key for the destination Zarf package registry
       --differential string           Build a package that only contains the differential changes from local resources and differing remote resources from the specified previously built package
   -f, --flavor string                 The flavor of components to include in the resulting package (i.e. have a matching or empty "only.flavor" key)
       --fulcio-auth-flow string       Fulcio OAuth flow: normal (browser), device (device code), token, client_credentials
@@ -46,9 +46,9 @@ zarf package create [ PATH ] [flags]
       --signing-key string            Private key for signing packages. Accepts either a local file path or a Cosign-supported key provider
       --signing-key-pass string       Password to the private key used for signing packages
       --skip-sbom                     Skip generating SBOM for this package
-      --source-tls-ca string          Path to a PEM-encoded CA bundle used to verify source Zarf package registries (adds to system trust)
-      --source-tls-cert string        Path to a PEM-encoded client certificate chain used to authenticate to source Zarf package registries
-      --source-tls-key string         Path to the PEM-encoded private key for the source Zarf package registry client certificate
+      --source-tls-ca string          Path to a PEM-encoded CA bundle for the source Zarf package registry
+      --source-tls-cert string        Path to a PEM-encoded client certificate chain for the source Zarf package registry
+      --source-tls-key string         Path to a PEM-encoded client private key for the source Zarf package registry
       --tlog-upload                   Upload the signature to the Rekor transparency log. Auto-enabled when --keyless is set (allows for keyless signatures to remain verifiable past the ~10 minute Fulcio certificate validity window).
       --tsa-server-url string         RFC3161 timestamp authority URL (e.g. https://timestamp.sigstore.dev/api/v1/timestamp). When set, a signed timestamp is embedded in the bundle as an alternative or complement to --tlog-upload for proving the signature was made while the Fulcio certificate was valid.
       --with-build-machine-info       Include build machine information (hostname and username) in the package metadata
