@@ -236,7 +236,8 @@ func (o *initOptions) run(cmd *cobra.Command, args []string) error {
 		Filter:               filter,
 		Architecture:         o.selectedArchitecture(),
 		CachePath:            cachePath,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, packageSource, loadOpt)
 	if err != nil {

@@ -99,6 +99,8 @@ type RemoteClientOptions struct {
 	// It is cloned before use and is never modified.
 	Transport *http.Transport
 	types.RemoteOptions
+	// RegistryTLS supplies additional trust roots and a client identity for this registry.
+	RegistryTLS types.RegistryTLSOptions
 }
 
 // Remote is a wrapper around the Oras remote repository with zarf specific functions

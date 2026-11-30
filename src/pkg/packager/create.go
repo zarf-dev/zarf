@@ -45,9 +45,11 @@ type CreateOptions struct {
 	OCIConcurrency          int
 	CachePath               string
 	WithBuildMachineInfo    bool
-	// RemoteOptions configures source registries.
+	// RemoteOptions configures transport policy for sources and the destination.
 	types.RemoteOptions
-	// DestinationRegistryTLS configures the output registry independently of sources.
+	// SourceRegistryTLS configures TLS for remote imports and differential package reads.
+	SourceRegistryTLS types.RegistryTLSOptions
+	// DestinationRegistryTLS configures TLS for the output registry.
 	DestinationRegistryTLS types.RegistryTLSOptions
 	// IsInteractive decides if Zarf can interactively prompt users through the CLI
 	IsInteractive bool
@@ -75,6 +77,7 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 			IsInteractive:    opts.IsInteractive,
 			SkipVersionCheck: opts.SkipVersionCheck,
 			RemoteOptions:    opts.RemoteOptions,
+			RegistryTLS:      opts.SourceRegistryTLS,
 		},
 	}
 	loaded, err := load.Package(ctx, packagePath, loadOpts)
@@ -96,6 +99,7 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 		pkgLayout, err := LoadPackage(ctx, opts.DifferentialPackagePath, LoadOptions{
 			Architecture:   pkg.Metadata.Architecture,
 			RemoteOptions:  opts.RemoteOptions,
+			RegistryTLS:    opts.SourceRegistryTLS,
 			LayerSelection: &zoci.LayerSelection{},
 			OCIConcurrency: opts.OCIConcurrency,
 			CachePath:      opts.CachePath,
@@ -138,10 +142,9 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 		if err != nil {
 			return "", err
 		}
-		destinationOptions := opts.RemoteOptions
-		destinationOptions.RegistryTLS = opts.DestinationRegistryTLS
 		remote, err := zoci.NewRemote(ctx, ref.String(), oci.PlatformForArch(pkg.Build.Architecture), zoci.RemoteClientOptions{
-			RemoteOptions: destinationOptions,
+			RemoteOptions: opts.RemoteOptions,
+			RegistryTLS:   opts.DestinationRegistryTLS,
 		})
 		if err != nil {
 			return "", err

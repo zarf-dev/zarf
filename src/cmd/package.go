@@ -356,6 +356,7 @@ func (o *packageCreateOptions) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	opt := packager.CreateOptions{
+		SourceRegistryTLS:       o.sourceRegistryTLS,
 		DestinationRegistryTLS:  o.destinationRegistryTLS,
 		Architecture:            o.selectedArchitecture(),
 		Flavor:                  o.flavor,
@@ -367,7 +368,7 @@ func (o *packageCreateOptions) run(cmd *cobra.Command, args []string) error {
 		SkipSBOM:                o.skipSBOM,
 		OCIConcurrency:          o.ociConcurrency,
 		DifferentialPackagePath: o.differentialPackagePath,
-		RemoteOptions:           registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:           defaultRemoteOptions(),
 		CachePath:               cachePath,
 		IsInteractive:           !o.confirm,
 		SkipVersionCheck:        o.skipVersionCheck,
@@ -500,7 +501,8 @@ func (o *packageDeployOptions) run(cmd *cobra.Command, args []string) (err error
 		Filter:               filter,
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 		Connected:            o.connected,
 	}
@@ -523,7 +525,7 @@ func (o *packageDeployOptions) run(cmd *cobra.Command, args []string) (err error
 		Timeout:                    o.timeout,
 		Retries:                    o.retries,
 		OCIConcurrency:             o.ociConcurrency,
-		RemoteOptions:              registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:              defaultRemoteOptions(),
 		IsInteractive:              !o.confirm,
 		SkipValuesSchemaValidation: o.skipValuesSchemaValidation,
 		SkipArchitectureCheck:      o.skipArchitectureCheck,
@@ -781,7 +783,8 @@ func (o *packageMirrorResourcesOptions) run(cmd *cobra.Command, args []string) (
 		Filter:               filter,
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, src, loadOpt)
@@ -926,7 +929,8 @@ func (o *packageInspectDigestOptions) run(ctx context.Context, args []string) er
 
 	opts := packager.PackageDigestOptions{
 		Architecture:      o.selectedArchitecture(),
-		RemoteOptions:     registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:     defaultRemoteOptions(),
+		RegistryTLS:       o.sourceRegistryTLS,
 		NamespaceOverride: o.namespaceOverride,
 	}
 
@@ -1027,7 +1031,8 @@ func (o *packageInspectValuesFilesOptions) run(cmd *cobra.Command, args []string
 		LayerSelection:       &zoci.LayerSelection{IncludeComponents: true},
 		Filter:               filters.BySelectState(o.components),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, src, loadOpts)
@@ -1044,7 +1049,7 @@ func (o *packageInspectValuesFilesOptions) run(cmd *cobra.Command, args []string
 		KubeVersion:                o.kubeVersion,
 		IsInteractive:              true,
 		SkipValuesSchemaValidation: o.skipValuesSchemaValidation,
-		RemoteOptions:              registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:              defaultRemoteOptions(),
 	}
 	resources, err := packager.InspectPackageResources(ctx, pkgLayout, resourceOpts)
 	if err != nil {
@@ -1139,7 +1144,8 @@ func (o *packageInspectManifestsOptions) run(cmd *cobra.Command, args []string) 
 		LayerSelection:       &zoci.LayerSelection{IncludeComponents: true},
 		Filter:               filters.BySelectState(o.components),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, src, loadOpts)
@@ -1156,7 +1162,7 @@ func (o *packageInspectManifestsOptions) run(cmd *cobra.Command, args []string) 
 		KubeVersion:                o.kubeVersion,
 		IsInteractive:              true,
 		SkipValuesSchemaValidation: o.skipValuesSchemaValidation,
-		RemoteOptions:              registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:              defaultRemoteOptions(),
 	}
 
 	resources, err := packager.InspectPackageResources(ctx, pkgLayout, resourceOpts)
@@ -1240,7 +1246,8 @@ func (o *packageInspectSBOMOptions) run(cmd *cobra.Command, args []string) (err 
 		LayerSelection:       &zoci.LayerSelection{SBOMs: &zoci.SBOMSelection{Keys: o.keys}},
 		Filter:               filters.Empty(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, src, loadOpts)
@@ -1324,7 +1331,8 @@ func (o *packageInspectImagesOptions) run(cmd *cobra.Command, args []string) err
 		Filter:               filters.Empty(),
 		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 	}
 	pkg, err := packager.GetPackageFromSourceOrCluster(ctx, cluster, src, o.namespaceOverride, loadOpts)
@@ -1401,7 +1409,8 @@ func (o *packageInspectDocumentationOptions) run(cmd *cobra.Command, args []stri
 		Filter:               filters.Empty(),
 		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 		LayerSelection:       &zoci.LayerSelection{Attachments: &zoci.AttachmentSelection{Keys: o.keys}},
 	}
@@ -1471,7 +1480,8 @@ func (o *packageInspectDefinitionOptions) run(cmd *cobra.Command, args []string)
 		Filter:               filters.Empty(),
 		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 	}
 	pkg, err := packager.GetPackageFromSourceOrCluster(ctx, cluster, src, o.namespaceOverride, loadOpts)
@@ -1709,7 +1719,8 @@ func (o *packageRemoveOptions) run(cmd *cobra.Command, args []string) error {
 		Filter:               filter,
 		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 	}
 	pkg, err := packager.GetPackageFromSourceOrCluster(ctx, c, packageSource, o.namespaceOverride, loadOpts)
@@ -1826,11 +1837,12 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 	// Skeleton package - call PublishSkeleton
 	if isSkeletonPackage {
 		skeletonOpts := packager.PublishSkeletonOptions{
+			SourceRegistryTLS:      o.sourceRegistryTLS,
 			DestinationRegistryTLS: o.destinationRegistryTLS,
 			Architecture:           o.selectedArchitecture(),
 			OCIConcurrency:         o.ociConcurrency,
 			Retries:                o.retries,
-			RemoteOptions:          registryRemoteOptions(o.sourceRegistryTLS),
+			RemoteOptions:          defaultRemoteOptions(),
 			CachePath:              cachePath,
 			Flavor:                 o.flavor,
 			SkipVersionCheck:       o.skipVersionCheck,
@@ -1842,7 +1854,10 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		// The skeleton is already published, so failing to show the example should not fail the command.
-		if err := printSkeletonImportExample(ctx, pkgRef, registryRemoteOptions(o.destinationRegistryTLS)); err != nil {
+		if err := printSkeletonImportExample(ctx, pkgRef, zoci.RemoteClientOptions{
+			RemoteOptions: skeletonOpts.RemoteOptions,
+			RegistryTLS:   skeletonOpts.DestinationRegistryTLS,
+		}); err != nil {
 			l.Warn("unable to print the skeleton import example", "error", err)
 		}
 		return nil
@@ -1850,10 +1865,11 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 
 	if helpers.IsOCIURL(packageSource) {
 		ociOpts := packager.PublishFromOCIOptions{
+			SourceRegistryTLS:      o.sourceRegistryTLS,
 			DestinationRegistryTLS: o.destinationRegistryTLS,
 			OCIConcurrency:         o.ociConcurrency,
 			Architecture:           o.selectedArchitecture(),
-			RemoteOptions:          registryRemoteOptions(o.sourceRegistryTLS),
+			RemoteOptions:          defaultRemoteOptions(),
 			Retries:                o.retries,
 		}
 
@@ -1886,7 +1902,8 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		Filter:               filters.Empty(),
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, packageSource, loadOpt)
@@ -1900,7 +1917,8 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 	publishPackageOpts := packager.PublishPackageOptions{
 		OCIConcurrency: o.ociConcurrency,
 		Retries:        o.retries,
-		RemoteOptions:  registryRemoteOptions(o.destinationRegistryTLS),
+		RemoteOptions:  defaultRemoteOptions(),
+		RegistryTLS:    o.destinationRegistryTLS,
 		Tag:            o.tag,
 	}
 
@@ -1910,11 +1928,9 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 
 // printSkeletonImportExample prints components that import each component from the published skeleton.
 // It reads the definition back from the registry so it matches what was published without resolving imports again.
-func printSkeletonImportExample(ctx context.Context, pkgRef registry.Reference, remoteOpts types.RemoteOptions) error {
+func printSkeletonImportExample(ctx context.Context, pkgRef registry.Reference, remoteOpts zoci.RemoteClientOptions) error {
 	l := logger.From(ctx)
-	remote, err := zoci.NewRemote(ctx, pkgRef.String(), zoci.PlatformForSkeleton(), zoci.RemoteClientOptions{
-		RemoteOptions: remoteOpts,
-	})
+	remote, err := zoci.NewRemote(ctx, pkgRef.String(), zoci.PlatformForSkeleton(), remoteOpts)
 	if err != nil {
 		return fmt.Errorf("unable to create remote for %s: %w", pkgRef, err)
 	}
@@ -2001,7 +2017,8 @@ func (o *packagePullOptions) run(cmd *cobra.Command, args []string) error {
 		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 	})
 	if err != nil {
@@ -2125,7 +2142,8 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 		Filter:               filters.Empty(),
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 		VerificationStrategy: layout.VerifyNever,
 	}
@@ -2178,7 +2196,8 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 		_, err = packager.PublishPackage(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 			OCIConcurrency: o.ociConcurrency,
 			Retries:        o.retries,
-			RemoteOptions:  registryRemoteOptions(o.destinationRegistryTLS),
+			RemoteOptions:  defaultRemoteOptions(),
+			RegistryTLS:    o.destinationRegistryTLS,
 			Tag:            publishTag,
 		})
 		return err
@@ -2247,7 +2266,8 @@ func (o *packageVerifyOptions) run(cmd *cobra.Command, args []string) error {
 		Filter:               filters.Empty(),
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
+		RemoteOptions:        defaultRemoteOptions(),
+		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 		LayerSelection:       &zoci.LayerSelection{},
 	}

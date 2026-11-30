@@ -12,12 +12,6 @@ import (
 	"github.com/zarf-dev/zarf/src/types"
 )
 
-func registryRemoteOptions(tlsOptions types.RegistryTLSOptions) types.RemoteOptions {
-	opts := defaultRemoteOptions()
-	opts.RegistryTLS = tlsOptions
-	return opts
-}
-
 func newSourceRegistryTLSFlagSet(v *viper.Viper, opts *types.RegistryTLSOptions) *pflag.FlagSet {
 	fs := pflag.NewFlagSet("source-tls", pflag.ContinueOnError)
 	fs.StringVar(&opts.CAFile, "source-tls-ca", v.GetString(VPkgSourceTLSCA),

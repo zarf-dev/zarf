@@ -35,10 +35,11 @@ type PublishFromOCIOptions struct {
 	Architecture string
 	// Retries is the number of times to retry a failed push
 	Retries int
-	// RemoteOptions configures source registries.
+	// RemoteOptions configures transport policy for both registries.
 	types.RemoteOptions
-	// DestinationRegistryTLS configures the output registry independently of sources.
-	// FIXME: have to decide if we want anything more from this
+	// SourceRegistryTLS configures TLS for the source registry.
+	SourceRegistryTLS types.RegistryTLSOptions
+	// DestinationRegistryTLS configures TLS for the destination registry.
 	DestinationRegistryTLS types.RegistryTLSOptions
 }
 
@@ -80,16 +81,17 @@ func PublishFromOCI(ctx context.Context, src registry.Reference, dst registry.Re
 	p := oci.PlatformForArch(arch)
 
 	// Set up remote repo clients.
-	remoteOptions := zoci.RemoteClientOptions{
+	srcRemote, err := zoci.NewRemote(ctx, src.String(), p, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
-	}
-	srcRemote, err := zoci.NewRemote(ctx, src.String(), p, remoteOptions)
+		RegistryTLS:   opts.SourceRegistryTLS,
+	})
 	if err != nil {
 		return fmt.Errorf("could not instantiate source remote: %w", err)
 	}
-	destinationOptions := opts.RemoteOptions
-	destinationOptions.RegistryTLS = opts.DestinationRegistryTLS
-	dstRemote, err := zoci.NewRemote(ctx, dst.String(), p, zoci.RemoteClientOptions{RemoteOptions: destinationOptions})
+	dstRemote, err := zoci.NewRemote(ctx, dst.String(), p, zoci.RemoteClientOptions{
+		RemoteOptions: opts.RemoteOptions,
+		RegistryTLS:   opts.DestinationRegistryTLS,
+	})
 	if err != nil {
 		return fmt.Errorf("could not instantiate destination remote: %w", err)
 	}
@@ -120,6 +122,8 @@ type PublishPackageOptions struct {
 	// Retries specifies the number of retries to use
 	Retries int
 	types.RemoteOptions
+	// RegistryTLS configures TLS for the destination registry.
+	RegistryTLS types.RegistryTLSOptions
 	// Tag is an optional tag for the OCI reference separate from the package metadata.version
 	Tag string
 }
@@ -158,7 +162,10 @@ func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst re
 		return registry.Reference{}, err
 	}
 
-	if err := pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, opts.RemoteOptions); err != nil {
+	if err := pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
+		RemoteOptions: opts.RemoteOptions,
+		RegistryTLS:   opts.RegistryTLS,
+	}); err != nil {
 		return registry.Reference{}, err
 	}
 
@@ -181,9 +188,11 @@ type PublishSkeletonOptions struct {
 	SkipVersionCheck bool
 	// WithBuildMachineInfo controls whether to include build machine information (hostname and username) in the package metadata
 	WithBuildMachineInfo bool
-	// RemoteOptions configures source registries.
+	// RemoteOptions configures transport policy for sources and the destination.
 	types.RemoteOptions
-	// DestinationRegistryTLS configures the output registry independently of sources.
+	// SourceRegistryTLS configures TLS for remote imports.
+	SourceRegistryTLS types.RegistryTLSOptions
+	// DestinationRegistryTLS configures TLS for the output registry.
 	DestinationRegistryTLS types.RegistryTLSOptions
 	// Tag is an optional tag for the OCI reference separate from the package metadata.version
 	Tag string
@@ -229,6 +238,7 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 			Flavor:           opts.Flavor,
 			SkipVersionCheck: opts.SkipVersionCheck,
 			RemoteOptions:    opts.RemoteOptions,
+			RegistryTLS:      opts.SourceRegistryTLS,
 		},
 	})
 	if err != nil {
@@ -261,9 +271,10 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 	if err != nil {
 		return registry.Reference{}, err
 	}
-	destinationOptions := opts.RemoteOptions
-	destinationOptions.RegistryTLS = opts.DestinationRegistryTLS
-	err = pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, destinationOptions)
+	err = pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
+		RemoteOptions: opts.RemoteOptions,
+		RegistryTLS:   opts.DestinationRegistryTLS,
+	})
 	if err != nil {
 		return registry.Reference{}, err
 	}
@@ -271,14 +282,12 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 }
 
 // pushToRemote pushes a package to the given reference
-func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref registry.Reference, concurrency int, retries int, remoteOpts types.RemoteOptions) error {
+func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref registry.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptions) error {
 	arch := layout.Definition().Metadata.Architecture
 	// Set platform
 	platform := oci.PlatformForArch(arch)
 
-	remote, err := zoci.NewRemote(ctx, ref.String(), platform, zoci.RemoteClientOptions{
-		RemoteOptions: remoteOpts,
-	})
+	remote, err := zoci.NewRemote(ctx, ref.String(), platform, remoteOpts)
 	if err != nil {
 		return fmt.Errorf("could not instantiate remote: %w", err)
 	}

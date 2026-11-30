@@ -8,8 +8,6 @@ package types
 type RemoteOptions struct {
 	PlainHTTP             bool
 	InsecureSkipTLSVerify bool
-	// RegistryTLS configures TLS for Zarf package OCI registries.
-	RegistryTLS RegistryTLSOptions
 }
 
 // RegistryTLSOptions supplies trust roots and a client identity for Zarf package registry connections.

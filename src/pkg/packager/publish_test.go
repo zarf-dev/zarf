@@ -48,9 +48,11 @@ func pullFromRemote(ctx context.Context, t *testing.T, packageRef string, archit
 		Source:            packageRef,
 		Architecture:      architecture,
 		Filter:            filters.Empty(),
-		RemoteOptions:     remoteOptions,
 		VerifyBlobOptions: &verifyOpts,
-		CachePath:         cachePath,
+		RemoteClientOptions: zoci.RemoteClientOptions{
+			CachePath:     cachePath,
+			RemoteOptions: remoteOptions,
+		},
 	}
 	pkgLayout, err := pullOCI(ctx, pullOCIOpts)
 	require.NoError(t, err)
@@ -595,12 +597,14 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 
 	// Pull with Connected=true — image layers should be excluded
 	pkgLayout, err := pullOCI(ctx, pullOCIOptions{
-		Source:        packageRef.String(),
-		Architecture:  "amd64",
-		Filter:        filters.Empty(),
-		CachePath:     t.TempDir(),
-		Connected:     true,
-		RemoteOptions: defaultTestRemoteOptions(),
+		Source:       packageRef.String(),
+		Architecture: "amd64",
+		Filter:       filters.Empty(),
+		Connected:    true,
+		RemoteClientOptions: zoci.RemoteClientOptions{
+			CachePath:     t.TempDir(),
+			RemoteOptions: defaultTestRemoteOptions(),
+		},
 	})
 	require.NoError(t, err)
 	defer func() {
@@ -612,12 +616,14 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 
 	// Pull without Connected — image layers should be present
 	pkgLayoutFull, err := pullOCI(ctx, pullOCIOptions{
-		Source:        packageRef.String(),
-		Architecture:  "amd64",
-		Filter:        filters.Empty(),
-		CachePath:     t.TempDir(),
-		Connected:     false,
-		RemoteOptions: defaultTestRemoteOptions(),
+		Source:       packageRef.String(),
+		Architecture: "amd64",
+		Filter:       filters.Empty(),
+		Connected:    false,
+		RemoteClientOptions: zoci.RemoteClientOptions{
+			CachePath:     t.TempDir(),
+			RemoteOptions: defaultTestRemoteOptions(),
+		},
 	})
 	require.NoError(t, err)
 	defer func() {

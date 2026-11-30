@@ -47,6 +47,8 @@ type PullOptions struct {
 	// CachePath is used to cache layers from OCI package pulls
 	CachePath string
 	types.RemoteOptions
+	// RegistryTLS configures TLS for an OCI package source.
+	RegistryTLS types.RegistryTLSOptions
 	// VerificationStrategy for explicit definition
 	layout.VerificationStrategy
 }
@@ -87,6 +89,7 @@ func Pull(ctx context.Context, source, destination string, opts PullOptions) (_ 
 		Output:               destination,
 		OCIConcurrency:       opts.OCIConcurrency,
 		RemoteOptions:        opts.RemoteOptions,
+		RegistryTLS:          opts.RegistryTLS,
 		CachePath:            opts.CachePath,
 	})
 	if err != nil {
@@ -112,10 +115,9 @@ type pullOCIOptions struct {
 	LayerSelection    *zoci.LayerSelection
 	Filter            filters.ComponentFilterStrategy
 	OCIConcurrency    int
-	CachePath         string
 	VerifyBlobOptions *signing.VerifyBlobOptions
 	Connected         bool
-	types.RemoteOptions
+	zoci.RemoteClientOptions
 	layout.VerificationStrategy
 }
 
@@ -125,10 +127,7 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 	}
 
 	platform := oci.PlatformForArch(opts.Architecture)
-	remote, err := zoci.NewRemote(ctx, opts.Source, platform, zoci.RemoteClientOptions{
-		CachePath:     opts.CachePath,
-		RemoteOptions: opts.RemoteOptions,
-	})
+	remote, err := zoci.NewRemote(ctx, opts.Source, platform, opts.RemoteClientOptions)
 	if err != nil {
 		return nil, err
 	}
