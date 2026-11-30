@@ -90,6 +90,41 @@ func (suite *PublishDeploySuiteTestSuite) Test_0_Publish() {
 	suite.NoError(err, stdOut, stdErr)
 }
 
+func TestPublishPackageMTLS(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	source, sourceTLS := testutil.SetupInMemoryRegistryMTLS(ctx, t)
+	destination, destinationTLS := testutil.SetupInMemoryRegistryMTLS(ctx, t)
+	cache := t.TempDir()
+
+	sourceNamespace := "oci://" + source + "/packages"
+	destinationNamespace := "oci://" + destination + "/packages"
+	const packageRef = "/simple-package:0.0.1"
+	stdout, stderr, err := e2e.Zarf(t, "package", "create", "src/test/packages/11-simple-package",
+		"--output", sourceNamespace, "--cache", cache, "--skip-sbom", "--confirm",
+		"--destination-tls-ca", sourceTLS.CAFile,
+		"--destination-tls-cert", sourceTLS.CertFile,
+		"--destination-tls-key", sourceTLS.KeyFile)
+	require.NoError(t, err, stdout, stderr)
+
+	stdout, stderr, err = e2e.Zarf(t, "package", "publish", sourceNamespace+packageRef, destinationNamespace,
+		"--cache", cache, "--plain-http",
+		"--source-tls-ca", sourceTLS.CAFile,
+		"--source-tls-cert", sourceTLS.CertFile,
+		"--source-tls-key", sourceTLS.KeyFile,
+		"--destination-tls-ca", destinationTLS.CAFile,
+		"--destination-tls-cert", destinationTLS.CertFile,
+		"--destination-tls-key", destinationTLS.KeyFile)
+	require.NoError(t, err, stdout, stderr)
+
+	stdout, stderr, err = e2e.Zarf(t, "package", "inspect", "definition", destinationNamespace+packageRef,
+		"--cache", cache,
+		"--source-tls-ca", destinationTLS.CAFile,
+		"--source-tls-cert", destinationTLS.CertFile,
+		"--source-tls-key", destinationTLS.KeyFile)
+	require.NoError(t, err, stdout, stderr)
+	require.Contains(t, stdout, "name: simple-package")
+}
+
 func (suite *PublishDeploySuiteTestSuite) Test_1_Deploy() {
 	suite.T().Log("E2E: Package Deploy oci://")
 
