@@ -1,0 +1,66 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021-Present The Zarf Authors
+
+package oci
+
+import (
+	"fmt"
+	"net"
+	"net/http"
+	"net/url"
+	"strings"
+
+	"github.com/zarf-dev/zarf/src/pkg/pki"
+)
+
+func (o *OrasRemote) configureRegistryTLS() error {
+	base, ok := o.progTransport.Base.(*http.Transport)
+	if !ok {
+		return fmt.Errorf("registry TLS settings require an HTTP transport")
+	}
+	registryTransport, err := pki.RegistryTransport(base, o.registryTLS)
+	if err != nil {
+		return err
+	}
+	if selectProxy := registryTransport.Proxy; selectProxy != nil {
+		registryTransport.Proxy = func(req *http.Request) (*url.URL, error) {
+			proxyURL, err := selectProxy(req)
+			if err == nil && proxyURL != nil && strings.EqualFold(proxyURL.Scheme, "https") {
+				// net/http shares TLSClientConfig between an HTTPS proxy and the registry.
+				return nil, fmt.Errorf("registry TLS settings for %q require a direct connection or a proxy without TLS", req.URL.Host)
+			}
+			return proxyURL, err
+		}
+	}
+	registryURL := &url.URL{Scheme: "https", Host: o.repo.Reference.Host()}
+	o.progTransport.Base = registryOriginTransport{
+		authority: httpsAuthority(registryURL),
+		registry:  registryTransport,
+		base:      base,
+	}
+	o.repo.PlainHTTP = false
+	return nil
+}
+
+// registryOriginTransport selects TLS policy per request, including redirected
+// requests and requests to a bearer-token service.
+type registryOriginTransport struct {
+	authority string
+	registry  *http.Transport
+	base      *http.Transport
+}
+
+func (t registryOriginTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	if req.URL.Scheme == "https" && httpsAuthority(req.URL) == t.authority {
+		return t.registry.RoundTrip(req)
+	}
+	return t.base.RoundTrip(req)
+}
+
+func httpsAuthority(u *url.URL) string {
+	port := u.Port()
+	if port == "" {
+		port = "443"
+	}
+	return net.JoinHostPort(strings.ToLower(u.Hostname()), port)
+}
