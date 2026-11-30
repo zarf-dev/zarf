@@ -43,8 +43,6 @@ const (
 )
 
 type initOptions struct {
-	sourceRegistryTLS types.RegistryTLSOptions
-
 	*architectureOptions
 	setVariables               map[string]string
 	valuesFiles                []string
@@ -66,6 +64,7 @@ type initOptions struct {
 	agentTLSKeyPath            string
 	agentMutationPolicy        string
 	packageVerifyFlags
+	sourceRegistryTLS types.RegistryTLSOptions
 }
 
 func newInitCommand(architecture *architectureOptions) *cobra.Command {
