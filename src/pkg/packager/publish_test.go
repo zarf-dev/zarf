@@ -19,6 +19,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
@@ -498,6 +499,37 @@ func TestPublishFromOCITransportNegotiation(t *testing.T) {
 
 	layoutActual := pullFromRemote(ctx, t, destinationRef.String(), layoutExpected.Definition().Build.Architecture, "", t.TempDir(), types.RemoteOptions{PlainHTTP: true})
 	require.Equal(t, layoutExpected.Definition(), layoutActual.Definition(), "copied package must retain metadata and layers")
+}
+
+func TestPublishFromOCIWithPlainHTTPSourceAndMTLSDestination(t *testing.T) {
+	ctx := ocischeme.WithNegotiator(testutil.TestContext(t), ocischeme.New(ocischeme.Options{}))
+	source := createRegistry(ctx, t)
+	destination, destinationTLS := testutil.SetupInMemoryRegistryMTLS(ctx, t)
+	pkg, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
+
+	remoteOptions := types.RemoteOptions{PlainHTTP: true}
+	sourceRef, err := PublishPackage(ctx, pkg, source, PublishPackageOptions{RemoteOptions: remoteOptions})
+	require.NoError(t, err)
+	destinationRef := sourceRef
+	destinationRef.Registry = destination
+	opts := PublishFromOCIOptions{
+		Architecture:  pkg.Definition().Build.Architecture,
+		RemoteOptions: remoteOptions,
+	}
+	require.ErrorContains(t, PublishFromOCI(ctx, sourceRef, destinationRef, opts), "could not instantiate destination remote")
+
+	opts.DestinationRegistryTLS = destinationTLS
+	require.NoError(t, PublishFromOCI(ctx, sourceRef, destinationRef, opts))
+	copied, err := LoadPackage(ctx, "oci://"+destinationRef.String(), LoadOptions{
+		Architecture: opts.Architecture,
+		RegistryTLS:  destinationTLS,
+		CachePath:    t.TempDir(),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, copied.Cleanup()) })
+	require.Equal(t, pkg.Definition(), copied.Definition())
 }
 
 func TestSignOCITransportNegotiation(t *testing.T) {

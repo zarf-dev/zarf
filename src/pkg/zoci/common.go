@@ -99,6 +99,7 @@ type RemoteClientOptions struct {
 	Transport *http.Transport
 	types.RemoteOptions
 	// RegistryTLS supplies trust roots and a client identity for this registry's HTTPS origin.
+	// When set, the registry is always accessed over HTTPS.
 	RegistryTLS types.RegistryTLSOptions
 }
 
