@@ -47,7 +47,7 @@ type CreateOptions struct {
 	WithBuildMachineInfo    bool
 	// RemoteOptions configures transport policy for sources and the destination.
 	types.RemoteOptions
-	// SourceRegistryTLS configures TLS for remote imports and differential package reads.
+	// SourceRegistryTLS configures TLS for the OCI differential package source.
 	SourceRegistryTLS types.RegistryTLSOptions
 	// DestinationRegistryTLS configures TLS for the output registry.
 	DestinationRegistryTLS types.RegistryTLSOptions
@@ -77,7 +77,6 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 			IsInteractive:    opts.IsInteractive,
 			SkipVersionCheck: opts.SkipVersionCheck,
 			RemoteOptions:    opts.RemoteOptions,
-			RegistryTLS:      opts.SourceRegistryTLS,
 		},
 	}
 	loaded, err := load.Package(ctx, packagePath, loadOpts)
