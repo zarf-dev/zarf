@@ -18,7 +18,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 )
 
-func TestCheckForExpiredCert1(t *testing.T) {
+func TestCheckForExpiredCert(t *testing.T) {
 	originalNow := now
 	t.Cleanup(func() { now = originalNow })
 
