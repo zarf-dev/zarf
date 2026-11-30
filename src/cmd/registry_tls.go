@@ -6,10 +6,10 @@ package cmd
 import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"github.com/zarf-dev/zarf/src/types"
+	"github.com/zarf-dev/zarf/src/pkg/pki"
 )
 
-func addSourceRegistryTLSFlags(cmd *cobra.Command, v *viper.Viper, opts *types.RegistryTLSOptions) {
+func addSourceRegistryTLSFlags(cmd *cobra.Command, v *viper.Viper, opts *pki.ClientTLSFiles) {
 	fs := cmd.Flags()
 	fs.StringVar(&opts.CAFile, "source-tls-ca", v.GetString(VPkgSourceTLSCA),
 		"Path to a PEM-encoded CA bundle for the source Zarf package registry")
@@ -20,7 +20,7 @@ func addSourceRegistryTLSFlags(cmd *cobra.Command, v *viper.Viper, opts *types.R
 	cmd.MarkFlagsRequiredTogether("source-tls-cert", "source-tls-key")
 }
 
-func addDestinationRegistryTLSFlags(cmd *cobra.Command, v *viper.Viper, opts *types.RegistryTLSOptions) {
+func addDestinationRegistryTLSFlags(cmd *cobra.Command, v *viper.Viper, opts *pki.ClientTLSFiles) {
 	fs := cmd.Flags()
 	fs.StringVar(&opts.CAFile, "destination-tls-ca", v.GetString(VPkgDestinationTLSCA),
 		"Path to a PEM-encoded CA bundle for the destination Zarf package registry")

@@ -42,11 +42,11 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
+	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
-	"github.com/zarf-dev/zarf/src/types"
 )
 
 func newPackageCommand(architecture *architectureOptions) *cobra.Command {
@@ -227,8 +227,8 @@ type packageCreateOptions struct {
 	skipVersionCheck        bool
 	withBuildMachineInfo    bool
 	packageSigningFlags
-	sourceRegistryTLS      types.RegistryTLSOptions
-	destinationRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS      pki.ClientTLSFiles
+	destinationRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageCreateCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
@@ -404,7 +404,7 @@ type packageDeployOptions struct {
 	skipVersionCheck           bool
 	ociConcurrency             int
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageDeployCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
@@ -688,7 +688,7 @@ type packageMirrorResourcesOptions struct {
 	registryInfo       state.RegistryInfo
 	ociConcurrency     int
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageMirrorResourcesCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
@@ -895,7 +895,7 @@ func newPackageInspectCommand(v *viper.Viper, architecture *architectureOptions)
 type packageInspectDigestOptions struct {
 	*architectureOptions
 	namespaceOverride string
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageInspectDigestCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
@@ -959,7 +959,7 @@ type packageInspectValuesFilesOptions struct {
 	outputWriter               io.Writer
 	ociConcurrency             int
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageInspectValuesFilesOptions() *packageInspectValuesFilesOptions {
@@ -1072,7 +1072,7 @@ type packageInspectManifestsOptions struct {
 	outputWriter               io.Writer
 	ociConcurrency             int
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageInspectManifestsOptions() *packageInspectManifestsOptions {
@@ -1185,7 +1185,7 @@ type packageInspectSBOMOptions struct {
 	outputDir      string
 	ociConcurrency int
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageInspectSBOMOptions() *packageInspectSBOMOptions {
@@ -1274,7 +1274,7 @@ type packageInspectImagesOptions struct {
 	namespaceOverride string
 	ociConcurrency    int
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageInspectImagesOptions() *packageInspectImagesOptions {
@@ -1352,7 +1352,7 @@ type packageInspectDocumentationOptions struct {
 	outputDir      string
 	ociConcurrency int
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageInspectDocumentationOptions() *packageInspectDocumentationOptions {
@@ -1421,7 +1421,7 @@ type packageInspectDefinitionOptions struct {
 	namespaceOverride string
 	ociConcurrency    int
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageInspectDefinitionOptions() *packageInspectDefinitionOptions {
@@ -1644,7 +1644,7 @@ type packageRemoveOptions struct {
 	valuesFiles        []string
 	setValues          map[string]string
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageRemoveCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
@@ -1759,8 +1759,8 @@ type packagePublishOptions struct {
 	withBuildMachineInfo bool
 	tag                  string
 	packageVerifyFlags
-	sourceRegistryTLS      types.RegistryTLSOptions
-	destinationRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS      pki.ClientTLSFiles
+	destinationRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
@@ -1953,7 +1953,7 @@ type packagePullOptions struct {
 	outputDirectory string
 	ociConcurrency  int
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackagePullCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
@@ -2020,8 +2020,8 @@ type packageSignOptions struct {
 	confirm        bool
 	packageSigningFlags
 	packageVerifyFlags
-	sourceRegistryTLS      types.RegistryTLSOptions
-	destinationRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS      pki.ClientTLSFiles
+	destinationRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageSignCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
@@ -2198,7 +2198,7 @@ type packageVerifyOptions struct {
 	*architectureOptions
 	ociConcurrency int
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newPackageVerifyCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {

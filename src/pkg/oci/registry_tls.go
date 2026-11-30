@@ -18,9 +18,9 @@ func (o *OrasRemote) configureRegistryTLS() error {
 	if !ok {
 		return fmt.Errorf("registry TLS settings require an HTTP transport")
 	}
-	registryTransport, err := pki.RegistryTransport(base, o.registryTLS)
+	registryTransport, err := pki.TransportWithClientTLS(base, o.registryTLS)
 	if err != nil {
-		return err
+		return fmt.Errorf("unable to configure TLS for registry %q: %w", o.repo.Reference.Host(), err)
 	}
 	if selectProxy := registryTransport.Proxy; selectProxy != nil {
 		registryTransport.Proxy = func(req *http.Request) (*url.URL, error) {

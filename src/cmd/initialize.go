@@ -30,7 +30,6 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"github.com/zarf-dev/zarf/src/types"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/spf13/cobra"
@@ -64,7 +63,7 @@ type initOptions struct {
 	agentTLSKeyPath            string
 	agentMutationPolicy        string
 	packageVerifyFlags
-	sourceRegistryTLS types.RegistryTLSOptions
+	sourceRegistryTLS pki.ClientTLSFiles
 }
 
 func newInitCommand(architecture *architectureOptions) *cobra.Command {

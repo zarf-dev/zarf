@@ -13,6 +13,7 @@ import (
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/types"
@@ -38,9 +39,9 @@ type PublishFromOCIOptions struct {
 	// RemoteOptions configures transport policy for both registries.
 	types.RemoteOptions
 	// SourceRegistryTLS configures TLS for the source registry.
-	SourceRegistryTLS types.RegistryTLSOptions
+	SourceRegistryTLS pki.ClientTLSFiles
 	// DestinationRegistryTLS configures TLS for the destination registry.
-	DestinationRegistryTLS types.RegistryTLSOptions
+	DestinationRegistryTLS pki.ClientTLSFiles
 }
 
 // PublishFromOCI takes a source and destination registry reference and a PublishFromOCIOpts and copies the package from the source to the destination.
@@ -123,7 +124,7 @@ type PublishPackageOptions struct {
 	Retries int
 	types.RemoteOptions
 	// RegistryTLS configures TLS for the destination registry.
-	RegistryTLS types.RegistryTLSOptions
+	RegistryTLS pki.ClientTLSFiles
 	// Tag is an optional tag for the OCI reference separate from the package metadata.version
 	Tag string
 }
@@ -191,7 +192,7 @@ type PublishSkeletonOptions struct {
 	// RemoteOptions configures transport policy for sources and the destination.
 	types.RemoteOptions
 	// DestinationRegistryTLS configures TLS for the output registry.
-	DestinationRegistryTLS types.RegistryTLSOptions
+	DestinationRegistryTLS pki.ClientTLSFiles
 	// Tag is an optional tag for the OCI reference separate from the package metadata.version
 	Tag string
 }

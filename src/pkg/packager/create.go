@@ -22,6 +22,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
+	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
@@ -48,9 +49,9 @@ type CreateOptions struct {
 	// RemoteOptions configures transport policy for sources and the destination.
 	types.RemoteOptions
 	// SourceRegistryTLS configures TLS for the OCI differential package source.
-	SourceRegistryTLS types.RegistryTLSOptions
+	SourceRegistryTLS pki.ClientTLSFiles
 	// DestinationRegistryTLS configures TLS for the output registry.
-	DestinationRegistryTLS types.RegistryTLSOptions
+	DestinationRegistryTLS pki.ClientTLSFiles
 	// IsInteractive decides if Zarf can interactively prompt users through the CLI
 	IsInteractive bool
 	// SkipVersionCheck skips version requirement validation

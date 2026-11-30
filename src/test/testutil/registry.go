@@ -26,12 +26,11 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
-	"github.com/zarf-dev/zarf/src/types"
 )
 
 // SetupInMemoryRegistryMTLS starts an isolated registry requiring a client certificate.
 // It returns the registry address and paths to its client identity and trust bundle.
-func SetupInMemoryRegistryMTLS(ctx context.Context, t *testing.T) (string, types.RegistryTLSOptions) {
+func SetupInMemoryRegistryMTLS(ctx context.Context, t *testing.T) (string, pki.ClientTLSFiles) {
 	t.Helper()
 	serverPKI, clientPKI, err := pki.GenerateMTLSCerts(t.Name(), []string{"localhost"}, "localhost", "registry-client")
 	require.NoError(t, err)
@@ -55,7 +54,7 @@ func SetupInMemoryRegistryMTLS(ctx context.Context, t *testing.T) (string, types
 	t.Cleanup(server.Close)
 
 	dir := t.TempDir()
-	opts := types.RegistryTLSOptions{
+	opts := pki.ClientTLSFiles{
 		CAFile:   filepath.Join(dir, "ca.pem"),
 		CertFile: filepath.Join(dir, "client.pem"),
 		KeyFile:  filepath.Join(dir, "client-key.pem"),

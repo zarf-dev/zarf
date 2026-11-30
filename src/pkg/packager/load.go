@@ -21,6 +21,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
+	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
@@ -49,7 +50,7 @@ type LoadOptions struct {
 	// Only applicable to OCI + HTTP
 	types.RemoteOptions
 	// RegistryTLS configures TLS for an OCI package source.
-	RegistryTLS types.RegistryTLSOptions
+	RegistryTLS pki.ClientTLSFiles
 	// VerificationStrategy for explicit definition
 	layout.VerificationStrategy
 }

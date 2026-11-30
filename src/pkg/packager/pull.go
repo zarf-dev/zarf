@@ -19,6 +19,7 @@ import (
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/types"
@@ -48,7 +49,7 @@ type PullOptions struct {
 	CachePath string
 	types.RemoteOptions
 	// RegistryTLS configures TLS for an OCI package source.
-	RegistryTLS types.RegistryTLSOptions
+	RegistryTLS pki.ClientTLSFiles
 	// VerificationStrategy for explicit definition
 	layout.VerificationStrategy
 }

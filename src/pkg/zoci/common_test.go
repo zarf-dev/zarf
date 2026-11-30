@@ -131,7 +131,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 	clientCAs := x509.NewCertPool()
 	require.True(t, clientCAs.AppendCertsFromPEM(clientPKI.CA))
 	dir := t.TempDir()
-	registryTLS := types.RegistryTLSOptions{
+	registryTLS := pki.ClientTLSFiles{
 		CAFile:   filepath.Join(dir, "ca.pem"),
 		CertFile: filepath.Join(dir, "client.pem"),
 		KeyFile:  filepath.Join(dir, "client-key.pem"),
