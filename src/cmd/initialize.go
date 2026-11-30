@@ -148,7 +148,7 @@ func newInitCommand(architecture *architectureOptions) *cobra.Command {
 
 	cmd.Flags().SortFlags = true
 
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "init"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 

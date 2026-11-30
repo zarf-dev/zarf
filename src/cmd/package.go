@@ -283,8 +283,8 @@ func newPackageCreateCommand(v *viper.Viper, architecture *architectureOptions) 
 
 	cmd.MarkFlagsMutuallyExclusive("keyless", "signing-key")
 
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.create"))
-	cmd.Flags().AddFlagSet(newDestinationRegistryTLSFlagSet(v, &o.destinationRegistryTLS, "package.create"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
+	cmd.Flags().AddFlagSet(newDestinationRegistryTLSFlagSet(v, &o.destinationRegistryTLS))
 	return cmd
 }
 
@@ -445,7 +445,7 @@ func newPackageDeployCommand(v *viper.Viper, architecture *architectureOptions) 
 	cmd.Flags().BoolVar(&o.skipVersionCheck, "skip-version-check", false, "Ignore version requirements when deploying the package")
 	_ = cmd.Flags().MarkHidden("skip-version-check")
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.deploy"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 
@@ -739,7 +739,7 @@ func newPackageMirrorResourcesCommand(v *viper.Viper, architecture *architecture
 	cmd.Flags().BoolVar(&o.mirrorRepos, "repos", false, "mirror only the git repositories")
 	cmd.MarkFlagsMutuallyExclusive("images", "repos")
 
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.mirror_resources"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 
@@ -914,7 +914,7 @@ func newPackageInspectDigestCommand(v *viper.Viper, architecture *architectureOp
 		},
 	}
 	cmd.Flags().StringVarP(&o.namespaceOverride, "namespace", "n", o.namespaceOverride, lang.CmdPackageInspectFlagNamespace)
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.digest"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 
@@ -994,7 +994,7 @@ func newPackageInspectValuesFilesCommand(v *viper.Viper, architecture *architect
 	cmd.Flags().StringToStringVar(&o.setValues, "set-values", v.GetStringMapString(VPkgDeploySetValues), lang.CmdPackageDeployFlagSetValues)
 	cmd.Flags().BoolVar(&o.skipValuesSchemaValidation, "skip-values-schema-validation", false, lang.CmdPackageDeployFlagSkipValuesSchema)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.values_files"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 
@@ -1106,7 +1106,7 @@ func newPackageInspectManifestsCommand(v *viper.Viper, architecture *architectur
 	cmd.Flags().StringToStringVar(&o.setValues, "set-values", v.GetStringMapString(VPkgDeploySetValues), lang.CmdPackageDeployFlagSetValues)
 	cmd.Flags().BoolVar(&o.skipValuesSchemaValidation, "skip-values-schema-validation", false, lang.CmdPackageDeployFlagSkipValuesSchema)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.manifests"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 
@@ -1215,7 +1215,7 @@ func newPackageInspectSBOMCommand(v *viper.Viper, architecture *architectureOpti
 		"Key selection is supported only for v1beta1 packages.")
 	cmd.Flags().StringVar(&o.outputDir, "output", o.outputDir, lang.CmdPackageCreateFlagSbomOut)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.sbom"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 
@@ -1299,7 +1299,7 @@ func newPackageInspectImagesCommand(v *viper.Viper, architecture *architectureOp
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
 	cmd.Flags().StringVarP(&o.namespaceOverride, "namespace", "n", o.namespaceOverride, lang.CmdPackageInspectFlagNamespace)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.images"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 
@@ -1379,7 +1379,7 @@ func newPackageInspectDocumentationCommand(v *viper.Viper, architecture *archite
 	cmd.Flags().StringSliceVar(&o.keys, "keys", []string{}, "Comma-separated list of documentation keys to extract (e.g., 'configuration,changelog')")
 	cmd.Flags().StringVar(&o.outputDir, "output", o.outputDir, "Directory to extract documentation to (created under '<package-name>-documentation' subdirectory)")
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.documentation"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 
@@ -1446,7 +1446,7 @@ func newPackageInspectDefinitionCommand(v *viper.Viper, architecture *architectu
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
 	cmd.Flags().StringVarP(&o.namespaceOverride, "namespace", "n", o.namespaceOverride, lang.CmdPackageInspectFlagNamespace)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.definition"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 
@@ -1674,7 +1674,7 @@ func newPackageRemoveCommand(v *viper.Viper, architecture *architectureOptions) 
 	cmd.Flags().StringSliceVarP(&o.valuesFiles, "values", "v", []string{}, lang.CmdPackageRemoveFlagValuesFiles)
 	cmd.Flags().StringToStringVar(&o.setValues, "set-values", v.GetStringMapString(VPkgRemoveSetValues), lang.CmdPackageDeployFlagSetValues)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.remove"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 
@@ -1787,8 +1787,8 @@ func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions)
 	_ = cmd.Flags().MarkHidden("skip-version-check")
 	cmd.Flags().BoolVar(&o.withBuildMachineInfo, "with-build-machine-info", v.GetBool(VPkgPublishWithBuildMachineInfo), lang.CmdPackageCreateFlagWithBuildMachineInfo)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.publish"))
-	cmd.Flags().AddFlagSet(newDestinationRegistryTLSFlagSet(v, &o.destinationRegistryTLS, "package.publish"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
+	cmd.Flags().AddFlagSet(newDestinationRegistryTLSFlagSet(v, &o.destinationRegistryTLS))
 	return cmd
 }
 
@@ -1974,7 +1974,7 @@ func newPackagePullCommand(v *viper.Viper, architecture *architectureOptions) *c
 	cmd.Flags().StringVarP(&o.outputDirectory, "output-directory", "o", v.GetString(VPkgPullOutputDir), lang.CmdPackagePullFlagOutputDirectory)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
 
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.pull"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 
@@ -2069,8 +2069,8 @@ func newPackageSignCommand(v *viper.Viper, architecture *architectureOptions) *c
 
 	cmd.MarkFlagsMutuallyExclusive("keyless", "signing-key")
 
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.sign"))
-	cmd.Flags().AddFlagSet(newDestinationRegistryTLSFlagSet(v, &o.destinationRegistryTLS, "package.sign"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
+	cmd.Flags().AddFlagSet(newDestinationRegistryTLSFlagSet(v, &o.destinationRegistryTLS))
 	return cmd
 }
 
@@ -2225,7 +2225,7 @@ func newPackageVerifyCommand(v *viper.Viper, architecture *architectureOptions) 
 	}
 	markVerifyFlagsMutuallyExclusive(cmd)
 
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.verify"))
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
 	return cmd
 }
 

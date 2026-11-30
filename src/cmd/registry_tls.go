@@ -12,37 +12,31 @@ import (
 	"github.com/zarf-dev/zarf/src/types"
 )
 
-const registryTLSFlagGroupTitle = "Package Registry TLS Flags"
-
 func registryRemoteOptions(tlsOptions types.RegistryTLSOptions) types.RemoteOptions {
 	opts := defaultRemoteOptions()
 	opts.RegistryTLS = tlsOptions
 	return opts
 }
 
-func newSourceRegistryTLSFlagSet(v *viper.Viper, opts *types.RegistryTLSOptions, configPrefix string) *pflag.FlagSet {
-	fs := pflag.NewFlagSet("source-registry-tls", pflag.ContinueOnError)
-	key := configPrefix + ".source_registry.tls_"
-	fs.StringVar(&opts.CAFile, "source-registry-tls-ca", v.GetString(key+"ca"),
+func newSourceRegistryTLSFlagSet(v *viper.Viper, opts *types.RegistryTLSOptions) *pflag.FlagSet {
+	fs := pflag.NewFlagSet("source-tls", pflag.ContinueOnError)
+	fs.StringVar(&opts.CAFile, "source-tls-ca", v.GetString(VPkgSourceTLSCA),
 		"Path to a PEM-encoded CA bundle used to verify source Zarf package registries (adds to system trust)")
-	fs.StringVar(&opts.CertFile, "source-registry-tls-cert", v.GetString(key+"cert"),
+	fs.StringVar(&opts.CertFile, "source-tls-cert", v.GetString(VPkgSourceTLSCert),
 		"Path to a PEM-encoded client certificate chain used to authenticate to source Zarf package registries")
-	fs.StringVar(&opts.KeyFile, "source-registry-tls-key", v.GetString(key+"key"),
+	fs.StringVar(&opts.KeyFile, "source-tls-key", v.GetString(VPkgSourceTLSKey),
 		"Path to the PEM-encoded private key for the source Zarf package registry client certificate")
-	annotateFlagGroup(fs, registryTLSFlagGroupTitle)
 	return fs
 }
 
-func newDestinationRegistryTLSFlagSet(v *viper.Viper, opts *types.RegistryTLSOptions, configPrefix string) *pflag.FlagSet {
-	fs := pflag.NewFlagSet("destination-registry-tls", pflag.ContinueOnError)
-	key := configPrefix + ".destination_registry.tls_"
-	fs.StringVar(&opts.CAFile, "destination-registry-tls-ca", v.GetString(key+"ca"),
+func newDestinationRegistryTLSFlagSet(v *viper.Viper, opts *types.RegistryTLSOptions) *pflag.FlagSet {
+	fs := pflag.NewFlagSet("destination-tls", pflag.ContinueOnError)
+	fs.StringVar(&opts.CAFile, "destination-tls-ca", v.GetString(VPkgDestinationTLSCA),
 		"Path to a PEM-encoded CA bundle used to verify destination Zarf package registries (adds to system trust)")
-	fs.StringVar(&opts.CertFile, "destination-registry-tls-cert", v.GetString(key+"cert"),
+	fs.StringVar(&opts.CertFile, "destination-tls-cert", v.GetString(VPkgDestinationTLSCert),
 		"Path to a PEM-encoded client certificate chain used to authenticate to destination Zarf package registries")
-	fs.StringVar(&opts.KeyFile, "destination-registry-tls-key", v.GetString(key+"key"),
+	fs.StringVar(&opts.KeyFile, "destination-tls-key", v.GetString(VPkgDestinationTLSKey),
 		"Path to the PEM-encoded private key for the destination Zarf package registry client certificate")
-	annotateFlagGroup(fs, registryTLSFlagGroupTitle)
 	return fs
 }
 
@@ -51,10 +45,10 @@ func newDestinationRegistryTLSFlagSet(v *viper.Viper, opts *types.RegistryTLSOpt
 func registryTLSPreRunE(source, destination *types.RegistryTLSOptions, preRunE func(*cobra.Command, []string) error) func(*cobra.Command, []string) error {
 	return func(cmd *cobra.Command, args []string) error {
 		if incompleteRegistryTLSKeyPair(destination) {
-			return errors.New("--destination-registry-tls-cert and --destination-registry-tls-key must be provided together")
+			return errors.New("--destination-tls-cert and --destination-tls-key must be provided together")
 		}
 		if incompleteRegistryTLSKeyPair(source) {
-			return errors.New("--source-registry-tls-cert and --source-registry-tls-key must be provided together")
+			return errors.New("--source-tls-cert and --source-tls-key must be provided together")
 		}
 		if preRunE != nil {
 			return preRunE(cmd, args)

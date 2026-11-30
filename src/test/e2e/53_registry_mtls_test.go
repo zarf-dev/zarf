@@ -27,9 +27,9 @@ func TestRegistryMTLS(t *testing.T) {
 
 	tlsFlags := func(role string, opts types.RegistryTLSOptions) []string {
 		return []string{
-			"--" + role + "-registry-tls-ca=" + opts.CAFile,
-			"--" + role + "-registry-tls-cert=" + opts.CertFile,
-			"--" + role + "-registry-tls-key=" + opts.KeyFile,
+			"--" + role + "-tls-ca=" + opts.CAFile,
+			"--" + role + "-tls-cert=" + opts.CertFile,
+			"--" + role + "-tls-key=" + opts.KeyFile,
 		}
 	}
 	sourceFlags := tlsFlags("source", sourceTLS)
@@ -157,15 +157,28 @@ components:
 	stdout = run(append([]string{"package", "remove", localRef, "--confirm"}, sourceFlags...)...)
 	require.Contains(t, stdout, "mtls-remove-action")
 
-	t.Run("certificate from environment and key from flag", func(t *testing.T) {
-		t.Setenv("ZARF_PACKAGE_PULL_SOURCE_REGISTRY_TLS_CERT", sourceTLS.CertFile)
+	// FIXME: probably not necessary
+	t.Run("shared package TLS defaults", func(t *testing.T) {
+		tlsConfigPath := filepath.Join(t.TempDir(), "zarf-config.toml")
+		tlsConfig := fmt.Sprintf(`[package]
+source_tls_ca = %q
+destination_tls_ca = %q
+destination_tls_cert = %q
+destination_tls_key = %q
+`, sourceTLS.CAFile, destinationTLS.CAFile, destinationTLS.CertFile, destinationTLS.KeyFile)
+		require.NoError(t, os.WriteFile(tlsConfigPath, []byte(tlsConfig), 0o600))
+		t.Setenv("ZARF_CONFIG", tlsConfigPath)
+		t.Setenv("ZARF_PACKAGE_SOURCE_TLS_CERT", sourceTLS.CertFile)
 		stdout, stderr, err := e2e.Zarf(t, "package", "pull", sourceRef, "--output-directory", t.TempDir(), "--cache", cache,
-			"--source-registry-tls-ca", sourceTLS.CAFile, "--source-registry-tls-key", sourceTLS.KeyFile)
+			"--source-tls-key", sourceTLS.KeyFile)
+		require.NoError(t, err, stdout, stderr)
+		stdout, stderr, err = e2e.Zarf(t, "package", "publish", sourceRef, "oci://"+destination+"/configured", "--cache", cache,
+			"--source-tls-key", sourceTLS.KeyFile)
 		require.NoError(t, err, stdout, stderr)
 	})
 
 	// Incomplete pairs fail before attempting registry access.
-	_, stderr, err = e2e.Zarf(t, "package", "pull", sourceRef, "--source-registry-tls-cert", sourceTLS.CertFile)
+	_, stderr, err = e2e.Zarf(t, "package", "pull", sourceRef, "--source-tls-cert", sourceTLS.CertFile)
 	require.Error(t, err)
-	require.Contains(t, stderr, "--source-registry-tls-cert and --source-registry-tls-key must be provided together")
+	require.Contains(t, stderr, "--source-tls-cert and --source-tls-key must be provided together")
 }
