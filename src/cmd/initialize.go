@@ -77,7 +77,7 @@ func newInitCommand(architecture *architectureOptions) *cobra.Command {
 		Long:    lang.CmdInitLong,
 		Example: lang.CmdInitExample,
 		Args:    cobra.MaximumNArgs(1),
-		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
+		PreRunE: o.preRunE,
 		RunE:    o.run,
 	}
 
@@ -147,7 +147,7 @@ func newInitCommand(architecture *architectureOptions) *cobra.Command {
 
 	cmd.Flags().SortFlags = true
 
-	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS))
+	addSourceRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS)
 	return cmd
 }
 

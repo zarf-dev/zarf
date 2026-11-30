@@ -162,23 +162,22 @@ components:
 		tlsConfigPath := filepath.Join(t.TempDir(), "zarf-config.toml")
 		tlsConfig := fmt.Sprintf(`[package]
 source_tls_ca = %q
+source_tls_key = %q
 destination_tls_ca = %q
 destination_tls_cert = %q
 destination_tls_key = %q
-`, sourceTLS.CAFile, destinationTLS.CAFile, destinationTLS.CertFile, destinationTLS.KeyFile)
+`, sourceTLS.CAFile, sourceTLS.KeyFile, destinationTLS.CAFile, destinationTLS.CertFile, destinationTLS.KeyFile)
 		require.NoError(t, os.WriteFile(tlsConfigPath, []byte(tlsConfig), 0o600))
 		t.Setenv("ZARF_CONFIG", tlsConfigPath)
 		t.Setenv("ZARF_PACKAGE_SOURCE_TLS_CERT", sourceTLS.CertFile)
-		stdout, stderr, err := e2e.Zarf(t, "package", "pull", sourceRef, "--output-directory", t.TempDir(), "--cache", cache,
-			"--source-tls-key", sourceTLS.KeyFile)
+		stdout, stderr, err := e2e.Zarf(t, "package", "pull", sourceRef, "--output-directory", t.TempDir(), "--cache", cache)
 		require.NoError(t, err, stdout, stderr)
-		stdout, stderr, err = e2e.Zarf(t, "package", "publish", sourceRef, "oci://"+destination+"/configured", "--cache", cache,
-			"--source-tls-key", sourceTLS.KeyFile)
+		stdout, stderr, err = e2e.Zarf(t, "package", "publish", sourceRef, "oci://"+destination+"/configured", "--cache", cache)
 		require.NoError(t, err, stdout, stderr)
 	})
 
 	// Incomplete pairs fail before attempting registry access.
 	_, stderr, err = e2e.Zarf(t, "package", "pull", sourceRef, "--source-tls-cert", sourceTLS.CertFile)
 	require.Error(t, err)
-	require.Contains(t, stderr, "--source-tls-cert and --source-tls-key must be provided together")
+	require.Contains(t, stderr, "missing [source-tls-key]")
 }
