@@ -19,7 +19,6 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
-	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
 	ociDirectory "oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry/remote/auth"
@@ -99,7 +98,7 @@ type RemoteClientOptions struct {
 	// It is cloned before use and is never modified.
 	Transport *http.Transport
 	types.RemoteOptions
-	// RegistryTLS supplies additional trust roots and a client identity for this registry.
+	// RegistryTLS supplies trust roots and a client identity for this registry's HTTPS origin.
 	RegistryTLS types.RegistryTLSOptions
 }
 
@@ -111,17 +110,11 @@ type Remote struct {
 // NewRemote returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
 func NewRemote(ctx context.Context, url string, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
-	if options.RegistryTLS != (types.RegistryTLSOptions{}) {
-		transport, err := pki.RegistryTransport(options.Transport, options.RegistryTLS)
-		if err != nil {
-			return nil, err
-		}
-		options.Transport = transport
-	}
 	modifiers := []oci.Modifier{
 		oci.WithLogger(logger.From(ctx)),
 		oci.WithUserAgent("zarf/" + config.CLIVersion),
 		oci.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
+		oci.WithRegistryTLS(options.RegistryTLS),
 	}
 	if options.CredentialFunc != nil {
 		modifiers = append(modifiers, oci.WithCredentialFunc(options.CredentialFunc))
@@ -143,8 +136,8 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 	}
 	remote := &Remote{orasRemote}
 
-	// negotiate if required after the remote has been instantiated for any canonical updates (docker.io etc)
-	if options.PlainHTTP {
+	// Negotiate only for registries without explicit TLS settings and after normalizing the registry name.
+	if options.PlainHTTP && options.RegistryTLS == (types.RegistryTLSOptions{}) {
 		probeOptions := ocischeme.ProbeOptions{
 			InsecureSkipTLSVerify: options.InsecureSkipTLSVerify,
 		}

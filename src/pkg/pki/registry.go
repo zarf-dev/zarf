@@ -14,7 +14,8 @@ import (
 )
 
 // RegistryTransport clones base and adds registry trust roots and a client identity.
-// A nil base uses http.DefaultTransport. Existing transport settings are preserved.
+// A nil base uses http.DefaultTransport. The caller must scope this transport to
+// the registry's TLS connections.
 func RegistryTransport(base *http.Transport, opts types.RegistryTLSOptions) (*http.Transport, error) {
 	if (opts.CertFile == "") != (opts.KeyFile == "") {
 		return nil, fmt.Errorf("registry client certificate and private key must be provided together")
@@ -26,11 +27,16 @@ func RegistryTransport(base *http.Transport, opts types.RegistryTLSOptions) (*ht
 			return nil, fmt.Errorf("default HTTP transport is not an http.Transport")
 		}
 	}
+	if opts != (types.RegistryTLSOptions{}) && (base.DialTLSContext != nil || base.DialTLS != nil) { //nolint:staticcheck // A legacy TLS dialer also bypasses the registry TLS configuration.
+		return nil, fmt.Errorf("registry TLS settings cannot be combined with a custom TLS dialer")
+	}
 	transport := base.Clone()
 	if transport.TLSClientConfig == nil {
 		transport.TLSClientConfig = &tls.Config{}
-	} else {
-		transport.TLSClientConfig = transport.TLSClientConfig.Clone()
+	}
+	if opts != (types.RegistryTLSOptions{}) {
+		// Session resumption can carry TLS state from a handshake under the base policy.
+		transport.TLSClientConfig.ClientSessionCache = nil
 	}
 	if opts.CAFile != "" {
 		ca, err := os.ReadFile(opts.CAFile)
@@ -57,6 +63,7 @@ func RegistryTransport(base *http.Transport, opts types.RegistryTLSOptions) (*ht
 			return nil, fmt.Errorf("unable to load registry client certificate and private key: %w", err)
 		}
 		transport.TLSClientConfig.Certificates = []tls.Certificate{cert}
+		transport.TLSClientConfig.GetClientCertificate = nil
 	}
 	return transport, nil
 }

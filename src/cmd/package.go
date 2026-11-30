@@ -1823,7 +1823,6 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 	// Skeleton package - call PublishSkeleton
 	if isSkeletonPackage {
 		skeletonOpts := packager.PublishSkeletonOptions{
-			SourceRegistryTLS:      o.sourceRegistryTLS,
 			DestinationRegistryTLS: o.destinationRegistryTLS,
 			Architecture:           o.selectedArchitecture(),
 			OCIConcurrency:         o.ociConcurrency,
@@ -1889,7 +1888,6 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
 		RemoteOptions:        defaultRemoteOptions(),
-		RegistryTLS:          o.sourceRegistryTLS,
 		CachePath:            cachePath,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, packageSource, loadOpt)

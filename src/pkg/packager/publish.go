@@ -190,8 +190,6 @@ type PublishSkeletonOptions struct {
 	WithBuildMachineInfo bool
 	// RemoteOptions configures transport policy for sources and the destination.
 	types.RemoteOptions
-	// SourceRegistryTLS configures TLS for remote imports.
-	SourceRegistryTLS types.RegistryTLSOptions
 	// DestinationRegistryTLS configures TLS for the output registry.
 	DestinationRegistryTLS types.RegistryTLSOptions
 	// Tag is an optional tag for the OCI reference separate from the package metadata.version
@@ -238,7 +236,6 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 			Flavor:           opts.Flavor,
 			SkipVersionCheck: opts.SkipVersionCheck,
 			RemoteOptions:    opts.RemoteOptions,
-			RegistryTLS:      opts.SourceRegistryTLS,
 		},
 	})
 	if err != nil {

@@ -12,6 +12,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	"github.com/zarf-dev/zarf/src/types"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
@@ -36,6 +37,7 @@ type OrasRemote struct {
 	insecureSkipVerify *bool
 	log                *slog.Logger
 	retryPolicy        retry.Policy
+	registryTLS        types.RegistryTLSOptions
 }
 
 // Modifier is a function that modifies an OrasRemote
@@ -82,6 +84,12 @@ func WithTransport(transport *http.Transport) Modifier {
 		}
 		o.progTransport.Base = transport
 	}
+}
+
+// WithRegistryTLS applies trust roots and a client identity to the registry's
+// HTTPS origin. Requests to other origins use the base transport.
+func WithRegistryTLS(opts types.RegistryTLSOptions) Modifier {
+	return func(o *OrasRemote) { o.registryTLS = opts }
 }
 
 // WithUserAgent sets the user agent for the remote
@@ -167,6 +175,11 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 	}
 	if err := o.setRepository(ref); err != nil {
 		return nil, err
+	}
+	if o.registryTLS != (types.RegistryTLSOptions{}) {
+		if err := o.configureRegistryTLS(); err != nil {
+			return nil, err
+		}
 	}
 	return o, nil
 }
