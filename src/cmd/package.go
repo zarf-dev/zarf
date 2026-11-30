@@ -213,8 +213,9 @@ func (f *packageSigningFlags) validateSigningMode() error {
 }
 
 type packageCreateOptions struct {
-	destinationRegistryFlags
-	sourceRegistryFlags
+	sourceRegistryTLS      types.RegistryTLSOptions
+	destinationRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	confirm                 bool
 	output                  string
@@ -240,6 +241,7 @@ func newPackageCreateCommand(v *viper.Viper, architecture *architectureOptions) 
 		Args:    cobra.MaximumNArgs(1),
 		Short:   lang.CmdPackageCreateShort,
 		Long:    lang.CmdPackageCreateLong,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, &o.destinationRegistryTLS, nil),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return o.run(cmd, args)
 		},
@@ -281,9 +283,8 @@ func newPackageCreateCommand(v *viper.Viper, architecture *architectureOptions) 
 
 	cmd.MarkFlagsMutuallyExclusive("keyless", "signing-key")
 
-	// FIXME: don't really like this way of adding flags, maybe there's a better way
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.create")
-	addRegistryTLSFlags(cmd, v, &o.destinationRegistryTLS, "destination", "package.create")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.create"))
+	cmd.Flags().AddFlagSet(newDestinationRegistryTLSFlagSet(v, &o.destinationRegistryTLS, "package.create"))
 	return cmd
 }
 
@@ -366,7 +367,7 @@ func (o *packageCreateOptions) run(cmd *cobra.Command, args []string) error {
 		SkipSBOM:                o.skipSBOM,
 		OCIConcurrency:          o.ociConcurrency,
 		DifferentialPackagePath: o.differentialPackagePath,
-		RemoteOptions:           o.sourceRemoteOptions(),
+		RemoteOptions:           registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:               cachePath,
 		IsInteractive:           !o.confirm,
 		SkipVersionCheck:        o.skipVersionCheck,
@@ -386,7 +387,8 @@ func (o *packageCreateOptions) run(cmd *cobra.Command, args []string) error {
 }
 
 type packageDeployOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	valuesFiles                []string
 	namespaceOverride          string
@@ -417,7 +419,7 @@ func newPackageDeployCommand(v *viper.Viper, architecture *architectureOptions) 
 		Long:    lang.CmdPackageDeployLong,
 		Example: lang.CmdPackageDeployExample,
 		Args:    cobra.MaximumNArgs(1),
-		PreRunE: o.preRunE,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
 		RunE:    o.run,
 	}
 
@@ -443,7 +445,7 @@ func newPackageDeployCommand(v *viper.Viper, architecture *architectureOptions) 
 	cmd.Flags().BoolVar(&o.skipVersionCheck, "skip-version-check", false, "Ignore version requirements when deploying the package")
 	_ = cmd.Flags().MarkHidden("skip-version-check")
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.deploy")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.deploy"))
 	return cmd
 }
 
@@ -498,7 +500,7 @@ func (o *packageDeployOptions) run(cmd *cobra.Command, args []string) (err error
 		Filter:               filter,
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 		Connected:            o.connected,
 	}
@@ -521,7 +523,7 @@ func (o *packageDeployOptions) run(cmd *cobra.Command, args []string) (err error
 		Timeout:                    o.timeout,
 		Retries:                    o.retries,
 		OCIConcurrency:             o.ociConcurrency,
-		RemoteOptions:              o.sourceRemoteOptions(),
+		RemoteOptions:              registryRemoteOptions(o.sourceRegistryTLS),
 		IsInteractive:              !o.confirm,
 		SkipValuesSchemaValidation: o.skipValuesSchemaValidation,
 		SkipArchitectureCheck:      o.skipArchitectureCheck,
@@ -675,7 +677,8 @@ func getPackageYAMLHints(pkg api.Package, setVariables map[string]string) map[st
 }
 
 type packageMirrorResourcesOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	mirrorImages       bool
 	mirrorRepos        bool
@@ -700,7 +703,7 @@ func newPackageMirrorResourcesCommand(v *viper.Viper, architecture *architecture
 		Long:    lang.CmdPackageMirrorLong,
 		Example: lang.CmdPackageMirrorExample,
 		Args:    cobra.MaximumNArgs(1),
-		PreRunE: o.preRunE,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
 		RunE:    o.run,
 	}
 
@@ -736,7 +739,7 @@ func newPackageMirrorResourcesCommand(v *viper.Viper, architecture *architecture
 	cmd.Flags().BoolVar(&o.mirrorRepos, "repos", false, "mirror only the git repositories")
 	cmd.MarkFlagsMutuallyExclusive("images", "repos")
 
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.mirror_resources")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.mirror_resources"))
 	return cmd
 }
 
@@ -778,7 +781,7 @@ func (o *packageMirrorResourcesOptions) run(cmd *cobra.Command, args []string) (
 		Filter:               filter,
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, src, loadOpt)
@@ -891,7 +894,8 @@ func newPackageInspectCommand(v *viper.Viper, architecture *architectureOptions)
 }
 
 type packageInspectDigestOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	namespaceOverride string
 }
@@ -904,12 +908,13 @@ func newPackageInspectDigestCommand(v *viper.Viper, architecture *architectureOp
 		Long:    "Outputs the SHA256 digest of the package's OCI manifest. For OCI sources the digest is resolved directly from the registry. For local tarballs the manifest is computed deterministically from the package contents.",
 		Example: lang.CmdPackageInspectDigestExample,
 		Args:    cobra.MaximumNArgs(1),
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, nil),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return o.run(cmd.Context(), args)
 		},
 	}
 	cmd.Flags().StringVarP(&o.namespaceOverride, "namespace", "n", o.namespaceOverride, lang.CmdPackageInspectFlagNamespace)
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.inspect.digest")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.digest"))
 	return cmd
 }
 
@@ -921,7 +926,7 @@ func (o *packageInspectDigestOptions) run(ctx context.Context, args []string) er
 
 	opts := packager.PackageDigestOptions{
 		Architecture:      o.selectedArchitecture(),
-		RemoteOptions:     o.sourceRemoteOptions(),
+		RemoteOptions:     registryRemoteOptions(o.sourceRegistryTLS),
 		NamespaceOverride: o.namespaceOverride,
 	}
 
@@ -946,7 +951,8 @@ func (o *packageInspectDigestOptions) run(ctx context.Context, args []string) er
 }
 
 type packageInspectValuesFilesOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	components                 string
 	kubeVersion                string
@@ -974,7 +980,7 @@ func newPackageInspectValuesFilesCommand(v *viper.Viper, architecture *architect
 		Long:    "Creates, templates, and outputs the values-files to be sent to each chart. Does not consider values files builtin to charts",
 		Example: lang.CmdPackageInspectValuesFilesExample,
 		Args:    cobra.MaximumNArgs(1),
-		PreRunE: o.preRunE,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return o.run(cmd, args)
 		},
@@ -988,7 +994,7 @@ func newPackageInspectValuesFilesCommand(v *viper.Viper, architecture *architect
 	cmd.Flags().StringToStringVar(&o.setValues, "set-values", v.GetStringMapString(VPkgDeploySetValues), lang.CmdPackageDeployFlagSetValues)
 	cmd.Flags().BoolVar(&o.skipValuesSchemaValidation, "skip-values-schema-validation", false, lang.CmdPackageDeployFlagSkipValuesSchema)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.inspect.values_files")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.values_files"))
 	return cmd
 }
 
@@ -1021,7 +1027,7 @@ func (o *packageInspectValuesFilesOptions) run(cmd *cobra.Command, args []string
 		LayerSelection:       &zoci.LayerSelection{IncludeComponents: true},
 		Filter:               filters.BySelectState(o.components),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, src, loadOpts)
@@ -1038,7 +1044,7 @@ func (o *packageInspectValuesFilesOptions) run(cmd *cobra.Command, args []string
 		KubeVersion:                o.kubeVersion,
 		IsInteractive:              true,
 		SkipValuesSchemaValidation: o.skipValuesSchemaValidation,
-		RemoteOptions:              o.sourceRemoteOptions(),
+		RemoteOptions:              registryRemoteOptions(o.sourceRegistryTLS),
 	}
 	resources, err := packager.InspectPackageResources(ctx, pkgLayout, resourceOpts)
 	if err != nil {
@@ -1058,7 +1064,8 @@ func (o *packageInspectValuesFilesOptions) run(cmd *cobra.Command, args []string
 }
 
 type packageInspectManifestsOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	components                 string
 	kubeVersion                string
@@ -1085,7 +1092,7 @@ func newPackageInspectManifestsCommand(v *viper.Viper, architecture *architectur
 		Short:   "Template and output all manifests and charts in a package",
 		Example: lang.CmdPackageInspectManifestsExample,
 		Args:    cobra.MaximumNArgs(1),
-		PreRunE: o.preRunE,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return o.run(cmd, args)
 		},
@@ -1099,7 +1106,7 @@ func newPackageInspectManifestsCommand(v *viper.Viper, architecture *architectur
 	cmd.Flags().StringToStringVar(&o.setValues, "set-values", v.GetStringMapString(VPkgDeploySetValues), lang.CmdPackageDeployFlagSetValues)
 	cmd.Flags().BoolVar(&o.skipValuesSchemaValidation, "skip-values-schema-validation", false, lang.CmdPackageDeployFlagSkipValuesSchema)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.inspect.manifests")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.manifests"))
 	return cmd
 }
 
@@ -1132,7 +1139,7 @@ func (o *packageInspectManifestsOptions) run(cmd *cobra.Command, args []string) 
 		LayerSelection:       &zoci.LayerSelection{IncludeComponents: true},
 		Filter:               filters.BySelectState(o.components),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, src, loadOpts)
@@ -1149,7 +1156,7 @@ func (o *packageInspectManifestsOptions) run(cmd *cobra.Command, args []string) 
 		KubeVersion:                o.kubeVersion,
 		IsInteractive:              true,
 		SkipValuesSchemaValidation: o.skipValuesSchemaValidation,
-		RemoteOptions:              o.sourceRemoteOptions(),
+		RemoteOptions:              registryRemoteOptions(o.sourceRegistryTLS),
 	}
 
 	resources, err := packager.InspectPackageResources(ctx, pkgLayout, resourceOpts)
@@ -1175,7 +1182,8 @@ func (o *packageInspectManifestsOptions) run(cmd *cobra.Command, args []string) 
 
 // packageInspectSBOMOptions holds the command-line options for 'package inspect sbom' sub-command.
 type packageInspectSBOMOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	keys           []string
 	outputDir      string
@@ -1198,7 +1206,7 @@ func newPackageInspectSBOMCommand(v *viper.Viper, architecture *architectureOpti
 		Short:   "Output the package SBOM (Software Bill Of Materials) to the specified directory",
 		Example: lang.CmdPackageInspectSBOMExample,
 		Args:    cobra.MaximumNArgs(1),
-		PreRunE: o.preRunE,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
 		RunE:    o.run,
 	}
 
@@ -1207,7 +1215,7 @@ func newPackageInspectSBOMCommand(v *viper.Viper, architecture *architectureOpti
 		"Key selection is supported only for v1beta1 packages.")
 	cmd.Flags().StringVar(&o.outputDir, "output", o.outputDir, lang.CmdPackageCreateFlagSbomOut)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.inspect.sbom")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.sbom"))
 	return cmd
 }
 
@@ -1232,7 +1240,7 @@ func (o *packageInspectSBOMOptions) run(cmd *cobra.Command, args []string) (err 
 		LayerSelection:       &zoci.LayerSelection{SBOMs: &zoci.SBOMSelection{Keys: o.keys}},
 		Filter:               filters.Empty(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, src, loadOpts)
@@ -1264,7 +1272,8 @@ func (o *packageInspectSBOMOptions) run(cmd *cobra.Command, args []string) (err 
 }
 
 type packageInspectImagesOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	namespaceOverride string
 	ociConcurrency    int
@@ -1283,14 +1292,14 @@ func newPackageInspectImagesCommand(v *viper.Viper, architecture *architectureOp
 		Short:   "List all container images contained in the package",
 		Example: lang.CmdPackageInspectImagesExample,
 		Args:    cobra.MaximumNArgs(1),
-		PreRunE: o.preRunE,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
 		RunE:    o.run,
 	}
 
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
 	cmd.Flags().StringVarP(&o.namespaceOverride, "namespace", "n", o.namespaceOverride, lang.CmdPackageInspectFlagNamespace)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.inspect.images")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.images"))
 	return cmd
 }
 
@@ -1315,7 +1324,7 @@ func (o *packageInspectImagesOptions) run(cmd *cobra.Command, args []string) err
 		Filter:               filters.Empty(),
 		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 	}
 	pkg, err := packager.GetPackageFromSourceOrCluster(ctx, cluster, src, o.namespaceOverride, loadOpts)
@@ -1340,7 +1349,8 @@ func (o *packageInspectImagesOptions) run(cmd *cobra.Command, args []string) err
 }
 
 type packageInspectDocumentationOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	keys           []string
 	outputDir      string
@@ -1361,7 +1371,7 @@ func newPackageInspectDocumentationCommand(v *viper.Viper, architecture *archite
 		Short:   "Extract documentation files from the package",
 		Example: lang.CmdPackageInspectDocumentationExample,
 		Args:    cobra.MaximumNArgs(1),
-		PreRunE: o.preRunE,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
 		RunE:    o.run,
 	}
 
@@ -1369,7 +1379,7 @@ func newPackageInspectDocumentationCommand(v *viper.Viper, architecture *archite
 	cmd.Flags().StringSliceVar(&o.keys, "keys", []string{}, "Comma-separated list of documentation keys to extract (e.g., 'configuration,changelog')")
 	cmd.Flags().StringVar(&o.outputDir, "output", o.outputDir, "Directory to extract documentation to (created under '<package-name>-documentation' subdirectory)")
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.inspect.documentation")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.documentation"))
 	return cmd
 }
 
@@ -1391,7 +1401,7 @@ func (o *packageInspectDocumentationOptions) run(cmd *cobra.Command, args []stri
 		Filter:               filters.Empty(),
 		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 		LayerSelection:       &zoci.LayerSelection{Attachments: &zoci.AttachmentSelection{Keys: o.keys}},
 	}
@@ -1409,7 +1419,8 @@ func (o *packageInspectDocumentationOptions) run(cmd *cobra.Command, args []stri
 }
 
 type packageInspectDefinitionOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	namespaceOverride string
 	ociConcurrency    int
@@ -1428,14 +1439,14 @@ func newPackageInspectDefinitionCommand(v *viper.Viper, architecture *architectu
 		Short:   "Displays the 'zarf.yaml' definition for the specified package",
 		Example: lang.CmdPackageInspectDefinitionExample,
 		Args:    cobra.MaximumNArgs(1),
-		PreRunE: o.preRunE,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
 		RunE:    o.run,
 	}
 
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
 	cmd.Flags().StringVarP(&o.namespaceOverride, "namespace", "n", o.namespaceOverride, lang.CmdPackageInspectFlagNamespace)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.inspect.definition")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.inspect.definition"))
 	return cmd
 }
 
@@ -1460,7 +1471,7 @@ func (o *packageInspectDefinitionOptions) run(cmd *cobra.Command, args []string)
 		Filter:               filters.Empty(),
 		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 	}
 	pkg, err := packager.GetPackageFromSourceOrCluster(ctx, cluster, src, o.namespaceOverride, loadOpts)
@@ -1626,7 +1637,8 @@ func (o *packageListOptions) getDeployedPackages(ctx context.Context, args []str
 }
 
 type packageRemoveOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	namespaceOverride  string
 	confirm            bool
@@ -1648,7 +1660,7 @@ func newPackageRemoveCommand(v *viper.Viper, architecture *architectureOptions) 
 		Short:             lang.CmdPackageRemoveShort,
 		Long:              lang.CmdPackageRemoveLong,
 		Example:           lang.CmdPackageRemoveExample,
-		PreRunE:           o.preRunE,
+		PreRunE:           registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
 		RunE:              o.run,
 		ValidArgsFunction: getPackageCompletionArgs,
 	}
@@ -1662,7 +1674,7 @@ func newPackageRemoveCommand(v *viper.Viper, architecture *architectureOptions) 
 	cmd.Flags().StringSliceVarP(&o.valuesFiles, "values", "v", []string{}, lang.CmdPackageRemoveFlagValuesFiles)
 	cmd.Flags().StringToStringVar(&o.setValues, "set-values", v.GetStringMapString(VPkgRemoveSetValues), lang.CmdPackageDeployFlagSetValues)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.remove")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.remove"))
 	return cmd
 }
 
@@ -1697,7 +1709,7 @@ func (o *packageRemoveOptions) run(cmd *cobra.Command, args []string) error {
 		Filter:               filter,
 		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 	}
 	pkg, err := packager.GetPackageFromSourceOrCluster(ctx, c, packageSource, o.namespaceOverride, loadOpts)
@@ -1741,8 +1753,9 @@ func (o *packageRemoveOptions) run(cmd *cobra.Command, args []string) error {
 }
 
 type packagePublishOptions struct {
-	destinationRegistryFlags
-	sourceRegistryFlags
+	sourceRegistryTLS      types.RegistryTLSOptions
+	destinationRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	flavor               string
 	retries              int
@@ -1762,7 +1775,7 @@ func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions)
 		Short:   lang.CmdPackagePublishShort,
 		Example: lang.CmdPackagePublishExample,
 		Args:    cobra.ExactArgs(2),
-		PreRunE: o.preRunE,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, &o.destinationRegistryTLS, o.preRunE),
 		RunE:    o.run,
 	}
 
@@ -1774,8 +1787,8 @@ func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions)
 	_ = cmd.Flags().MarkHidden("skip-version-check")
 	cmd.Flags().BoolVar(&o.withBuildMachineInfo, "with-build-machine-info", v.GetBool(VPkgPublishWithBuildMachineInfo), lang.CmdPackageCreateFlagWithBuildMachineInfo)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.publish")
-	addRegistryTLSFlags(cmd, v, &o.destinationRegistryTLS, "destination", "package.publish")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.publish"))
+	cmd.Flags().AddFlagSet(newDestinationRegistryTLSFlagSet(v, &o.destinationRegistryTLS, "package.publish"))
 	return cmd
 }
 
@@ -1817,7 +1830,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			Architecture:           o.selectedArchitecture(),
 			OCIConcurrency:         o.ociConcurrency,
 			Retries:                o.retries,
-			RemoteOptions:          o.sourceRemoteOptions(),
+			RemoteOptions:          registryRemoteOptions(o.sourceRegistryTLS),
 			CachePath:              cachePath,
 			Flavor:                 o.flavor,
 			SkipVersionCheck:       o.skipVersionCheck,
@@ -1829,7 +1842,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		// The skeleton is already published, so failing to show the example should not fail the command.
-		if err := printSkeletonImportExample(ctx, pkgRef, o.destinationRemoteOptions()); err != nil {
+		if err := printSkeletonImportExample(ctx, pkgRef, registryRemoteOptions(o.destinationRegistryTLS)); err != nil {
 			l.Warn("unable to print the skeleton import example", "error", err)
 		}
 		return nil
@@ -1840,7 +1853,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			DestinationRegistryTLS: o.destinationRegistryTLS,
 			OCIConcurrency:         o.ociConcurrency,
 			Architecture:           o.selectedArchitecture(),
-			RemoteOptions:          o.sourceRemoteOptions(),
+			RemoteOptions:          registryRemoteOptions(o.sourceRegistryTLS),
 			Retries:                o.retries,
 		}
 
@@ -1873,7 +1886,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		Filter:               filters.Empty(),
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, packageSource, loadOpt)
@@ -1887,7 +1900,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 	publishPackageOpts := packager.PublishPackageOptions{
 		OCIConcurrency: o.ociConcurrency,
 		Retries:        o.retries,
-		RemoteOptions:  o.destinationRemoteOptions(),
+		RemoteOptions:  registryRemoteOptions(o.destinationRegistryTLS),
 		Tag:            o.tag,
 	}
 
@@ -1935,7 +1948,8 @@ func skeletonImportExample(pkg api.Package, ref registry.Reference) []v1alpha1.Z
 }
 
 type packagePullOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	shasum          string
 	outputDirectory string
@@ -1951,7 +1965,7 @@ func newPackagePullCommand(v *viper.Viper, architecture *architectureOptions) *c
 		Short:   lang.CmdPackagePullShort,
 		Example: lang.CmdPackagePullExample,
 		Args:    cobra.ExactArgs(1),
-		PreRunE: o.preRunE,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
 		RunE:    o.run,
 	}
 
@@ -1960,7 +1974,7 @@ func newPackagePullCommand(v *viper.Viper, architecture *architectureOptions) *c
 	cmd.Flags().StringVarP(&o.outputDirectory, "output-directory", "o", v.GetString(VPkgPullOutputDir), lang.CmdPackagePullFlagOutputDirectory)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
 
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.pull")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.pull"))
 	return cmd
 }
 
@@ -1987,7 +2001,7 @@ func (o *packagePullOptions) run(cmd *cobra.Command, args []string) error {
 		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 	})
 	if err != nil {
@@ -1998,8 +2012,9 @@ func (o *packagePullOptions) run(cmd *cobra.Command, args []string) error {
 }
 
 type packageSignOptions struct {
-	destinationRegistryFlags
-	sourceRegistryFlags
+	sourceRegistryTLS      types.RegistryTLSOptions
+	destinationRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	overwrite      bool
 	output         string
@@ -2020,6 +2035,7 @@ func newPackageSignCommand(v *viper.Viper, architecture *architectureOptions) *c
 		Short:   lang.CmdPackageSignShort,
 		Long:    lang.CmdPackageSignLong,
 		Example: lang.CmdPackageSignExample,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, &o.destinationRegistryTLS, nil),
 		RunE:    o.run,
 	}
 
@@ -2053,8 +2069,8 @@ func newPackageSignCommand(v *viper.Viper, architecture *architectureOptions) *c
 
 	cmd.MarkFlagsMutuallyExclusive("keyless", "signing-key")
 
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.sign")
-	addRegistryTLSFlags(cmd, v, &o.destinationRegistryTLS, "destination", "package.sign")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.sign"))
+	cmd.Flags().AddFlagSet(newDestinationRegistryTLSFlagSet(v, &o.destinationRegistryTLS, "package.sign"))
 	return cmd
 }
 
@@ -2109,7 +2125,7 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 		Filter:               filters.Empty(),
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 		VerificationStrategy: layout.VerifyNever,
 	}
@@ -2162,7 +2178,7 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 		_, err = packager.PublishPackage(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 			OCIConcurrency: o.ociConcurrency,
 			Retries:        o.retries,
-			RemoteOptions:  o.destinationRemoteOptions(),
+			RemoteOptions:  registryRemoteOptions(o.destinationRegistryTLS),
 			Tag:            publishTag,
 		})
 		return err
@@ -2179,7 +2195,8 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 }
 
 type packageVerifyOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	ociConcurrency int
 	packageVerifyFlags
@@ -2195,6 +2212,7 @@ func newPackageVerifyCommand(v *viper.Viper, architecture *architectureOptions) 
 		Short:   lang.CmdPackageVerifyShort,
 		Long:    lang.CmdPackageVerifyLong,
 		Example: lang.CmdPackageVerifyExample,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, nil),
 		RunE:    o.run,
 	}
 
@@ -2207,7 +2225,7 @@ func newPackageVerifyCommand(v *viper.Viper, architecture *architectureOptions) 
 	}
 	markVerifyFlagsMutuallyExclusive(cmd)
 
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "package.verify")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "package.verify"))
 	return cmd
 }
 
@@ -2229,7 +2247,7 @@ func (o *packageVerifyOptions) run(cmd *cobra.Command, args []string) error {
 		Filter:               filters.Empty(),
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 		CachePath:            cachePath,
 		LayerSelection:       &zoci.LayerSelection{},
 	}

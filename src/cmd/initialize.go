@@ -30,6 +30,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
+	"github.com/zarf-dev/zarf/src/types"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 
 	"github.com/spf13/cobra"
@@ -42,7 +43,8 @@ const (
 )
 
 type initOptions struct {
-	sourceRegistryFlags
+	sourceRegistryTLS types.RegistryTLSOptions
+
 	*architectureOptions
 	setVariables               map[string]string
 	valuesFiles                []string
@@ -76,7 +78,7 @@ func newInitCommand(architecture *architectureOptions) *cobra.Command {
 		Long:    lang.CmdInitLong,
 		Example: lang.CmdInitExample,
 		Args:    cobra.MaximumNArgs(1),
-		PreRunE: o.preRunE,
+		PreRunE: registryTLSPreRunE(&o.sourceRegistryTLS, nil, o.preRunE),
 		RunE:    o.run,
 	}
 
@@ -146,7 +148,7 @@ func newInitCommand(architecture *architectureOptions) *cobra.Command {
 
 	cmd.Flags().SortFlags = true
 
-	addRegistryTLSFlags(cmd, v, &o.sourceRegistryTLS, "source", "init")
+	cmd.Flags().AddFlagSet(newSourceRegistryTLSFlagSet(v, &o.sourceRegistryTLS, "init"))
 	return cmd
 }
 
@@ -234,7 +236,7 @@ func (o *initOptions) run(cmd *cobra.Command, args []string) error {
 		Filter:               filter,
 		Architecture:         o.selectedArchitecture(),
 		CachePath:            cachePath,
-		RemoteOptions:        o.sourceRemoteOptions(),
+		RemoteOptions:        registryRemoteOptions(o.sourceRegistryTLS),
 	}
 	pkgLayout, err := packager.LoadPackage(ctx, packageSource, loadOpt)
 	if err != nil {
