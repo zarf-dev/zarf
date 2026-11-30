@@ -87,7 +87,8 @@ func WithTransport(transport *http.Transport) Modifier {
 }
 
 // WithRegistryTLS applies trust roots and a client identity to the registry's
-// HTTPS origin. Requests to other origins use the base transport.
+// HTTPS origin. The client requires HTTPS for all requests and uses the base
+// transport for other origins.
 func WithRegistryTLS(opts *pki.GeneratedPKI) Modifier {
 	return func(o *OrasRemote) { o.registryTLS = opts }
 }

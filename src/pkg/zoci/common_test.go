@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -160,22 +161,32 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 
 	for _, tt := range []struct {
 		name                 string
+		storagePlainHTTP     bool
 		storageTrustedByBase bool
 	}{
 		{name: "redirect uses base trust and client identity policy", storageTrustedByBase: true},
 		{name: "redirect cannot use the registry CA"},
+		{name: "redirect to plaintext storage is blocked", storagePlainHTTP: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
+			var storageRequests atomic.Int32
 			storage := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				assert.Empty(t, r.TLS.PeerCertificates)
+				storageRequests.Add(1)
+				if r.TLS != nil {
+					assert.Empty(t, r.TLS.PeerCertificates)
+				}
 				_, err := io.WriteString(w, blob)
 				assert.NoError(t, err)
 			}))
-			storage.TLS = &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.RequestClientCert}
-			if !tt.storageTrustedByBase {
-				storage.TLS.Certificates = []tls.Certificate{registryCert}
+			if tt.storagePlainHTTP {
+				storage.Start()
+			} else {
+				storage.TLS = &tls.Config{MinVersion: tls.VersionTLS12, ClientAuth: tls.RequestClientCert}
+				if !tt.storageTrustedByBase {
+					storage.TLS.Certificates = []tls.Certificate{registryCert}
+				}
+				storage.StartTLS()
 			}
-			storage.StartTLS()
 			t.Cleanup(storage.Close)
 
 			registry := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -202,6 +213,11 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 			})
 			require.NoError(t, err)
 			got, err := content.FetchAll(t.Context(), remote.Repo(), desc)
+			if tt.storagePlainHTTP {
+				require.ErrorContains(t, err, "registry TLS settings require HTTPS")
+				require.Zero(t, storageRequests.Load())
+				return
+			}
 			if !tt.storageTrustedByBase {
 				var unknownAuthority x509.UnknownAuthorityError
 				require.ErrorAs(t, err, &unknownAuthority)

@@ -4,6 +4,7 @@
 package oci
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -42,8 +43,8 @@ func (o *OrasRemote) configureRegistryTLS(material pki.GeneratedPKI) error {
 	return nil
 }
 
-// registryOriginTransport selects TLS policy per request, including redirected
-// requests and requests to a bearer-token service.
+// registryOriginTransport requires HTTPS and selects TLS policy per request,
+// including redirected requests and requests to a bearer-token service.
 type registryOriginTransport struct {
 	authority string
 	registry  *http.Transport
@@ -51,7 +52,14 @@ type registryOriginTransport struct {
 }
 
 func (t registryOriginTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if req.URL.Scheme == "https" && httpsAuthority(req.URL) == t.authority {
+	if req.URL.Scheme != "https" {
+		err := fmt.Errorf("registry TLS settings require HTTPS, got scheme %q", req.URL.Scheme)
+		if req.Body != nil {
+			return nil, errors.Join(err, req.Body.Close())
+		}
+		return nil, err
+	}
+	if httpsAuthority(req.URL) == t.authority {
 		return t.registry.RoundTrip(req)
 	}
 	return t.base.RoundTrip(req)
