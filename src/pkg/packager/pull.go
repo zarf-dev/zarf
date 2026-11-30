@@ -49,7 +49,7 @@ type PullOptions struct {
 	CachePath string
 	types.RemoteOptions
 	// RegistryTLS configures TLS for an OCI package source.
-	RegistryTLS pki.ClientTLSFiles
+	RegistryTLS *pki.GeneratedPKI
 	// VerificationStrategy for explicit definition
 	layout.VerificationStrategy
 }

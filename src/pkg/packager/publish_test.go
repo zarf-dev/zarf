@@ -520,11 +520,11 @@ func TestPublishFromOCIWithPlainHTTPSourceAndMTLSDestination(t *testing.T) {
 	}
 	require.ErrorContains(t, PublishFromOCI(ctx, sourceRef, destinationRef, opts), "could not instantiate destination remote")
 
-	opts.DestinationRegistryTLS = destinationTLS
+	opts.DestinationRegistryTLS = &destinationTLS
 	require.NoError(t, PublishFromOCI(ctx, sourceRef, destinationRef, opts))
 	copied, err := LoadPackage(ctx, "oci://"+destinationRef.String(), LoadOptions{
 		Architecture: opts.Architecture,
-		RegistryTLS:  destinationTLS,
+		RegistryTLS:  &destinationTLS,
 		CachePath:    t.TempDir(),
 	})
 	require.NoError(t, err)

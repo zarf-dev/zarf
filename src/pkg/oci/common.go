@@ -37,7 +37,7 @@ type OrasRemote struct {
 	insecureSkipVerify *bool
 	log                *slog.Logger
 	retryPolicy        retry.Policy
-	registryTLS        pki.ClientTLSFiles
+	registryTLS        *pki.GeneratedPKI
 }
 
 // Modifier is a function that modifies an OrasRemote
@@ -88,7 +88,7 @@ func WithTransport(transport *http.Transport) Modifier {
 
 // WithRegistryTLS applies trust roots and a client identity to the registry's
 // HTTPS origin. Requests to other origins use the base transport.
-func WithRegistryTLS(opts pki.ClientTLSFiles) Modifier {
+func WithRegistryTLS(opts *pki.GeneratedPKI) Modifier {
 	return func(o *OrasRemote) { o.registryTLS = opts }
 }
 
@@ -176,10 +176,11 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 	if err := o.setRepository(ref); err != nil {
 		return nil, err
 	}
-	if o.registryTLS != (pki.ClientTLSFiles{}) {
-		if err := o.configureRegistryTLS(); err != nil {
+	if o.registryTLS != nil {
+		if err := o.configureRegistryTLS(*o.registryTLS); err != nil {
 			return nil, err
 		}
+		o.registryTLS = nil
 	}
 	return o, nil
 }

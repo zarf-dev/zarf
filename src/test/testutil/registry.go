@@ -28,9 +28,8 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 )
 
-// SetupInMemoryRegistryMTLS starts an isolated registry requiring a client certificate.
-// It returns the registry address and paths to its client identity and trust bundle.
-func SetupInMemoryRegistryMTLS(ctx context.Context, t *testing.T) (string, pki.ClientTLSFiles) {
+// SetupInMemoryRegistryMTLS starts an isolated registry and returns its address and client TLS material.
+func SetupInMemoryRegistryMTLS(ctx context.Context, t *testing.T) (string, pki.GeneratedPKI) {
 	t.Helper()
 	serverPKI, clientPKI, err := pki.GenerateMTLSCerts(t.Name(), []string{"localhost"}, "localhost", "registry-client")
 	require.NoError(t, err)
@@ -53,16 +52,7 @@ func SetupInMemoryRegistryMTLS(ctx context.Context, t *testing.T) (string, pki.C
 	server.StartTLS()
 	t.Cleanup(server.Close)
 
-	dir := t.TempDir()
-	opts := pki.ClientTLSFiles{
-		CAFile:   filepath.Join(dir, "ca.pem"),
-		CertFile: filepath.Join(dir, "client.pem"),
-		KeyFile:  filepath.Join(dir, "client-key.pem"),
-	}
-	require.NoError(t, os.WriteFile(opts.CAFile, clientPKI.CA, 0o600))
-	require.NoError(t, os.WriteFile(opts.CertFile, clientPKI.Cert, 0o600))
-	require.NoError(t, os.WriteFile(opts.KeyFile, clientPKI.Key, 0o600))
-	return server.Listener.Addr().String(), opts
+	return server.Listener.Addr().String(), clientPKI
 }
 
 // SetupInMemoryRegistryDynamic starts an in-memory registry on an auto-allocated port.

@@ -101,7 +101,7 @@ type RemoteClientOptions struct {
 	types.RemoteOptions
 	// RegistryTLS supplies trust roots and a client identity for this registry's HTTPS origin.
 	// When set, the registry is always accessed over HTTPS.
-	RegistryTLS pki.ClientTLSFiles
+	RegistryTLS *pki.GeneratedPKI
 }
 
 // Remote is a wrapper around the Oras remote repository with zarf specific functions
@@ -139,7 +139,7 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 	remote := &Remote{orasRemote}
 
 	// Negotiate only for registries without explicit TLS settings and after normalizing the registry name.
-	if options.PlainHTTP && options.RegistryTLS == (pki.ClientTLSFiles{}) {
+	if options.PlainHTTP && options.RegistryTLS == nil {
 		probeOptions := ocischeme.ProbeOptions{
 			InsecureSkipTLSVerify: options.InsecureSkipTLSVerify,
 		}

@@ -8,22 +8,14 @@ import (
 	"crypto/x509"
 	"fmt"
 	"net/http"
-	"os"
 )
 
-// ClientTLSFiles identifies PEM files for client-side trust roots and identity.
-// CAFile is optional. CertFile and KeyFile must be supplied together.
-type ClientTLSFiles struct {
-	CAFile   string
-	CertFile string
-	KeyFile  string
-}
-
 // TransportWithClientTLS clones base and adds trust roots and a client identity.
-// A nil base uses http.DefaultTransport. The updated settings apply to every TLS
-// handshake made by the returned transport.
-func TransportWithClientTLS(base *http.Transport, files ClientTLSFiles) (*http.Transport, error) {
-	if (files.CertFile == "") != (files.KeyFile == "") {
+// A nil base uses http.DefaultTransport. CA is optional. Cert and Key must be
+// provided together. A nil field omits that input. The updated settings apply
+// to every TLS handshake made by the returned transport.
+func TransportWithClientTLS(base *http.Transport, material GeneratedPKI) (*http.Transport, error) {
+	if (material.Cert == nil) != (material.Key == nil) {
 		return nil, fmt.Errorf("client certificate and private key must be provided together")
 	}
 	if base == nil {
@@ -33,25 +25,22 @@ func TransportWithClientTLS(base *http.Transport, files ClientTLSFiles) (*http.T
 			return nil, fmt.Errorf("default HTTP transport is not an http.Transport")
 		}
 	}
-	hasTLSFiles := files != (ClientTLSFiles{})
-	if hasTLSFiles && (base.DialTLSContext != nil || base.DialTLS != nil) { //nolint:staticcheck // A legacy TLS dialer also bypasses TLSClientConfig.
-		return nil, fmt.Errorf("client TLS files cannot be combined with a custom TLS dialer")
+	hasTLSMaterial := material.CA != nil || material.Cert != nil
+	if hasTLSMaterial && (base.DialTLSContext != nil || base.DialTLS != nil) { //nolint:staticcheck // A legacy TLS dialer also bypasses TLSClientConfig.
+		return nil, fmt.Errorf("client TLS material cannot be combined with a custom TLS dialer")
 	}
 	transport := base.Clone()
 	if transport.TLSClientConfig == nil {
 		transport.TLSClientConfig = &tls.Config{}
 	}
-	if hasTLSFiles {
+	if hasTLSMaterial {
 		// Session resumption can carry TLS state from a handshake under the base policy.
 		transport.TLSClientConfig.ClientSessionCache = nil
 	}
-	if files.CAFile != "" {
-		ca, err := os.ReadFile(files.CAFile)
-		if err != nil {
-			return nil, fmt.Errorf("unable to read CA bundle: %w", err)
-		}
+	if material.CA != nil {
 		roots := transport.TLSClientConfig.RootCAs
 		if roots == nil {
+			var err error
 			roots, err = x509.SystemCertPool()
 			if err != nil || roots == nil {
 				roots = x509.NewCertPool()
@@ -59,13 +48,13 @@ func TransportWithClientTLS(base *http.Transport, files ClientTLSFiles) (*http.T
 		} else {
 			roots = roots.Clone()
 		}
-		if !roots.AppendCertsFromPEM(ca) {
+		if !roots.AppendCertsFromPEM(material.CA) {
 			return nil, fmt.Errorf("CA bundle contains no valid certificates")
 		}
 		transport.TLSClientConfig.RootCAs = roots
 	}
-	if files.CertFile != "" {
-		cert, err := tls.LoadX509KeyPair(files.CertFile, files.KeyFile)
+	if material.Cert != nil {
+		cert, err := tls.X509KeyPair(material.Cert, material.Key)
 		if err != nil {
 			return nil, fmt.Errorf("unable to load client certificate and private key: %w", err)
 		}

@@ -11,8 +11,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 
@@ -130,15 +128,6 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 	require.NoError(t, err)
 	clientCAs := x509.NewCertPool()
 	require.True(t, clientCAs.AppendCertsFromPEM(clientPKI.CA))
-	dir := t.TempDir()
-	registryTLS := pki.ClientTLSFiles{
-		CAFile:   filepath.Join(dir, "ca.pem"),
-		CertFile: filepath.Join(dir, "client.pem"),
-		KeyFile:  filepath.Join(dir, "client-key.pem"),
-	}
-	require.NoError(t, os.WriteFile(registryTLS.CAFile, serverPKI.CA, 0o600))
-	require.NoError(t, os.WriteFile(registryTLS.CertFile, clientPKI.Cert, 0o600))
-	require.NoError(t, os.WriteFile(registryTLS.KeyFile, clientPKI.Key, 0o600))
 
 	const blob = "package layer"
 	desc := content.NewDescriptorFromBytes("application/octet-stream", []byte(blob))
@@ -150,7 +139,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 		t.Cleanup(registry.Close)
 		remote, err := NewRemote(t.Context(), strings.TrimPrefix(registry.URL, "http://")+"/test:latest", oci.PlatformForArch("amd64"), RemoteClientOptions{
 			RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
-			RegistryTLS:    registryTLS,
+			RegistryTLS:    &clientPKI,
 			CredentialFunc: auth.StaticCredential("", auth.EmptyCredential),
 		})
 		require.NoError(t, err)
@@ -161,7 +150,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 	t.Run("registry TLS rejects HTTPS proxies", func(t *testing.T) {
 		remote, err := NewRemote(t.Context(), "registry.example/test:latest", oci.PlatformForArch("amd64"), RemoteClientOptions{
 			Transport:      &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "https", Host: "127.0.0.1:1"})},
-			RegistryTLS:    registryTLS,
+			RegistryTLS:    &clientPKI,
 			CredentialFunc: auth.StaticCredential("", auth.EmptyCredential),
 		})
 		require.NoError(t, err)
@@ -208,7 +197,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 			base := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: baseRoots, MinVersion: tls.VersionTLS12}}
 			remote, err := NewRemote(t.Context(), strings.TrimPrefix(registry.URL, "https://")+"/test:latest", oci.PlatformForArch("amd64"), RemoteClientOptions{
 				Transport:      base,
-				RegistryTLS:    registryTLS,
+				RegistryTLS:    &clientPKI,
 				CredentialFunc: auth.StaticCredential("", auth.EmptyCredential),
 			})
 			require.NoError(t, err)

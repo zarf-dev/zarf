@@ -49,9 +49,9 @@ type CreateOptions struct {
 	// RemoteOptions configures transport policy for sources and the destination.
 	types.RemoteOptions
 	// SourceRegistryTLS configures TLS for the OCI differential package source.
-	SourceRegistryTLS pki.ClientTLSFiles
+	SourceRegistryTLS *pki.GeneratedPKI
 	// DestinationRegistryTLS configures TLS for the output registry.
-	DestinationRegistryTLS pki.ClientTLSFiles
+	DestinationRegistryTLS *pki.GeneratedPKI
 	// IsInteractive decides if Zarf can interactively prompt users through the CLI
 	IsInteractive bool
 	// SkipVersionCheck skips version requirement validation

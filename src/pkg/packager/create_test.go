@@ -290,14 +290,14 @@ func TestPackageCreateDifferentialOCIPackage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			registry, registryTLS := testutil.SetupInMemoryRegistryMTLS(ctx, t)
 			packageSource, err := Create(ctx, tt.oldPackagePath, "oci://"+registry+"/packages", CreateOptions{
-				DestinationRegistryTLS: registryTLS,
+				DestinationRegistryTLS: &registryTLS,
 				CachePath:              t.TempDir(),
 			})
 			require.NoError(t, err)
 			tmpdir := t.TempDir()
 			newPackageSource, err := Create(ctx, tt.newPackagePath, tmpdir, CreateOptions{
 				DifferentialPackagePath: "oci://" + packageSource,
-				SourceRegistryTLS:       registryTLS,
+				SourceRegistryTLS:       &registryTLS,
 				CachePath:               t.TempDir(),
 			})
 			require.NoError(t, err)

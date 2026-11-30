@@ -30,7 +30,7 @@ type PackageDigestOptions struct {
 	Architecture  string
 	RemoteOptions types.RemoteOptions
 	// RegistryTLS configures TLS for an OCI package source.
-	RegistryTLS pki.ClientTLSFiles
+	RegistryTLS *pki.GeneratedPKI
 	// Cluster is required when the source is a deployed package name (cluster source).
 	Cluster *cluster.Cluster
 	// NamespaceOverride is the namespace override used when the package was deployed,

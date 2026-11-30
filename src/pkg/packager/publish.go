@@ -39,9 +39,9 @@ type PublishFromOCIOptions struct {
 	// RemoteOptions configures transport policy for both registries.
 	types.RemoteOptions
 	// SourceRegistryTLS configures TLS for the source registry.
-	SourceRegistryTLS pki.ClientTLSFiles
+	SourceRegistryTLS *pki.GeneratedPKI
 	// DestinationRegistryTLS configures TLS for the destination registry.
-	DestinationRegistryTLS pki.ClientTLSFiles
+	DestinationRegistryTLS *pki.GeneratedPKI
 }
 
 // PublishFromOCI takes a source and destination registry reference and a PublishFromOCIOpts and copies the package from the source to the destination.
@@ -124,7 +124,7 @@ type PublishPackageOptions struct {
 	Retries int
 	types.RemoteOptions
 	// RegistryTLS configures TLS for the destination registry.
-	RegistryTLS pki.ClientTLSFiles
+	RegistryTLS *pki.GeneratedPKI
 	// Tag is an optional tag for the OCI reference separate from the package metadata.version
 	Tag string
 }
@@ -192,7 +192,7 @@ type PublishSkeletonOptions struct {
 	// RemoteOptions configures transport policy for sources and the destination.
 	types.RemoteOptions
 	// DestinationRegistryTLS configures TLS for the output registry.
-	DestinationRegistryTLS pki.ClientTLSFiles
+	DestinationRegistryTLS *pki.GeneratedPKI
 	// Tag is an optional tag for the OCI reference separate from the package metadata.version
 	Tag string
 }
