@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -141,7 +142,37 @@ func ParseLocalFile(ctx context.Context, path string) (Values, error) {
 			Err:      fmt.Errorf("%s", yaml.FormatError(err, true, true)),
 		}
 	}
+	normalizeIntegers(m)
 	return m, nil
+}
+
+// normalizeIntegers converts uint64 values produced by goccy/go-yaml to int64 when they fit,
+// or float64 otherwise, matching InferType and Helm's Sprig kindIs expectations.
+func normalizeIntegers(val any) any {
+	switch v := val.(type) {
+	case map[string]any:
+		for k, sub := range v {
+			v[k] = normalizeIntegers(sub)
+		}
+		return v
+	case Values:
+		for k, sub := range v {
+			v[k] = normalizeIntegers(sub)
+		}
+		return v
+	case []any:
+		for i, sub := range v {
+			v[i] = normalizeIntegers(sub)
+		}
+		return v
+	case uint64:
+		if v <= math.MaxInt64 {
+			return int64(v)
+		}
+		return float64(v)
+	default:
+		return val
+	}
 }
 
 // InferType converts a --set-values scalar string into its natural type: "true"/"false" become
