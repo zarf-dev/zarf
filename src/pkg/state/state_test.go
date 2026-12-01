@@ -136,6 +136,62 @@ func TestDeployedPackageGetPackageConnectivity(t *testing.T) {
 	}
 }
 
+func TestDeployedComponentGetLastEvent(t *testing.T) {
+	t.Parallel()
+
+	ts := time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)
+	for _, tt := range []struct {
+		name      string
+		component DeployedComponent
+		want      ComponentEvent
+	}{
+		{
+			name: "empty component returns zero event",
+		},
+		{
+			name:      "legacy succeeded status",
+			component: DeployedComponent{Status: ComponentStatusSucceeded},
+			want:      ComponentEvent{Type: EventTypeDeploy, Outcome: EventOutcomeSucceeded},
+		},
+		{
+			name:      "legacy deploying status",
+			component: DeployedComponent{Status: ComponentStatusDeploying},
+			want:      ComponentEvent{Type: EventTypeDeploy, Outcome: EventOutcomeInProgress},
+		},
+		{
+			name:      "legacy removing status",
+			component: DeployedComponent{Status: ComponentStatusRemoving},
+			want:      ComponentEvent{Type: EventTypeRemove, Outcome: EventOutcomeInProgress},
+		},
+		{
+			name:      "legacy failed status",
+			component: DeployedComponent{Status: ComponentStatusFailed},
+			want:      ComponentEvent{Type: EventTypeDeploy, Outcome: EventOutcomeFailed},
+		},
+		{
+			name: "current LastEvent takes precedence over legacy Status",
+			component: DeployedComponent{
+				Status:    ComponentStatusDeploying,
+				LastEvent: ComponentEvent{Type: EventTypeRemove, Outcome: EventOutcomeSucceeded, Timestamp: ts},
+			},
+			want: ComponentEvent{Type: EventTypeRemove, Outcome: EventOutcomeSucceeded, Timestamp: ts},
+		},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			require.Equal(t, tt.want, tt.component.GetLastEvent())
+		})
+	}
+
+	t.Run("unmarshaled pre-1.0 and current JSON records match", func(t *testing.T) {
+		t.Parallel()
+		var legacy, current DeployedComponent
+		require.NoError(t, json.Unmarshal([]byte(`{"name":"app","status":"Succeeded"}`), &legacy))
+		require.NoError(t, json.Unmarshal([]byte(`{"name":"app","lastEvent":{"type":"Deploy","outcome":"Succeeded"}}`), &current))
+		require.Equal(t, current.GetLastEvent(), legacy.GetLastEvent())
+	})
+}
+
 func TestSetDeployConfigLegacyConnectivity(t *testing.T) {
 	t.Parallel()
 
