@@ -42,28 +42,15 @@ func newInternalCommand(rootCmd *cobra.Command) *cobra.Command {
 	return cmd
 }
 
-type internalAgentOptions struct{}
-
 func newInternalAgentCommand() *cobra.Command {
-	o := &internalAgentOptions{}
-
-	cmd := &cobra.Command{
+	return &cobra.Command{
 		Use:   "agent",
 		Short: lang.CmdInternalAgentShort,
 		Long:  lang.CmdInternalAgentLong,
-		RunE:  o.run,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			return agent.StartWebhook(cmd.Context())
+		},
 	}
-
-	return cmd
-}
-
-func (o *internalAgentOptions) run(cmd *cobra.Command, _ []string) error {
-	ctx := cmd.Context()
-	c, err := cluster.New(ctx)
-	if err != nil {
-		return err
-	}
-	return agent.StartWebhook(ctx, c)
 }
 
 type internalGenCliDocsOptions struct {

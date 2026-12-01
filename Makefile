@@ -115,6 +115,12 @@ build-cli-linux: build-cli-linux-amd build-cli-linux-arm ## Build the Zarf CLI f
 
 build-cli: build-cli-linux-amd build-cli-linux-arm build-cli-mac-intel build-cli-mac-apple build-cli-windows-amd build-cli-windows-arm ## Build the CLI
 
+.PHONY: build-agent build-agent-linux-amd64 build-agent-linux-arm64
+build-agent: build-agent-linux-amd64 build-agent-linux-arm64 ## Build the Zarf Agent for Linux on AMD64 and ARM64
+
+build-agent-linux-amd64 build-agent-linux-arm64: build-agent-linux-%:
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build -ldflags="-s -w" -o build/zarf-agent-linux-$* ./src/cmd/zarf-agent
+
 docs-and-schema: ## Generate the Zarf Documentation and Schema
 	go generate ./src/pkg/schema
 	ZARF_CONFIG=hack/empty-config.toml go run main.go internal gen-cli-docs
@@ -127,14 +133,9 @@ init-package-with-agent: build build-local-agent-image init-package
 init-package-local-agent:
 	@test "$(AGENT_IMAGE_TAG)" != "local" || $(MAKE) build-local-agent-image
 
-build-local-agent-image: ## Build the Zarf agent image to be used in a locally built init package
-	@ if [ "$(ARCH)" = "amd64" ] && [ ! -s ./build/zarf ]; then $(MAKE) build-cli-linux-amd; fi
-	@ if [ "$(ARCH)" = "amd64" ]; then cp build/zarf build/zarf-linux-amd64; fi
-	@ if [ "$(ARCH)" = "arm64" ] && [ ! -s ./build/zarf-arm ]; then $(MAKE) build-cli-linux-arm; fi
-	@ if [ "$(ARCH)" = "arm64" ]; then cp build/zarf-arm build/zarf-linux-arm64; fi
+.PHONY: build-local-agent-image
+build-local-agent-image: build-agent-linux-$(ARCH) ## Build the Zarf agent image to be used in a locally built init package
 	docker buildx build --load --platform linux/$(ARCH) --tag ghcr.io/zarf-dev/zarf/agent:local .
-	@ if [ "$(ARCH)" = "amd64" ]; then rm build/zarf-linux-amd64; fi
-	@ if [ "$(ARCH)" = "arm64" ]; then rm build/zarf-linux-arm64; fi
 
 init-package: ## Create the zarf init package (must `brew install coreutils` on macOS and have `docker` first)
 	@test -s $(ZARF_BIN) || $(MAKE)
@@ -165,7 +166,7 @@ template-init-package-v1beta1: ## Render the v1beta1 init package and publishabl
 	$(ZARF_BIN) dev template packages/init/v1beta1/zarf.tpl.yaml
 
 init-package-v1beta1: ## Build the local agent and create the v1beta1 init package
-	$(MAKE) $(sort $(BUILD_CLI_FOR_SYSTEM) $(if $(filter arm64,$(ARCH)),build-cli-linux-arm,build-cli-linux-amd))
+	$(MAKE) $(BUILD_CLI_FOR_SYSTEM)
 	$(MAKE) build-local-agent-image
 	$(MAKE) template-init-package-v1beta1
 	$(ZARF_BIN) package create packages/init/v1beta1 -o build/v1beta1-init -a $(ARCH) --features=v1beta1=true
