@@ -25,7 +25,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Setup golang
-        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
@@ -37,7 +37,7 @@ jobs:
         run: make scan-govulncheck
 
       - name: Upload govulncheck SARIF to Code Scanning
-        uses: github/codeql-action/upload-sarif@33d7b85da1a04171e211befe2c739303b9a4c066 # v4.39.3
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         if: ${{ always() && github.ref == 'refs/heads/main' }}
         with:
           sarif_file: build/govulncheck.sarif
@@ -67,7 +67,7 @@ jobs:
           cat build/grype-summary.md >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload grype SARIF to Code Scanning
-        uses: github/codeql-action/upload-sarif@9b3254085494b55a0f7c4c2b3d2d52cc712ce370 # v4.39.1
+        uses: github/codeql-action/upload-sarif@1bd86f2fdb4b86187fa4059f16f31a3202acc9ea # v4.39.4
         if: ${{ always() && github.ref == 'refs/heads/main' }}
         with:
           sarif_file: build/grype.sarif
