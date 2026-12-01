@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-package oci
+package ocitransport
 
 import (
 	"errors"
@@ -12,16 +12,18 @@ import (
 	"strings"
 
 	"github.com/zarf-dev/zarf/src/pkg/pki"
+	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
-func (o *OrasRemote) configureRegistryTLS(material pki.GeneratedPKI) error {
-	base, ok := o.progTransport.Base.(*http.Transport)
+// ConfigureRegistryTLS requires HTTPS and applies TLS material only to the registry's origin.
+func ConfigureRegistryTLS(transport *retry.Transport, host string, material pki.GeneratedPKI) error {
+	base, ok := transport.Base.(*http.Transport)
 	if !ok {
 		return fmt.Errorf("registry TLS settings require an HTTP transport")
 	}
 	registryTransport, err := pki.TransportWithClientTLS(base, material)
 	if err != nil {
-		return fmt.Errorf("unable to configure TLS for registry %q: %w", o.repo.Reference.Host(), err)
+		return fmt.Errorf("unable to configure TLS for registry %q: %w", host, err)
 	}
 	if selectProxy := registryTransport.Proxy; selectProxy != nil {
 		registryTransport.Proxy = func(req *http.Request) (*url.URL, error) {
@@ -33,13 +35,12 @@ func (o *OrasRemote) configureRegistryTLS(material pki.GeneratedPKI) error {
 			return proxyURL, err
 		}
 	}
-	registryURL := &url.URL{Scheme: "https", Host: o.repo.Reference.Host()}
-	o.progTransport.Base = registryOriginTransport{
+	registryURL := &url.URL{Scheme: "https", Host: host}
+	transport.Base = registryOriginTransport{
 		authority: httpsAuthority(registryURL),
 		registry:  registryTransport,
 		base:      base,
 	}
-	o.repo.PlainHTTP = false
 	return nil
 }
 

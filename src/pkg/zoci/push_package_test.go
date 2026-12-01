@@ -61,6 +61,59 @@ func TestPushPackage(t *testing.T) {
 	require.Equal(t, pkgLayout.Definition().Metadata.Version, configPkg.Metadata.Version)
 }
 
+func TestPublishAndCopyWithZarfReferences(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	pkg := buildVirtualPackage(ctx, t)
+	pkgLayout, err := layout.LoadFromTar(ctx, pkg.packagePath, layout.PackageLayoutOptions{Filter: filters.Empty()})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
+
+	remoteOptions := types.RemoteOptions{PlainHTTP: true}
+	source, err := packager.PublishPackageTo(ctx, pkgLayout, oci.Reference{Registry: pkg.registryAddr}, packager.PublishPackageOptions{
+		RemoteOptions: remoteOptions,
+		Tag:           "source-tag",
+	})
+	require.NoError(t, err)
+	require.Equal(t, pkgLayout.Definition().Metadata.Name, source.Repository)
+	require.Equal(t, "source-tag", source.Tag())
+
+	destination := oci.Reference{Registry: pkg.registryAddr, Repository: "copies/" + source.Repository, Selector: "copied-tag"}
+	sourceByDigest := source
+	sourceByDigest.Selector = pkgLayout.Digest()
+	arch := pkgLayout.Definition().Build.Architecture
+	require.NoError(t, packager.CopyPackage(ctx, sourceByDigest, destination, packager.PublishFromOCIOptions{
+		Architecture:  arch,
+		RemoteOptions: remoteOptions,
+	}))
+
+	platform := oci.PlatformForArch(arch)
+	packageRemoteOptions := zoci.PackageRemoteOptions{RemoteOptions: remoteOptions}
+	copied, err := zoci.NewPackageRemote(ctx, destination, platform, packageRemoteOptions)
+	require.NoError(t, err)
+	desc, err := copied.ResolveRoot(ctx)
+	require.NoError(t, err)
+	require.Equal(t, pkgLayout.Digest(), desc.Digest.String())
+
+	// The copy must transfer the package content as well as create the tag.
+	pulled, err := packager.LoadPackage(ctx, "oci://"+destination.String(), packager.LoadOptions{
+		Architecture:         arch,
+		CachePath:            t.TempDir(),
+		Filter:               filters.Empty(),
+		RemoteOptions:        remoteOptions,
+		VerificationStrategy: layout.VerifyNever,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pulled.Cleanup()) })
+	require.Equal(t, pkgLayout.Definition().Metadata.Name, pulled.Definition().Metadata.Name)
+
+	destination.Selector = source.Tag()
+	untagged, err := zoci.NewPackageRemote(ctx, destination, platform, packageRemoteOptions)
+	require.NoError(t, err)
+	_, err = untagged.ResolveRoot(ctx)
+	require.ErrorIs(t, err, oci.ErrNotFound)
+}
+
 func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 	ctx := testutil.TestContext(t)
 	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)

@@ -4,20 +4,19 @@
 package oci
 
 import (
-	"crypto/tls"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
-	"oras.land/oras-go/v2/registry/remote/credentials"
 	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
@@ -62,7 +61,7 @@ func WithInsecureSkipVerify(insecure bool) Modifier {
 		transport, ok := o.progTransport.Base.(*http.Transport)
 		if ok {
 			transport = transport.Clone()
-			applyInsecureSkipVerify(transport, insecure)
+			ocitransport.SetInsecureSkipVerify(transport, insecure)
 			o.progTransport.Base = transport
 			return
 		}
@@ -80,7 +79,7 @@ func WithTransport(transport *http.Transport) Modifier {
 		}
 		transport = transport.Clone()
 		if o.insecureSkipVerify != nil {
-			applyInsecureSkipVerify(transport, *o.insecureSkipVerify)
+			ocitransport.SetInsecureSkipVerify(transport, *o.insecureSkipVerify)
 		}
 		o.progTransport.Base = transport
 	}
@@ -155,15 +154,9 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse OCI reference %q: %w", url, err)
 	}
-	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, fmt.Errorf("http.DefaultTransport is not an *http.Transport, something mutated global net/http variables")
-	}
-	progTransport := retry.NewTransport(defaultTransport.Clone())
-	client := &auth.Client{
-		Client: &http.Client{Transport: progTransport},
-		Header: http.Header{"User-Agent": {"oras-go"}},
-		Cache:  auth.NewCache(),
+	client, progTransport, err := ocitransport.NewClient(nil)
+	if err != nil {
+		return nil, err
 	}
 	o := &OrasRemote{
 		repo:           &remote.Repository{Client: client},
@@ -178,9 +171,10 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 		return nil, err
 	}
 	if o.registryTLS != nil {
-		if err := o.configureRegistryTLS(*o.registryTLS); err != nil {
+		if err := ocitransport.ConfigureRegistryTLS(o.progTransport, o.repo.Reference.Host(), *o.registryTLS); err != nil {
 			return nil, err
 		}
+		o.repo.PlainHTTP = false
 		o.registryTLS = nil
 	}
 	return o, nil
@@ -200,38 +194,12 @@ func (o *OrasRemote) Log() *slog.Logger {
 func (o *OrasRemote) setRepository(ref registry.Reference) error {
 	o.root = nil
 
-	// patch docker.io to registry-1.docker.io
-	// this allows end users to use docker.io as an alias for registry-1.docker.io
-	if ref.Registry == "docker.io" {
-		ref.Registry = "registry-1.docker.io"
-	}
+	ref.Registry = ocitransport.RegistryHost(ref.Registry)
 	client, ok := o.repo.Client.(*auth.Client)
 	if !ok {
 		return fmt.Errorf("repository client is not an auth client")
 	}
 	o.repo.Reference = ref
 
-	if o.credentialFunc != nil {
-		client.Credential = o.credentialFunc
-		return nil
-	}
-
-	credStore, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to get credentials: %w", err)
-	}
-	client.Credential = credentials.Credential(credStore)
-	if o.log != nil {
-		o.log.Debug("gathering credentials from default Docker config file", "credentialsConfigured", credStore.IsAuthConfigured())
-	}
-
-	return nil
-}
-
-// applyInsecureSkipVerify sets InsecureSkipVerify on the TLSClientConfig
-func applyInsecureSkipVerify(transport *http.Transport, insecure bool) {
-	if transport.TLSClientConfig == nil {
-		transport.TLSClientConfig = &tls.Config{}
-	}
-	transport.TLSClientConfig.InsecureSkipVerify = insecure
+	return ocitransport.ConfigureCredentials(client, o.credentialFunc, o.log)
 }

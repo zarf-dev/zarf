@@ -5,18 +5,12 @@
 package images
 
 import (
-	"context"
 	"fmt"
-	"io"
 	"log/slog"
-	"sync"
-	"sync/atomic"
-	"time"
 
-	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"oras.land/oras-go/v2"
-	"oras.land/oras-go/v2/registry"
 )
 
 // Report defines a function to log progress
@@ -35,139 +29,13 @@ func DefaultReport(l *slog.Logger, msg string, imageName string) Report {
 	}
 }
 
-// trackedReader wraps an io.Reader to track bytes read incrementally
-type trackedReader struct {
-	reader    io.Reader
-	bytesRead *atomic.Int64
-}
+// Tracker reports progress for a transfer.
+type Tracker = ocitransport.Tracker
 
-// Read wraps the io.Reader interface to collect bytes read
-func (pr *trackedReader) Read(p []byte) (int, error) {
-	n, err := pr.reader.Read(p)
-	if n > 0 {
-		pr.bytesRead.Add(int64(n))
-	}
-	return n, err
-}
+// TrackedTarget wraps an ORAS target to track progress.
+type TrackedTarget = ocitransport.TrackedTarget
 
-// trackedWriterToReader wraps an io.Reader that implements io.WriterTo.
-type trackedWriterToReader struct {
-	*trackedReader
-	writerTo io.WriterTo
-}
-
-const defaultProgressInterval = 5 * time.Second
-
-// WriteTo wraps the io.WriteTo interface to collect bytes read
-func (pwr *trackedWriterToReader) WriteTo(w io.Writer) (int64, error) {
-	written, err := pwr.writerTo.WriteTo(w)
-	if written > 0 {
-		pwr.bytesRead.Add(written)
-	}
-	return written, err
-}
-
-// StartReporting starts the reporting goroutine
-func (tt *Tracker) StartReporting(ctx context.Context) {
-	tt.wg.Add(1)
-	go func() {
-		defer tt.wg.Done()
-		ticker := time.NewTicker(tt.reportInterval)
-		defer ticker.Stop()
-
-		for {
-			select {
-			case <-ticker.C:
-				tt.reporter(tt.bytesRead.Load(), tt.totalBytes)
-			case <-tt.stopReports:
-				return
-			case <-ctx.Done():
-				return
-			}
-		}
-	}()
-}
-
-// StopReporting stops the reporting goroutine.
-func (tt *Tracker) StopReporting() {
-	tt.stopOnce.Do(func() {
-		if tt.stopReports != nil {
-			close(tt.stopReports)
-		}
-	})
-	tt.wg.Wait()
-}
-
-// Tracker reports progress against totalBytes as bytesRead gets updated
-type Tracker struct {
-	reporter       Report
-	reportInterval time.Duration
-	bytesRead      *atomic.Int64
-	totalBytes     int64
-
-	stopReports chan struct{}
-	stopOnce    sync.Once
-	wg          sync.WaitGroup
-}
-
-// TrackedTarget wraps an oras.Target to track progress
-type TrackedTarget struct {
-	oras.Target
-	*Tracker
-}
-
-// NewTrackedTarget creates a new TrackedTarget
+// NewTrackedTarget creates a target that reports transfer progress.
 func NewTrackedTarget(target oras.Target, totalBytes int64, reporter Report) *TrackedTarget {
-	tracker := &Tracker{
-		reporter:       reporter,
-		reportInterval: defaultProgressInterval,
-		bytesRead:      &atomic.Int64{},
-		totalBytes:     totalBytes,
-		stopReports:    make(chan struct{}),
-	}
-	return &TrackedTarget{
-		Target:  target,
-		Tracker: tracker,
-	}
-}
-
-// CopyTarget returns a progress-tracked target for oras.Copy, preserving direct
-// reference uploads when the underlying target supports them.
-func (tt *TrackedTarget) CopyTarget() oras.Target {
-	if pusher, ok := tt.Target.(registry.ReferencePusher); ok {
-		return &trackedReferenceTarget{TrackedTarget: tt, pusher: pusher}
-	}
-	return tt
-}
-
-// Push wraps the target push method with an appropriate tracked reader.
-func (tt *TrackedTarget) Push(ctx context.Context, desc ocispec.Descriptor, content io.Reader) error {
-	return tt.Target.Push(ctx, desc, tt.trackReader(content))
-}
-
-type trackedReferenceTarget struct {
-	*TrackedTarget
-	pusher registry.ReferencePusher
-}
-
-func (tt *trackedReferenceTarget) PushReference(ctx context.Context, desc ocispec.Descriptor, content io.Reader, reference string) error {
-	return tt.pusher.PushReference(ctx, desc, tt.trackReader(content), reference)
-}
-
-func (tt *TrackedTarget) trackReader(content io.Reader) io.Reader {
-	tReader := &trackedReader{
-		reader:    content,
-		bytesRead: tt.bytesRead,
-	}
-	var trackedReader io.Reader
-	trackedReader = tReader
-	// If content supports WriteTo, wrap it with progressWriterToReader
-	if wt, ok := content.(io.WriterTo); ok {
-		trackedReader = &trackedWriterToReader{
-			writerTo:      wt,
-			trackedReader: tReader,
-		}
-	}
-
-	return trackedReader
+	return ocitransport.NewTrackedTarget(target, totalBytes, reporter)
 }

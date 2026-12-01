@@ -9,11 +9,19 @@ import (
 	"fmt"
 
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"oras.land/oras-go/v2"
 )
 
-// CopyPackage copies a zarf package from one OCI registry to another using ORAS with retry.
-func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOptions) (err error) {
+// CopyPackage copies a Zarf package from one OCI repository to another.
+//
+// Deprecated: Open both endpoints with [NewPackageRemote] and call
+// [PackageRemote.CopyFrom] on the destination.
+func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOptions) error {
+	return packageRemoteFromLegacy(dst).CopyFrom(ctx, packageRemoteFromLegacy(src), opts)
+}
+
+// CopyFrom copies the source package for its configured platform into this
+// repository. It keeps the source selector unless opts.Tag overrides it.
+func (r *PackageRemote) CopyFrom(ctx context.Context, src *PackageRemote, opts PublishOptions) error {
 	if opts.OCIConcurrency <= 0 {
 		opts.OCIConcurrency = DefaultConcurrency
 	}
@@ -23,44 +31,28 @@ func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOpti
 	if err != nil {
 		return err
 	}
-	srcRef := srcRoot.Digest.String()
-
-	copyOpts := dst.OrasRemote.GetDefaultCopyOpts()
-	copyOpts.Concurrency = opts.OCIConcurrency
-
-	tag := src.Repo().Reference.Reference // keep the source tag on the destination
+	tag := src.ref.Selector
 	if opts.Tag != "" {
 		tag = opts.Tag
 	}
 
-	err = Retry(ctx, opts.Retries,
-		func() error {
-			logger.From(ctx).Info("copying package",
-				"src", src.Repo().Reference.String(),
-				"dst", dst.Repo().Reference.String(),
-				"ref", srcRef,
-			)
+	l := logger.From(ctx)
+	err = Retry(ctx, opts.Retries, func() error {
+		l.Info("copying package", "src", src.ref.String(), "dst", r.ref.String(), "ref", srcRoot.Digest.String())
 
-			source := src.Repo()      // implements oras.ReadOnlyTarget
-			destination := dst.Repo() // implements oras.Target
-
-			// 1) Copy by digest from source → destination
-			publishedDesc, copyErr := oras.Copy(ctx, source, srcRef, destination, "", copyOpts)
-			if copyErr != nil {
-				return copyErr
-			}
-
-			// 2) Update/tag the destination index to the source tag
-			return dst.OrasRemote.UpdateIndex(ctx, tag, publishedDesc)
-		},
-	)
+		publishedDesc, err := r.repository.CopyByDigest(ctx, src.repository, srcRoot.Digest, opts.OCIConcurrency, r.log)
+		if err != nil {
+			return err
+		}
+		return r.updateIndex(ctx, tag, publishedDesc)
+	})
 	if err != nil {
 		return fmt.Errorf("copy failed after retries: %w", err)
 	}
 
-	logger.From(ctx).Info("package copied successfully",
-		"source", src.Repo().Reference.String(),
-		"destination", dst.Repo().Reference.String(),
+	l.Info("package copied successfully",
+		"source", src.ref.String(),
+		"destination", r.ref.String(),
 		"tag", tag,
 	)
 	return nil
