@@ -119,7 +119,7 @@ build-cli: build-cli-linux-amd build-cli-linux-arm build-cli-mac-intel build-cli
 build-agent: build-agent-linux-amd64 build-agent-linux-arm64 ## Build the Zarf Agent for Linux on AMD64 and ARM64
 
 build-agent-linux-amd64 build-agent-linux-arm64: build-agent-linux-%:
-	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build -ldflags="-s -w" -o build/zarf-agent-linux-$* ./src/cmd/zarf-agent
+	CGO_ENABLED=0 GOOS=linux GOARCH=$* go build -ldflags="-s -w" -o build/zarf-agent-linux-$* ./src/internal/agent/cmd/zarf-agent
 
 docs-and-schema: ## Generate the Zarf Documentation and Schema
 	go generate ./src/pkg/schema
