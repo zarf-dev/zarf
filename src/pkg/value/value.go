@@ -138,7 +138,7 @@ func ParseLocalFile(ctx context.Context, path string) (Values, error) {
 		}
 		// Parser messages can contain values even when source excerpts are disabled.
 		// Helm has a related gap: https://github.com/helm/helm/issues/32963.
-		message := "invalid YAML"
+		message := "could not load values file"
 		var yamlErr yaml.Error
 		if errors.As(err, &yamlErr) {
 			message = yaml.FormatErrorWithToken(message, yamlErr.GetToken(), false, false)

@@ -27,7 +27,7 @@ func TestParseLocalFile_ErrorOmitsValues(t *testing.T) {
 			require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
 			_, err := ParseLocalFile(t.Context(), path)
 			require.ErrorContains(t, err, "failed to decode YAML from values file "+path+": [")
-			require.ErrorContains(t, err, "] invalid YAML")
+			require.ErrorContains(t, err, "] could not load values file")
 			require.NotContains(t, err.Error(), "credential-canary")
 		})
 	}

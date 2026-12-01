@@ -19,7 +19,7 @@ func TestValuesParseErrorOmitsContents(t *testing.T) {
 	require.NoError(t, os.WriteFile(valuesPath, []byte("registry:\n  password: credential-canary\nbroken\n"), 0o600))
 	stdout, stderr, err := e2e.Zarf(t, "package", "deploy", "unused.tar.zst", "--confirm", "--values", valuesPath, "--log-level=debug")
 	require.Error(t, err)
-	require.Contains(t, stderr, "failed to decode YAML from values file "+valuesPath+": [3:1] invalid YAML")
+	require.Contains(t, stderr, "failed to decode YAML from values file "+valuesPath+": [3:1] could not load values file")
 	require.NotContains(t, stdout+stderr, "credential-canary")
 }
 
