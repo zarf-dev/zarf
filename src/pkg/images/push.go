@@ -117,7 +117,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 				return err
 			}
 		} else {
-			transport, err = orasTransport(cfg.InsecureSkipTLSVerify, cfg.ResponseHeaderTimeout)
+			transport, err = ocitransport.NewRegistryTransport(cfg.InsecureSkipTLSVerify, cfg.ResponseHeaderTimeout)
 			if err != nil {
 				return err
 			}

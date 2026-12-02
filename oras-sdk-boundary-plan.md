@@ -11,7 +11,8 @@ Jump to the [open questions](#open-questions) at the bottom of this plan.
 - [ ] `OrasRemote.CopyToTarget` takes `oras.Target` and `oras.CopyOptions`, and `GetDefaultCopyOpts` returns `oras.CopyOptions`. `zoci.Remote` promotes both methods. [Copy targets](src/pkg/oci/pull.go) · [Copy options](src/pkg/oci/utils.go) · [Package remote](src/pkg/zoci/common.go)
 - [ ] `oci.WithRetryPolicy` accepts `retry.Policy`. [Retry policy](src/pkg/oci/common.go)
 - [ ] `oci/cache.New` accepts `oras.ReadOnlyTarget` and `content.Storage`, and returns `oras.ReadOnlyTarget`. [Cache constructor](src/pkg/oci/cache/cache.go)
-- [ ] `images.NewAuthClientFromDocker` returns `*auth.Client`, which `utils.GetCosignArtifacts` accepts. [Image authentication](src/pkg/images/common.go) · [Cosign lookup](src/pkg/utils/oci_artifacts.go)
+- [x] Zarf constructs Docker-authenticated registry clients internally. `images.NewAuthClientFromDocker` remains available as a deprecated wrapper. [Legacy image authentication](src/pkg/images/common.go) · [Internal authentication](src/internal/ocitransport/credentials.go)
+- [ ] `utils.GetCosignArtifacts` accepts `*auth.Client`. [Cosign lookup](src/pkg/utils/oci_artifacts.go)
 - [x] Image, package, and component transfers use the internal OCI progress helpers. The `images` progress APIs remain available as deprecated aliases and wrappers. [Legacy progress APIs](src/pkg/images/progress.go) · [Internal progress](src/internal/ocitransport/progress.go)
 
 The importable `src/test/testutil` package exposes `*remote.Repository` through `NewRepo` and its registry push helpers. Step 4 allows direct ORAS use in test fixtures. [Registry test helpers](src/test/testutil/ociregistry.go)

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
@@ -102,6 +103,19 @@ func NewClient(insecureSkipVerify *bool) (*auth.Client, *retry.Transport, error)
 		Cache:  auth.NewCache(),
 	}
 	return client, transport, nil
+}
+
+// NewRegistryTransport sets the TLS verification policy and response-header
+// timeout used by image transfers and Docker-authenticated registry clients.
+func NewRegistryTransport(insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration) (*retry.Transport, error) {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("could not get default transport")
+	}
+	transport = transport.Clone()
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: insecureSkipTLSVerify}
+	transport.ResponseHeaderTimeout = responseHeaderTimeout
+	return retry.NewTransport(transport), nil
 }
 
 // SetInsecureSkipVerify sets certificate verification on an owned transport.
