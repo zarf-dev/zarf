@@ -18,6 +18,8 @@ var (
 	ErrInvalidReference = errors.New("invalid reference")
 	// ErrNotFound identifies content missing from an OCI repository or layout.
 	ErrNotFound = errors.New("not found")
+	// ErrPlatformNotFound identifies an artifact without a manifest for the requested platform.
+	ErrPlatformNotFound = errors.New("platform not found")
 )
 
 // classifiedError preserves the error chain for existing ORAS v2 callers while
@@ -31,11 +33,12 @@ func (e classifiedError) Error() string        { return e.cause.Error() }
 func (e classifiedError) Unwrap() error        { return e.cause }
 func (e classifiedError) Is(target error) bool { return e.category == target }
 
-func classifyError(err error) error {
+// ClassifyError adds a Zarf error category while preserving the backend error.
+func ClassifyError(err error) error {
 	switch {
-	case errors.Is(err, errdef.ErrInvalidReference):
+	case errors.Is(err, errdef.ErrInvalidReference) && !errors.Is(err, ErrInvalidReference):
 		return classifiedError{category: ErrInvalidReference, cause: err}
-	case errors.Is(err, errdef.ErrNotFound):
+	case errors.Is(err, errdef.ErrNotFound) && !errors.Is(err, ErrNotFound):
 		return classifiedError{category: ErrNotFound, cause: err}
 	default:
 		return err
@@ -44,22 +47,22 @@ func classifyError(err error) error {
 
 // MissingContent returns a not-found error for a local OCI content source.
 func MissingContent() error {
-	return classifyError(errdef.ErrNotFound)
+	return ClassifyError(errdef.ErrNotFound)
 }
 
 // ParseReference extracts the parts of an OCI reference, keeping both selectors.
 func ParseReference(value string) (host, repository, tag, digest string, err error) {
 	host, path, _ := strings.Cut(value, "/")
 	if path == "" {
-		return "", "", "", "", classifyError(fmt.Errorf("%w: missing registry or repository", errdef.ErrInvalidReference))
+		return "", "", "", "", ClassifyError(fmt.Errorf("%w: missing registry or repository", errdef.ErrInvalidReference))
 	}
 	name, digest, hasDigest := strings.Cut(path, "@")
 	if hasDigest && digest == "" {
-		return "", "", "", "", classifyError(fmt.Errorf("%w: missing digest", errdef.ErrInvalidReference))
+		return "", "", "", "", ClassifyError(fmt.Errorf("%w: missing digest", errdef.ErrInvalidReference))
 	}
 	repository, tag, hasTag := strings.Cut(name, ":")
 	if hasTag && tag == "" && !hasDigest {
-		return "", "", "", "", classifyError(fmt.Errorf("%w: missing tag", errdef.ErrInvalidReference))
+		return "", "", "", "", ClassifyError(fmt.Errorf("%w: missing tag", errdef.ErrInvalidReference))
 	}
 	host = strings.ToLower(host)
 	if err := ValidateReference(host, repository, tag, digest); err != nil {
@@ -72,17 +75,17 @@ func ParseReference(value string) (host, repository, tag, digest string, err err
 func ValidateReference(host, repository, tag, digest string) error {
 	ref := registry.Reference{Registry: host, Repository: repository}
 	if err := ref.Validate(); err != nil {
-		return classifyError(err)
+		return ClassifyError(err)
 	}
 	if digest != "" {
 		ref.Reference = digest
 		if err := ref.ValidateReferenceAsDigest(); err != nil {
-			return classifyError(err)
+			return ClassifyError(err)
 		}
 	}
 	if tag != "" {
 		ref.Reference = tag
-		return classifyError(ref.ValidateReferenceAsTag())
+		return ClassifyError(ref.ValidateReferenceAsTag())
 	}
 	return nil
 }
@@ -97,5 +100,5 @@ func SplitLegacySelector(selector string) (tag, digest string) {
 
 // ValidateRegistry validates an OCI registry host.
 func ValidateRegistry(host string) error {
-	return classifyError(registry.Reference{Registry: host}.ValidateRegistry())
+	return ClassifyError(registry.Reference{Registry: host}.ValidateRegistry())
 }

@@ -21,7 +21,8 @@ type Fetcher interface {
 	Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error)
 }
 
-// ResolveRoot returns the root descriptor for the remote repository
+// ResolveRoot returns the root descriptor for the remote repository.
+// If an artifact exists without a matching platform, the error matches [ErrPlatformNotFound].
 func (o *OrasRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error) {
 	return ocitransport.WrapRepository(o.repo).Resolve(ctx, o.repo.Reference.Reference, o.targetPlatform)
 }
@@ -66,8 +67,10 @@ func (o *OrasRemote) src() oras.ReadOnlyTarget {
 
 // Fetch reads the content for the given descriptor using the configured layer
 // cache and retry policy.
+// Missing content errors match [ErrNotFound].
 func (o *OrasRemote) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
-	return o.src().Fetch(ctx, desc)
+	reader, err := o.src().Fetch(ctx, desc)
+	return reader, ocitransport.ClassifyError(err)
 }
 
 // FetchLayer fetches (and digest-verifies) the layer with the given descriptor.

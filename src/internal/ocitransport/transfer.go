@@ -45,7 +45,7 @@ func CopySelectedLayers(ctx context.Context, source oras.ReadOnlyTarget, referen
 		return oras.SkipNode
 	}
 	_, err := oras.Copy(ctx, source, reference, target, reference, opts)
-	return err
+	return ClassifyError(err)
 }
 
 // CopyBlob streams a blob into a content store that verifies the descriptor.
@@ -72,7 +72,7 @@ func (r *Repository) PushGraph(ctx context.Context, source BlobSource, root ocis
 
 	opts := DefaultCopyOptions(log)
 	opts.Concurrency = concurrency
-	return classifyError(oras.CopyGraph(ctx, source, tracked, root, opts.CopyGraphOptions))
+	return ClassifyError(oras.CopyGraph(ctx, source, tracked, root, opts.CopyGraphOptions))
 }
 
 // CopyByDigest transfers a resolved manifest and its dependencies to the destination.
@@ -80,7 +80,7 @@ func (r *Repository) CopyByDigest(ctx context.Context, source *Repository, root 
 	opts := DefaultCopyOptions(log)
 	opts.Concurrency = concurrency
 	desc, err := oras.Copy(ctx, source.repo, root.String(), r.repo, "", opts)
-	return desc, classifyError(err)
+	return desc, ClassifyError(err)
 }
 
 // DefaultCopyOptions configures per-descriptor logging for transfers.
@@ -119,11 +119,11 @@ func PackManifest(ctx context.Context, configMediaType string, config []byte, la
 		ManifestAnnotations: annotations,
 	})
 	if err != nil {
-		return ocispec.Descriptor{}, ocispec.Descriptor{}, nil, fmt.Errorf("unable to pack manifest: %w", classifyError(err))
+		return ocispec.Descriptor{}, ocispec.Descriptor{}, nil, fmt.Errorf("unable to pack manifest: %w", ClassifyError(err))
 	}
 	reader, err := store.Fetch(ctx, root)
 	if err != nil {
-		return ocispec.Descriptor{}, ocispec.Descriptor{}, nil, fmt.Errorf("fetching packed manifest: %w", classifyError(err))
+		return ocispec.Descriptor{}, ocispec.Descriptor{}, nil, fmt.Errorf("fetching packed manifest: %w", ClassifyError(err))
 	}
 	manifest, readErr := io.ReadAll(reader)
 	if err := errors.Join(readErr, reader.Close()); err != nil {

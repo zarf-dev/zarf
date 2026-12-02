@@ -48,7 +48,7 @@ func (r *Repository) PushUpdatedIndex(ctx context.Context, tag string, platform 
 	}
 	indexDescriptor := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, indexBytes)
 	if err := r.repo.Push(ctx, indexDescriptor, bytes.NewReader(indexBytes)); err != nil {
-		return ocispec.Descriptor{}, fmt.Errorf("push OCI index: %w", classifyError(err))
+		return ocispec.Descriptor{}, fmt.Errorf("push OCI index: %w", ClassifyError(err))
 	}
 	return indexDescriptor, nil
 }
@@ -56,7 +56,7 @@ func (r *Repository) PushUpdatedIndex(ctx context.Context, tag string, platform 
 func (r *Repository) fetchIndex(ctx context.Context, tag string) (index ocispec.Index, err error) {
 	descriptor, reader, err := r.repo.FetchReference(ctx, tag)
 	if err != nil {
-		return ocispec.Index{}, classifyError(err)
+		return ocispec.Index{}, ClassifyError(err)
 	}
 	defer func() {
 		if closeErr := reader.Close(); closeErr != nil && err == nil {

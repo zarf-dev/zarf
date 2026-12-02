@@ -58,6 +58,7 @@ func NewPackageRemote(ctx context.Context, ref oci.Reference, platform ocispec.P
 
 // ResolveRoot resolves the selected package manifest, using the configured
 // platform when the reference points to an index.
+// If the index has no matching platform, the error matches [oci.ErrPlatformNotFound].
 func (r *PackageRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error) {
 	if r.legacy != nil {
 		return r.legacy.ResolveRoot(ctx)

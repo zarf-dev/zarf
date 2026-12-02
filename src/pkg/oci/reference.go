@@ -15,6 +15,9 @@ var (
 	ErrInvalidReference = ocitransport.ErrInvalidReference
 	// ErrNotFound identifies content missing from an OCI repository or layout.
 	ErrNotFound = ocitransport.ErrNotFound
+	// ErrPlatformNotFound identifies an artifact without a manifest for the requested
+	// platform. The returned error also matches ErrNotFound.
+	ErrPlatformNotFound = ocitransport.ErrPlatformNotFound
 )
 
 // Reference identifies an OCI repository and optionally a tag and digest within it.

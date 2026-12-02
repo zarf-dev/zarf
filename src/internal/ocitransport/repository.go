@@ -21,6 +21,7 @@ import (
 	"github.com/zarf-dev/zarf/src/types"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
+	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/retry"
@@ -47,7 +48,7 @@ func NewRepository(ctx context.Context, host, name string, options RepositoryOpt
 	host = RegistryHost(host)
 	repo, err := remote.NewRepository(host + "/" + name)
 	if err != nil {
-		return nil, classifyError(err)
+		return nil, ClassifyError(err)
 	}
 	client, transport, err := NewClient(&options.InsecureSkipTLSVerify)
 	if err != nil {
@@ -130,7 +131,7 @@ func SetInsecureSkipVerify(transport *http.Transport, insecure bool) {
 // ResolveDescriptor returns the descriptor at selector, including an index.
 func (r *Repository) ResolveDescriptor(ctx context.Context, selector string) (ocispec.Descriptor, error) {
 	desc, err := r.repo.Resolve(ctx, selector)
-	return desc, classifyError(err)
+	return desc, ClassifyError(err)
 }
 
 // Resolve selects the manifest for platform if the selector resolves to an index.
@@ -139,24 +140,48 @@ func (r *Repository) Resolve(ctx context.Context, selector string, platform *oci
 	if err == nil && desc.MediaType != ocispec.MediaTypeImageIndex {
 		return desc, nil
 	}
-	if platform == nil && desc.MediaType == ocispec.MediaTypeImageIndex {
+	if platform == nil {
+		if err != nil {
+			return r.ResolveDescriptor(ctx, selector)
+		}
 		return ocispec.Descriptor{}, fmt.Errorf("%q resolved to an image index, but no target platform was specified", selector)
 	}
-	desc, err = oras.Resolve(ctx, r.repo, selector, oras.ResolveOptions{TargetPlatform: platform})
-	return desc, classifyError(err)
+
+	desc, err = oras.Resolve(ctx, platformResolveTarget{r.repo}, selector, oras.ResolveOptions{TargetPlatform: platform})
+	if errors.Is(err, errdef.ErrNotFound) && !errors.Is(err, ErrNotFound) {
+		// Repository misses are already classified by the target. ORAS uses its
+		// own not-found error when platform selection fails.
+		return desc, classifiedError{category: ErrPlatformNotFound, cause: ClassifyError(err)}
+	}
+	return desc, ClassifyError(err)
+}
+
+// platformResolveTarget classifies errors while ORAS is fetching data for platform selection.
+type platformResolveTarget struct {
+	*remote.Repository
+}
+
+func (t platformResolveTarget) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
+	reader, err := t.Repository.Fetch(ctx, desc)
+	return reader, ClassifyError(err)
+}
+
+func (t platformResolveTarget) FetchReference(ctx context.Context, selector string) (ocispec.Descriptor, io.ReadCloser, error) {
+	desc, reader, err := t.Repository.FetchReference(ctx, selector)
+	return desc, reader, ClassifyError(err)
 }
 
 // Fetch opens the content identified by desc.
 func (r *Repository) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
 	reader, err := r.repo.Fetch(ctx, desc)
-	return reader, classifyError(err)
+	return reader, ClassifyError(err)
 }
 
 // FetchManifest fetches and verifies manifest or index bytes by selector.
 func (r *Repository) FetchManifest(ctx context.Context, selector string) (_ []byte, err error) {
 	desc, reader, err := r.repo.FetchReference(ctx, selector)
 	if err != nil {
-		return nil, classifyError(err)
+		return nil, ClassifyError(err)
 	}
 	defer func() {
 		if closeErr := reader.Close(); err == nil {
@@ -164,7 +189,7 @@ func (r *Repository) FetchManifest(ctx context.Context, selector string) (_ []by
 		}
 	}()
 	data, err := content.ReadAll(reader, desc)
-	return data, classifyError(err)
+	return data, ClassifyError(err)
 }
 
 // ManifestExists checks for a manifest or index by selector.
@@ -179,10 +204,10 @@ func (r *Repository) ManifestExists(ctx context.Context, selector string) (bool,
 // PushManifest publishes manifest or index bytes under selector.
 func (r *Repository) PushManifest(ctx context.Context, selector, mediaType string, data []byte) error {
 	desc := content.NewDescriptorFromBytes(mediaType, data)
-	return classifyError(r.repo.Manifests().PushReference(ctx, desc, bytes.NewReader(data), selector))
+	return ClassifyError(r.repo.Manifests().PushReference(ctx, desc, bytes.NewReader(data), selector))
 }
 
 // Tag applies tag to an existing manifest or index.
 func (r *Repository) Tag(ctx context.Context, desc ocispec.Descriptor, tag string) error {
-	return classifyError(r.repo.Tag(ctx, desc, tag))
+	return ClassifyError(r.repo.Tag(ctx, desc, tag))
 }

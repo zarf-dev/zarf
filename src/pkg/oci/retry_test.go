@@ -31,17 +31,19 @@ func TestRetryReader(t *testing.T) {
 	data := []byte("each interrupted read advances its own cursor")
 	desc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, data)
 	for _, tt := range []struct {
-		name        string
-		retries     int
-		retryable   retry.Predicate
-		maxConns    int
-		disabled    bool
-		noRanges    bool
-		withdraw    bool
-		corrupt     bool
-		rangeStatus int
-		wantErr     string
-		wantRanges  []int
+		name         string
+		retries      int
+		retryable    retry.Predicate
+		maxConns     int
+		disabled     bool
+		noRanges     bool
+		withdraw     bool
+		corrupt      bool
+		reopenStatus int
+		rangeStatus  int
+		wantErr      string
+		wantErrIs    error
+		wantRanges   []int
 	}{
 		{name: "repeated interruptions", retries: 2, wantRanges: []int{3, 7}},
 		{name: "resumes without a spare connection", retries: 2, maxConns: 1, wantRanges: []int{3, 7}},
@@ -50,6 +52,7 @@ func TestRetryReader(t *testing.T) {
 		{name: "budget is not reset by progress", retries: 1, wantErr: "unexpected EOF", wantRanges: []int{3}},
 		{name: "no range support", retries: 2, noRanges: true, wantErr: "unexpected EOF"},
 		{name: "withdrawn range support", retries: 2, withdraw: true, wantErr: "unsupported"},
+		{name: "blob disappears before recovery", retries: 2, reopenStatus: http.StatusNotFound, wantErrIs: ErrNotFound},
 		{name: "rejected range is terminal", retries: 2, rangeStatus: http.StatusForbidden, wantErr: "403", wantRanges: []int{3}},
 		{
 			name:    "failed HTTP recovery is not retried by the reader",
@@ -93,6 +96,9 @@ func TestRetryReader(t *testing.T) {
 					w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 					if fullGets.Add(1) == 1 {
 						end = 3
+					} else if tt.reopenStatus != 0 {
+						w.WriteHeader(tt.reopenStatus)
+						return
 					}
 				}
 				payload := bytes.Clone(data[start:end])
@@ -122,10 +128,13 @@ func TestRetryReader(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			_, err = content.FetchAll(ctx, remote, desc)
-			if tt.wantErr == "" {
-				require.NoError(t, err)
-			} else {
+			switch {
+			case tt.wantErrIs != nil:
+				require.ErrorIs(t, err, tt.wantErrIs)
+			case tt.wantErr != "":
 				require.ErrorContains(t, err, tt.wantErr)
+			default:
+				require.NoError(t, err)
 			}
 			mu.Lock()
 			defer mu.Unlock()

@@ -123,7 +123,7 @@ func resolveImports(ctx context.Context, pkg v1alpha1.ZarfPackage, packagePath, 
 			}
 			_, err = remote.ResolveRoot(ctx)
 			if err != nil {
-				if strings.Contains(err.Error(), "no matching manifest was found in the manifest list") {
+				if errors.Is(err, oci.ErrPlatformNotFound) {
 					return v1alpha1.ZarfPackage{}, nil, fmt.Errorf("package at %s exists but has not been published as a skeleton: %w", component.Import.URL, err)
 				}
 				return v1alpha1.ZarfPackage{}, nil, err
@@ -303,12 +303,14 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 	}
 	_, err = remote.ResolveRoot(ctx)
 	if err != nil {
-		// This error likely won't occur as the root has been resolved before this function is invoked.
-		// This serves as a secondary mechanism to highlight the potential for the package existing without a published skeleton.
-		if strings.Contains(err.Error(), "no matching manifest was found in the manifest list") {
+		switch {
+		case errors.Is(err, oci.ErrPlatformNotFound):
 			return "", fmt.Errorf("package at %s exists but has not been published as a skeleton: %w", component.Import.URL, err)
+		case errors.Is(err, oci.ErrNotFound):
+			return "", fmt.Errorf("published skeleton package for %s does not exist: %w", component.Import.URL, err)
+		default:
+			return "", err
 		}
-		return "", fmt.Errorf("published skeleton package for %s does not exist: %w", component.Import.URL, err)
 	}
 	manifest, err := remote.FetchRoot(ctx)
 	if err != nil {
