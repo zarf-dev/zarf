@@ -45,9 +45,16 @@ type Modifier func(*OrasRemote)
 
 // WithCredentialFunc sets fn as the source of registry credentials.
 // If fn is nil, the Docker credential store is used instead.
-// FIXME: lets keep the old credential function around deprecated
-func WithCredentialFunc(fn credentials.Provider) Modifier {
-	return func(o *OrasRemote) { o.credentialProvider = fn }
+//
+// Deprecated: Use [WithCredentialProvider].
+func WithCredentialFunc(fn auth.CredentialFunc) Modifier {
+	return WithCredentialProvider(ocitransport.AdaptCredentialFunc(fn))
+}
+
+// WithCredentialProvider sets provider as the source of registry credentials.
+// If provider is nil, the Docker credential store is used instead.
+func WithCredentialProvider(provider credentials.Provider) Modifier {
+	return func(o *OrasRemote) { o.credentialProvider = provider }
 }
 
 // WithPlainHTTP sets the plain HTTP flag for the remote
@@ -150,7 +157,7 @@ func PlatformForArch(arch string) ocispec.Platform {
 // NewOrasRemote returns an oras remote repository client and context for the given url.
 //
 // Registry credentials come from the Docker credential store by default.
-// Use WithCredentialFunc to provide a different credential source.
+// Use [WithCredentialProvider] to provide a different credential source.
 func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
 	ref, err := registry.ParseReference(strings.TrimPrefix(url, helpers.OCIURLPrefix))
 	if err != nil {

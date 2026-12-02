@@ -129,7 +129,7 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 		provider = ocitransport.AdaptCredentialFunc(options.CredentialFunc)
 	}
 	if provider != nil {
-		modifiers = append(modifiers, oci.WithCredentialFunc(provider))
+		modifiers = append(modifiers, oci.WithCredentialProvider(provider))
 	}
 	if options.Transport != nil {
 		modifiers = append(modifiers, oci.WithTransport(options.Transport))

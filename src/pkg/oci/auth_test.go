@@ -25,7 +25,7 @@ import (
 	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
-func TestNewOrasRemoteCredentialFunc(t *testing.T) {
+func TestNewOrasRemoteCredentials(t *testing.T) {
 	credential := credentials.Credential{Username: "registry-user", Password: "registry-password"}
 	providerErr := errors.New("credential provider unavailable")
 	basicCredential := func(_ context.Context, _ string) (credentials.Credential, error) {
@@ -60,12 +60,19 @@ func TestNewOrasRemoteCredentialFunc(t *testing.T) {
 		{
 			name:      "uses explicit credentials without a home directory",
 			setup:     withoutHome,
-			modifiers: []Modifier{WithCredentialFunc(basicCredential)},
+			modifiers: []Modifier{WithCredentialProvider(basicCredential)},
+		},
+		{
+			name:  "uses a legacy ORAS credential callback without a home directory",
+			setup: withoutHome,
+			modifiers: []Modifier{WithCredentialFunc(func(_ context.Context, _ string) (auth.Credential, error) {
+				return auth.Credential{Username: credential.Username, Password: credential.Password}, nil
+			})},
 		},
 		{
 			name:      "acquires an anonymous bearer token without a home directory",
 			setup:     withoutHome,
-			modifiers: []Modifier{WithCredentialFunc(anonymousCredentials)},
+			modifiers: []Modifier{WithCredentialProvider(anonymousCredentials)},
 			anonymous: true,
 		},
 		{
@@ -73,14 +80,14 @@ func TestNewOrasRemoteCredentialFunc(t *testing.T) {
 			setup: func(t *testing.T, _ string) {
 				writeCredentialTestDockerConfig(t, []byte("{invalid Docker configuration"))
 			},
-			modifiers: []Modifier{WithCredentialFunc(basicCredential)},
+			modifiers: []Modifier{WithCredentialProvider(basicCredential)},
 		},
 		{
 			name: "ignores an unavailable Docker credential helper for anonymous access",
 			setup: func(t *testing.T, _ string) {
 				writeCredentialTestDockerConfig(t, []byte(`{"credsStore":"zarf-test-helper-does-not-exist"}`))
 			},
-			modifiers: []Modifier{WithCredentialFunc(anonymousCredentials)},
+			modifiers: []Modifier{WithCredentialProvider(anonymousCredentials)},
 			anonymous: true,
 		},
 		{
@@ -90,18 +97,18 @@ func TestNewOrasRemoteCredentialFunc(t *testing.T) {
 		{
 			name:      "uses Docker credentials when the provider is nil",
 			setup:     withDockerCredentials,
-			modifiers: []Modifier{WithCredentialFunc(nil)},
+			modifiers: []Modifier{WithCredentialProvider(nil)},
 		},
 		{
 			name:      "does not fall back to Docker when the provider returns empty credentials",
 			setup:     withDockerCredentials,
-			modifiers: []Modifier{WithCredentialFunc(anonymousCredentials)},
+			modifiers: []Modifier{WithCredentialProvider(anonymousCredentials)},
 			wantErr:   auth.ErrBasicCredentialNotFound,
 		},
 		{
 			name:  "does not fall back to Docker when the provider fails",
 			setup: withDockerCredentials,
-			modifiers: []Modifier{WithCredentialFunc(func(_ context.Context, _ string) (credentials.Credential, error) {
+			modifiers: []Modifier{WithCredentialProvider(func(_ context.Context, _ string) (credentials.Credential, error) {
 				return credentials.Credential{}, providerErr
 			})},
 			wantErr: providerErr,
@@ -127,7 +134,7 @@ func TestNewOrasRemoteCredentialFunc(t *testing.T) {
 	}
 }
 
-func TestNewOrasRemoteCredentialFuncUsesNormalizedRegistry(t *testing.T) {
+func TestNewOrasRemoteCredentialProviderUsesNormalizedRegistry(t *testing.T) {
 	t.Parallel()
 
 	credential := credentials.Credential{Username: "registry-user", Password: "registry-password"}
@@ -144,7 +151,7 @@ func TestNewOrasRemoteCredentialFuncUsesNormalizedRegistry(t *testing.T) {
 	var credentialHost string
 	remote, err := NewOrasRemote("docker.io/credential-tests:latest", ocispec.Platform{},
 		WithPlainHTTP(true), WithTransport(transport),
-		WithCredentialFunc(func(_ context.Context, hostport string) (credentials.Credential, error) {
+		WithCredentialProvider(func(_ context.Context, hostport string) (credentials.Credential, error) {
 			credentialHost = hostport
 			return credential, nil
 		}))
