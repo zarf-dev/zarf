@@ -23,7 +23,6 @@ import (
 	"github.com/zarf-dev/zarf/src/config"
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/internal/git"
-	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/internal/packager/helm"
 	"github.com/zarf-dev/zarf/src/internal/packager/template"
 	"github.com/zarf-dev/zarf/src/pkg/images"
@@ -484,38 +483,16 @@ func findImages(ctx context.Context, pkg api.Package, resourceSet *load.Resource
 			"duration", time.Since(imgCompStart))
 
 		if !opts.SkipCosign {
-			cosignHosts := map[string]struct{}{}
-			for _, match := range scan.Matches {
-				parsed, parseErr := transform.ParseImageRef(match.Image.Name)
-				if parseErr != nil {
-					return nil, fmt.Errorf("could not parse image reference for cosign pre-auth %s: %w", match.Image.Name, parseErr)
-				}
-				cosignHosts[parsed.Host] = struct{}{}
+			imageRefs := make([]string, len(scan.Matches))
+			for i, match := range scan.Matches {
+				imageRefs[i] = match.Image.Name
 			}
-
-			cosignClient, err := ocitransport.NewDockerAuthClient(ctx, opts.InsecureSkipTLSVerify, 0, cosignHosts)
+			artifacts, err := images.GetCosignArtifacts(ctx, imageRefs, images.CosignLookupOptions{RemoteOptions: opts.RemoteOptions})
 			if err != nil {
 				return nil, err
 			}
-
-			// Handle cosign artifact lookups
-			if len(scan.Matches) > 0 {
-				imgStart := time.Now()
-				l.Info("looking up cosign artifacts for discovered images", "count", len(scan.Matches))
-
-				var cosignMatches []ImageMatch
-				for _, match := range scan.Matches {
-					l.Debug("looking up cosign artifacts for image", "name", match.Image.Name)
-					cosignArtifacts, err := utils.GetCosignArtifacts(ctx, match.Image.Name, cosignClient, opts.RemoteOptions)
-					if err != nil {
-						return nil, fmt.Errorf("could not lookup the cosign artifacts for image %s: %w", match.Image.Name, err)
-					}
-					for _, artifact := range cosignArtifacts {
-						cosignMatches = append(cosignMatches, ImageMatch{Image: api.Image{Name: artifact}, MatchType: MatchCosign})
-					}
-				}
-				scan.Matches = append(scan.Matches, cosignMatches...)
-				l.Debug("done looking up cosign artifacts for discovered images", "duration", time.Since(imgStart))
+			for _, artifact := range artifacts {
+				scan.Matches = append(scan.Matches, ImageMatch{Image: api.Image{Name: artifact}, MatchType: MatchCosign})
 			}
 		}
 

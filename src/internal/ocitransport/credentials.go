@@ -19,9 +19,23 @@ import (
 
 // NewDockerAuthClient creates a client with Docker credentials and a shared token cache.
 func NewDockerAuthClient(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}) (*auth.Client, error) {
-	store, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get credentials: %w", err)
+	return NewRegistryAuthClient(ctx, insecureSkipTLSVerify, responseHeaderTimeout, preAuthHosts, nil)
+}
+
+// NewRegistryAuthClient creates a client that shares a token cache across registry
+// requests. A nil provider uses Docker credentials.
+func NewRegistryAuthClient(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}, provider ocicredentials.Provider) (*auth.Client, error) {
+	var credential auth.CredentialFunc
+	authConfigured := true
+	if provider == nil {
+		store, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("failed to get credentials: %w", err)
+		}
+		credential = credentials.Credential(store)
+		authConfigured = store.IsAuthConfigured()
+	} else {
+		credential = providerCredentialFunc(provider)
 	}
 	transport, err := NewRegistryTransport(insecureSkipTLSVerify, responseHeaderTimeout)
 	if err != nil {
@@ -30,11 +44,12 @@ func NewDockerAuthClient(ctx context.Context, insecureSkipTLSVerify bool, respon
 	client := &auth.Client{
 		Client:     &http.Client{Transport: transport},
 		Cache:      auth.NewCache(),
-		Credential: credentials.Credential(store),
+		Credential: credential,
 	}
 
-	authConfigured := store.IsAuthConfigured()
-	logger.From(ctx).Debug("gathering credentials from default Docker config file", "credentialsConfigured", authConfigured)
+	if provider == nil {
+		logger.From(ctx).Debug("gathering credentials from default Docker config file", "credentialsConfigured", authConfigured)
+	}
 	if authConfigured {
 		// Authenticate serially so helpers that open a browser can warm the
 		// token cache before concurrent registry requests start.
@@ -56,15 +71,7 @@ func NewDockerAuthClient(ctx context.Context, insecureSkipTLSVerify bool, respon
 // ConfigureCredentials installs the provider or the default Docker store.
 func ConfigureCredentials(client *auth.Client, provider ocicredentials.Provider, log *slog.Logger) error {
 	if provider != nil {
-		client.Credential = func(ctx context.Context, host string) (auth.Credential, error) {
-			cred, err := provider(ctx, host)
-			return auth.Credential{
-				Username:     cred.Username,
-				Password:     cred.Password,
-				RefreshToken: cred.RefreshToken,
-				AccessToken:  cred.AccessToken,
-			}, err
-		}
+		client.Credential = providerCredentialFunc(provider)
 		return nil
 	}
 	store, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
@@ -76,6 +83,18 @@ func ConfigureCredentials(client *auth.Client, provider ocicredentials.Provider,
 		log.Debug("gathering credentials from default Docker config file", "credentialsConfigured", store.IsAuthConfigured())
 	}
 	return nil
+}
+
+func providerCredentialFunc(provider ocicredentials.Provider) auth.CredentialFunc {
+	return func(ctx context.Context, host string) (auth.Credential, error) {
+		cred, err := provider(ctx, host)
+		return auth.Credential{
+			Username:     cred.Username,
+			Password:     cred.Password,
+			RefreshToken: cred.RefreshToken,
+			AccessToken:  cred.AccessToken,
+		}, err
+	}
 }
 
 // AdaptCredentialFunc converts a legacy ORAS credential callback into a provider.

@@ -12,7 +12,7 @@ Jump to the [open questions](#open-questions) at the bottom of this plan.
 - [ ] `oci.WithRetryPolicy` accepts `retry.Policy`. [Retry policy](src/pkg/oci/common.go)
 - [ ] `oci/cache.New` accepts `oras.ReadOnlyTarget` and `content.Storage`, and returns `oras.ReadOnlyTarget`. [Cache constructor](src/pkg/oci/cache/cache.go)
 - [x] Zarf constructs Docker-authenticated registry clients internally. `images.NewAuthClientFromDocker` remains available as a deprecated wrapper. [Legacy image authentication](src/pkg/images/common.go) · [Internal authentication](src/internal/ocitransport/credentials.go)
-- [ ] `utils.GetCosignArtifacts` accepts `*auth.Client`. [Cosign lookup](src/pkg/utils/oci_artifacts.go)
+- [x] `images.GetCosignArtifacts` looks up a batch of images and manages registry authentication internally. `utils.GetCosignArtifacts` remains available as a deprecated wrapper. [Image lookup](src/pkg/images/cosign.go) · [Legacy API](src/pkg/utils/oci_artifacts.go)
 - [x] Image, package, and component transfers use the internal OCI progress helpers. The `images` progress APIs remain available as deprecated aliases and wrappers. [Legacy progress APIs](src/pkg/images/progress.go) · [Internal progress](src/internal/ocitransport/progress.go)
 
 The importable `src/test/testutil` package exposes `*remote.Repository` through `NewRepo` and its registry push helpers. Step 4 allows direct ORAS use in test fixtures. [Registry test helpers](src/test/testutil/ociregistry.go)
