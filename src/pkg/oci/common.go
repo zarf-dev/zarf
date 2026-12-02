@@ -4,6 +4,7 @@
 package oci
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -15,6 +16,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"oras.land/oras-go/v2/content"
+	ociDirectory "oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
@@ -120,9 +122,23 @@ func WithLogger(logger *slog.Logger) Modifier {
 	return func(o *OrasRemote) { o.log = logger }
 }
 
-// WithCache sets the cache for the remote
+// WithCache sets the cache for the remote.
+//
+// Deprecated: Use [WithCacheDir] to configure an on-disk cache.
 func WithCache(cache content.Storage) Modifier {
 	return func(o *OrasRemote) { o.cache = cache }
+}
+
+// WithCacheDir configures an on-disk cache at dir
+func WithCacheDir(dir string) (Modifier, error) {
+	if dir == "" {
+		return nil, errors.New("cache directory is required")
+	}
+	storage, err := ociDirectory.NewStorage(dir)
+	if err != nil {
+		return nil, err
+	}
+	return WithCache(storage), nil
 }
 
 // WithRetryPolicy configures HTTP retries and resumable blob reads.

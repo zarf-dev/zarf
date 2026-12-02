@@ -23,7 +23,6 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
-	ociDirectory "oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
@@ -182,13 +181,9 @@ func transportForProbe(transport *http.Transport, insecureSkipTLSVerify bool) *h
 	return probeTransport
 }
 
-// GetOCICacheModifier takes in a Zarf cachePath and uses it to return an oci.WithCache modifier
+// GetOCICacheModifier configures an OCI blob cache within the Zarf cache directory.
 func GetOCICacheModifier(cachePath string) (oci.Modifier, error) {
-	ociCache, err := ociDirectory.NewStorage(filepath.Join(cachePath, ImageCacheDirectory))
-	if err != nil {
-		return nil, err
-	}
-	return oci.WithCache(ociCache), nil
+	return oci.WithCacheDir(filepath.Join(cachePath, ImageCacheDirectory))
 }
 
 // PlatformForSkeleton sets the target architecture for the remote to skeleton

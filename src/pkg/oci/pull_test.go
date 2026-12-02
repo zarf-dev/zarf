@@ -5,6 +5,7 @@ package oci
 
 import (
 	"bytes"
+	"path/filepath"
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -13,6 +14,7 @@ import (
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/memory"
+	ociDirectory "oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry"
 )
 
@@ -25,9 +27,11 @@ func TestCopyToTargetCopiesOnlyRequestedLayers(t *testing.T) {
 		Repository: "packages",
 		Reference:  "example",
 	}
-	cache := memory.New()
+	cacheDir := filepath.Join(t.TempDir(), "cache")
+	cacheModifier, err := WithCacheDir(cacheDir)
+	require.NoError(t, err)
 	remote, err := NewOrasRemote(ref.String(), ocispec.Platform{}, WithPlainHTTP(true),
-		WithCache(cache), WithRetryPolicy(testRetryPolicy(1)))
+		cacheModifier, WithRetryPolicy(testRetryPolicy(1)))
 	require.NoError(t, err)
 
 	source := memory.New()
@@ -54,6 +58,8 @@ func TestCopyToTargetCopiesOnlyRequestedLayers(t *testing.T) {
 	exists, err = target.Exists(ctx, excluded)
 	require.NoError(t, err)
 	require.False(t, exists)
+	cache, err := ociDirectory.NewStorage(cacheDir)
+	require.NoError(t, err)
 	cached, err := content.FetchAll(ctx, cache, requested)
 	require.NoError(t, err)
 	require.Equal(t, []byte("requested"), cached)
