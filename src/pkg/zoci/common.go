@@ -155,11 +155,13 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 		if options.Transport != nil {
 			probeOptions.Transport = transportForProbe(options.Transport, options.InsecureSkipTLSVerify)
 		}
-		plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, remote.Repo().Reference.Registry, probeOptions)
+		// FIXME: how should this be done in the non-deprecated way
+		repo := remote.Repo() //nolint:staticcheck // Configure the repository exposed by the legacy remote.
+		plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, repo.Reference.Registry, probeOptions)
 		if err != nil {
 			return nil, fmt.Errorf("could not resolve registry transport: %w", err)
 		}
-		remote.Repo().PlainHTTP = plainHTTP
+		repo.PlainHTTP = plainHTTP
 	}
 
 	return remote, nil

@@ -19,7 +19,6 @@ import (
 	"github.com/zarf-dev/zarf/src/types"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
-	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/retry"
@@ -113,9 +112,15 @@ func SetInsecureSkipVerify(transport *http.Transport, insecure bool) {
 	transport.TLSClientConfig.InsecureSkipVerify = insecure
 }
 
+// ResolveDescriptor returns the descriptor at selector, including an index.
+func (r *Repository) ResolveDescriptor(ctx context.Context, selector string) (ocispec.Descriptor, error) {
+	desc, err := r.repo.Resolve(ctx, selector)
+	return desc, classifyError(err)
+}
+
 // Resolve selects the manifest for platform if the selector resolves to an index.
 func (r *Repository) Resolve(ctx context.Context, selector string, platform *ocispec.Platform) (ocispec.Descriptor, error) {
-	desc, err := r.repo.Resolve(ctx, selector)
+	desc, err := r.ResolveDescriptor(ctx, selector)
 	if err == nil && desc.MediaType != ocispec.MediaTypeImageIndex {
 		return desc, nil
 	}
@@ -143,15 +148,20 @@ func (r *Repository) FetchManifest(ctx context.Context, selector string) (_ []by
 
 // ManifestExists checks for a manifest or index by selector.
 func (r *Repository) ManifestExists(ctx context.Context, selector string) (bool, error) {
-	_, err := r.repo.Resolve(ctx, selector)
-	if errors.Is(err, errdef.ErrNotFound) {
+	_, err := r.ResolveDescriptor(ctx, selector)
+	if errors.Is(err, ErrNotFound) {
 		return false, nil
 	}
-	return err == nil, classifyError(err)
+	return err == nil, err
 }
 
 // PushManifest publishes manifest or index bytes under selector.
 func (r *Repository) PushManifest(ctx context.Context, selector, mediaType string, data []byte) error {
 	desc := content.NewDescriptorFromBytes(mediaType, data)
 	return classifyError(r.repo.Manifests().PushReference(ctx, desc, bytes.NewReader(data), selector))
+}
+
+// Tag applies tag to an existing manifest or index.
+func (r *Repository) Tag(ctx context.Context, desc ocispec.Descriptor, tag string) error {
+	return classifyError(r.repo.Tag(ctx, desc, tag))
 }

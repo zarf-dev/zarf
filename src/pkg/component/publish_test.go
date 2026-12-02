@@ -24,7 +24,6 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/value"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
 	"oras.land/oras-go/v2"
@@ -326,17 +325,10 @@ func TestPublishComponentDoesNotTagOnSigningFailure(t *testing.T) {
 		SignManifestOptions: &signOpts,
 		RemoteOptions:       defaultTestRemoteOptions(),
 	})
-	require.Error(t, err)
+	require.ErrorContains(t, err, "failed to sign published component")
 
-	config, err := load.ComponentConfig(componentPath)
-	require.NoError(t, err)
-	componentRef, err := componentReference(destination, config)
-	require.NoError(t, err)
-	remote, err := zoci.NewRemote(ctx, componentRef.String(), ocispec.Platform{}, zoci.RemoteClientOptions{
-		RemoteOptions: defaultTestRemoteOptions(),
-	})
-	require.NoError(t, err)
-	_, err = remote.Repo().Resolve(ctx, componentRef.Selector)
+	repo := testutil.NewRepo(t, destination.String()+"/published-component")
+	_, err = repo.Resolve(ctx, "0.0.1")
 	require.ErrorIs(t, err, errdef.ErrNotFound)
 }
 

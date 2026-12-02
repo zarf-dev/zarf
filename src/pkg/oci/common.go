@@ -205,7 +205,9 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 	return o, nil
 }
 
-// Repo gives you access to the underlying remote repository
+// Repo gives access to the underlying ORAS repository.
+//
+// Deprecated: Use the package or component APIs for registry operations.
 func (o *OrasRemote) Repo() *remote.Repository {
 	return o.repo
 }

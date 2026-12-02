@@ -7,7 +7,7 @@ Jump to the [open questions](#open-questions) at the bottom of this plan.
 ## Where the dependency reaches callers
 
 - [x] `component.PublishTo` takes and returns `oci.Reference`. The CLI uses it, and `component.Publish` remains available as a deprecated wrapper. [Component publishing](src/pkg/component/publish.go)
-- [ ] `OrasRemote.Repo()` returns `*remote.Repository`, and `oci.UpdateIndexWithDescriptor` accepts it. `zoci.Remote` promotes `Repo()` through its embedded `*oci.OrasRemote`. [OCI remote](src/pkg/oci/common.go) · [Index updates](src/pkg/oci/index.go) · [Package remote](src/pkg/zoci/common.go)
+- [x] Component publishing resolves, uploads, and tags through the internal repository adapter. `OrasRemote.Repo()` and `oci.UpdateIndexWithDescriptor` remain available as deprecated APIs. `zoci.Remote` still promotes `Repo()` for legacy callers. [Component publishing](src/pkg/component/publish.go) · [Index updates](src/internal/ocitransport/index.go) · [Legacy remote](src/pkg/oci/common.go)
 - [ ] `OrasRemote.CopyToTarget` takes `oras.Target` and `oras.CopyOptions`, and `GetDefaultCopyOpts` returns `oras.CopyOptions`. `zoci.Remote` promotes both methods. [Copy targets](src/pkg/oci/pull.go) · [Copy options](src/pkg/oci/utils.go) · [Package remote](src/pkg/zoci/common.go)
 - [ ] `oci.WithRetryPolicy` accepts `retry.Policy`. [Retry policy](src/pkg/oci/common.go)
 - [ ] `oci/cache.New` accepts `oras.ReadOnlyTarget` and `content.Storage`, and returns `oras.ReadOnlyTarget`. [Cache constructor](src/pkg/oci/cache/cache.go)

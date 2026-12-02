@@ -70,7 +70,7 @@ func TestUpdateIndexWithDescriptor(t *testing.T) {
 	})
 }
 
-func TestFetchIndexRejectsMismatchedDescriptor(t *testing.T) {
+func TestUpdateIndexWithDescriptorRejectsMismatchedContent(t *testing.T) {
 	t.Parallel()
 
 	expected := []byte(`{"schemaVersion":2,"manifests":[]}`)
@@ -88,7 +88,7 @@ func TestFetchIndexRejectsMismatchedDescriptor(t *testing.T) {
 		PlainHTTP: true,
 	}
 
-	_, err := fetchIndex(context.Background(), repo, "example")
+	_, err := UpdateIndexWithDescriptor(context.Background(), repo, "example", ocispec.Platform{Architecture: "amd64"}, descriptor)
 	require.ErrorIs(t, err, content.ErrMismatchedDigest)
 }
 

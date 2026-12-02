@@ -23,6 +23,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/feature"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/images"
@@ -37,7 +38,6 @@ import (
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 	ocistore "oras.land/oras-go/v2/content/oci"
-	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
 )
 
@@ -153,11 +153,9 @@ func PublishTo(ctx context.Context, componentPath string, destination oci.Refere
 	if err != nil {
 		return oci.Reference{}, fmt.Errorf("unable to create component artifact: %w", err)
 	}
-	if err := store.Tag(ctx, manifest, manifest.Digest.String()); err != nil {
-		return oci.Reference{}, fmt.Errorf("unable to stage component artifact: %w", err)
-	}
-	remote, err := zoci.NewRemote(ctx, componentRef.String(), ocispec.Platform{Architecture: component.Variant.Architecture}, zoci.RemoteClientOptions{
+	remote, err := ocitransport.NewRepository(ctx, componentRef.Registry, componentRef.Repository, ocitransport.RepositoryOptions{
 		RemoteOptions: opts.RemoteOptions,
+		UserAgent:     "zarf/" + config.CLIVersion,
 	})
 	if err != nil {
 		return oci.Reference{}, fmt.Errorf("unable to connect to component registry: %w", err)
@@ -167,7 +165,7 @@ func PublishTo(ctx context.Context, componentPath string, destination oci.Refere
 	for _, layer := range layers {
 		totalSize += layer.Size
 	}
-	published, err := pushComponentArtifact(ctx, store, manifest.Digest.String(), remote, componentRef, component.Variant.Architecture, totalSize, opts)
+	published, err := pushComponentArtifact(ctx, store, manifest, remote, componentRef, component.Variant.Architecture, totalSize, opts)
 	if err != nil {
 		return oci.Reference{}, err
 	}
@@ -178,62 +176,42 @@ func PublishTo(ctx context.Context, componentPath string, destination oci.Refere
 			return oci.Reference{}, fmt.Errorf("failed to sign published component: %w", err)
 		}
 	}
-	if err := remote.Repo().Tag(ctx, published, componentRef.Selector); err != nil {
+	if err := remote.Tag(ctx, published, componentRef.Selector); err != nil {
 		return oci.Reference{}, fmt.Errorf("tag published component: %w", err)
 	}
 	logger.From(ctx).Info("published component", "destination", helpers.OCIURLPrefix+componentRef.String())
 	return componentRef, nil
 }
 
-func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourceRef string, remote *zoci.Remote, componentRef oci.Reference, architecture string, totalSize int64, opts PublishOptions) (_ ocispec.Descriptor, err error) {
+func pushComponentArtifact(ctx context.Context, store ocitransport.BlobSource, manifest ocispec.Descriptor, remote *ocitransport.Repository, componentRef oci.Reference, architecture string, totalSize int64, opts PublishOptions) (ocispec.Descriptor, error) {
 	l := logger.From(ctx)
 	start := time.Now()
 
 	if opts.OCIConcurrency == 0 {
 		opts.OCIConcurrency = zoci.DefaultConcurrency
 	}
-	copyOpts := remote.GetDefaultCopyOpts()
-	copyOpts.Concurrency = opts.OCIConcurrency
-
-	var published ocispec.Descriptor
-	err = zoci.Retry(ctx, opts.Retries,
+	destination := componentRef.String()
+	report := images.DefaultReport(l, "component publish in progress", destination)
+	published := manifest
+	err := zoci.Retry(ctx, opts.Retries,
 		func() error {
-			existing, err := remote.Repo().Resolve(ctx, componentRef.Selector)
-			if err != nil && !errors.Is(err, errdef.ErrNotFound) {
+			existing, err := remote.ResolveDescriptor(ctx, componentRef.Selector)
+			if err != nil && !errors.Is(err, oci.ErrNotFound) {
 				return err
 			}
 			if architecture == "" && err == nil && existing.MediaType == ocispec.MediaTypeImageIndex {
-				return fmt.Errorf("cannot publish architecture-generic component: %s already contains architecture-specific variants", componentRef.String())
+				return fmt.Errorf("cannot publish architecture-generic component: %s already contains architecture-specific variants", destination)
 			}
 			if architecture != "" && err == nil && existing.MediaType != ocispec.MediaTypeImageIndex {
-				return fmt.Errorf("cannot publish architecture-specific component: %s already contains an architecture-generic artifact", componentRef.String())
+				return fmt.Errorf("cannot publish architecture-specific component: %s already contains an architecture-generic artifact", destination)
 			}
-			l.Info("pushing component to registry", "destination", componentRef.String(), "size", utils.ByteFormat(float64(totalSize), 2))
-			trackedRemote := images.NewTrackedTarget(
-				remote.Repo(),
-				totalSize,
-				images.DefaultReport(l, "component publish in progress", componentRef.String()),
-			)
-			trackedRemote.StartReporting(ctx)
-			defer trackedRemote.StopReporting()
-
-			var copyErr error
-			published, copyErr = oras.Copy(ctx, store, sourceRef, trackedRemote.CopyTarget(), "", copyOpts)
-			if copyErr != nil {
-				return copyErr
+			l.Info("pushing component to registry", "destination", destination, "size", utils.ByteFormat(float64(totalSize), 2))
+			if err := remote.PushGraph(ctx, store, manifest, opts.OCIConcurrency, l, totalSize, report); err != nil {
+				return err
 			}
 			if architecture != "" {
-				indexDescriptor, err := oci.UpdateIndexWithDescriptor(
-					ctx,
-					remote.Repo(),
-					componentRef.Selector,
-					ocispec.Platform{Architecture: architecture},
-					published,
-				)
-				if err != nil {
-					return err
-				}
-				published = indexDescriptor
+				published, err = remote.PushUpdatedIndex(ctx, componentRef.Selector, ocispec.Platform{Architecture: architecture}, manifest)
+				return err
 			}
 			return nil
 		},
@@ -242,7 +220,7 @@ func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourc
 		return ocispec.Descriptor{}, fmt.Errorf("component publish failed: %w", err)
 	}
 
-	l.Info("completed component publish", "destination", componentRef.String(), "duration", time.Since(start).Round(100*time.Millisecond))
+	l.Info("completed component publish", "destination", destination, "duration", time.Since(start).Round(100*time.Millisecond))
 	return published, nil
 }
 

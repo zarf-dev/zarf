@@ -73,7 +73,7 @@ func (r *PackageRemote) updateIndex(ctx context.Context, tag string, desc ocispe
 }
 
 func packageRemoteFromLegacy(remote *Remote) *PackageRemote {
-	repo := remote.Repo()
+	repo := remote.Repo() //nolint:staticcheck // Reuse the caller-configured repository when adapting a legacy remote.
 	return &PackageRemote{
 		repository: ocitransport.WrapRepository(repo),
 		ref: oci.Reference{
