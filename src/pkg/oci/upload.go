@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
@@ -291,6 +292,8 @@ func uploadRequest(ctx context.Context, client remote.Client, method string, loc
 		// Transport errors may include the signed session URL.
 		return 0, nil, fmt.Errorf("%s blob upload transport failed", method)
 	}
-	resp.Body.Close()
+	if err := resp.Body.Close(); err != nil {
+		logger.From(ctx).Debug("Failed to close blob upload response body", "method", method, "status", resp.StatusCode)
+	}
 	return resp.StatusCode, resp.Header, nil
 }

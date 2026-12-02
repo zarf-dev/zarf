@@ -6,6 +6,7 @@ package oci
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -152,8 +153,7 @@ func openBlobAt(ctx context.Context, repo *remote.Repository, desc ocispec.Descr
 		return nil, err
 	}
 	if err := validateBlobRangeResponse(resp, offset, desc.Size); err != nil {
-		_ = resp.Body.Close()
-		return nil, fmt.Errorf("fetch blob %s at offset %d: %w", desc.Digest, offset, err)
+		return nil, fmt.Errorf("fetch blob %s at offset %d: %w", desc.Digest, offset, errors.Join(err, resp.Body.Close()))
 	}
 	return resp.Body, nil
 }

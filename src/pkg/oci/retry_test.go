@@ -83,12 +83,15 @@ func TestFetchBlobAt(t *testing.T) {
 				if tt.interrupt && start == 3 {
 					end = 6
 				}
-				_, _ = w.Write(data[start:end])
+				_, err := w.Write(data[start:end])
+				assert.NoError(t, err)
 			}))
 			t.Cleanup(server.Close)
 			host := strings.TrimPrefix(server.URL, "https://")
+			transport, ok := server.Client().Transport.(*http.Transport)
+			require.True(t, ok)
 			source, err := NewOrasRemote(host+"/source", ocispec.Platform{},
-				WithTransport(server.Client().Transport.(*http.Transport)),
+				WithTransport(transport),
 				WithCredentialFunc(auth.StaticCredential(host, auth.Credential{Username: username, Password: password})),
 				WithRetryPolicy(testRetryPolicy(1)))
 			require.NoError(t, err)
