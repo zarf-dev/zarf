@@ -8,11 +8,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/oci/cache"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
+	"oras.land/oras-go/v2/errdef"
+	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
 // ResolveRoot returns the root descriptor for the remote repository
@@ -82,6 +86,97 @@ func (o *OrasRemote) src() oras.ReadOnlyTarget {
 // passed directly to oras helpers such as content.FetchAll and FetchJSONFile.
 func (o *OrasRemote) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
 	return o.src().Fetch(ctx, desc)
+}
+
+// FetchBlobAt opens the blob identified by desc at a zero-based byte offset.
+// An offset less than zero or greater than desc.Size is invalid. An offset equal
+// to desc.Size returns an empty reader. A  nonzero offset requires the
+// registry to support byte range requests for blobs.
+//
+// The caller must close the returned reader. This method uses the remote's
+// credentials and transport, but not its layer cache.
+func (o *OrasRemote) FetchBlobAt(ctx context.Context, desc ocispec.Descriptor, offset int64) (io.ReadCloser, error) {
+	if err := desc.Digest.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid blob digest: %w", err)
+	}
+	if offset < 0 || offset > desc.Size {
+		return nil, fmt.Errorf("blob offset %d outside descriptor size %d", offset, desc.Size)
+	}
+	if offset == desc.Size {
+		return http.NoBody, nil
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	body, err := o.openBlobAt(ctx, desc, offset)
+	if err != nil {
+		cancel()
+		return nil, err
+	}
+	return &retryReader{ctx: ctx, cancel: cancel, open: o.openBlobAt, desc: desc, policy: o.retryPolicy, body: body, offset: offset}, nil
+}
+
+func (o *OrasRemote) openBlobAt(ctx context.Context, desc ocispec.Descriptor, offset int64) (io.ReadCloser, error) {
+	if offset == 0 {
+		return o.repo.Blobs().Fetch(ctx, desc)
+	}
+
+	// TODO(https://github.com/oras-project/oras-go/issues/1794): Once Zarf depends
+	// on an ORAS release with direct ranged fetch, delegate the request and range
+	// validation to ORAS. Keep using that primitive for read retries.
+	ref := o.repo.Reference
+	scheme := "https"
+	if o.repo.PlainHTTP {
+		scheme = "http"
+	}
+	blobURL := url.URL{
+		Scheme: scheme,
+		Host:   ref.Registry,
+		Path:   "/v2/" + ref.Repository + "/blobs/" + desc.Digest.String(),
+	}
+	ctx = auth.AppendRepositoryScope(ctx, ref, auth.ActionPull)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, blobURL.String(), nil)
+	if err != nil {
+		return nil, err
+	}
+	lastByte := desc.Size - 1
+	req.Header.Set("Range", fmt.Sprintf("bytes=%d-%d", offset, lastByte))
+	// Offsets count bytes in the blob itself, not in an HTTP-compressed response.
+	req.Header.Set("Accept-Encoding", "identity")
+
+	client := o.repo.Client
+	if client == nil {
+		client = auth.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if err := validateBlobRangeResponse(resp, offset, desc.Size); err != nil {
+		_ = resp.Body.Close()
+		return nil, fmt.Errorf("fetch blob %s at offset %d: %w", desc.Digest, offset, err)
+	}
+	return resp.Body, nil
+}
+
+func validateBlobRangeResponse(resp *http.Response, offset, size int64) error {
+	switch resp.StatusCode {
+	case http.StatusNotFound:
+		return errdef.ErrNotFound
+	case http.StatusPartialContent:
+	default:
+		return fmt.Errorf("expected partial content, got HTTP %d", resp.StatusCode)
+	}
+
+	wantRange := fmt.Sprintf("bytes %d-%d/%d", offset, size-1, size)
+	if resp.Header.Get("Content-Range") != wantRange {
+		return fmt.Errorf("unexpected Content-Range, want %q", wantRange)
+	}
+	if encoding := resp.Header.Get("Content-Encoding"); resp.Uncompressed || (encoding != "" && encoding != "identity") {
+		return fmt.Errorf("expected an unencoded blob response")
+	}
+	if remaining := size - offset; resp.ContentLength >= 0 && resp.ContentLength != remaining {
+		return fmt.Errorf("Content-Length is %d, want %d", resp.ContentLength, remaining)
+	}
+	return nil
 }
 
 // FetchLayer fetches (and digest-verifies) the layer with the given descriptor.

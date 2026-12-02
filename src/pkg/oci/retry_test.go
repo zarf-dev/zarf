@@ -23,10 +23,93 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"oras.land/oras-go/v2/content"
+	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/retry"
 )
+
+func TestFetchBlobAt(t *testing.T) {
+	data := []byte("0123456789")
+	desc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, data)
+	for _, tt := range []struct {
+		name                  string
+		status                int
+		rangeHeader, encoding string
+		interrupt             bool
+		wantRanges            []string
+		wantErr               bool
+	}{
+		{name: "reopens a broken response at the next byte", status: http.StatusPartialContent, interrupt: true, wantRanges: []string{"bytes=3-9", "bytes=6-9"}},
+		{name: "rejects an ignored range", status: http.StatusOK, wantRanges: []string{"bytes=3-9"}, wantErr: true},
+		{name: "rejects a shifted range", status: http.StatusPartialContent, rangeHeader: "bytes 4-9/10", wantRanges: []string{"bytes=3-9"}, wantErr: true},
+		{name: "rejects an encoded range", status: http.StatusPartialContent, encoding: "gzip", wantRanges: []string{"bytes=3-9"}, wantErr: true},
+		{name: "preserves not found", status: http.StatusNotFound, wantRanges: []string{"bytes=3-9"}, wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			const username, password = "blob-reader", "test-password"
+			var mu sync.Mutex
+			var ranges []string
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				assert.Equal(t, "/v2/source/blobs/"+desc.Digest.String(), r.URL.Path)
+				assert.Equal(t, "identity", r.Header.Get("Accept-Encoding"))
+				value := r.Header.Get("Range")
+				assert.NotEmpty(t, value)
+				user, pass, ok := r.BasicAuth()
+				if !ok || user != username || pass != password {
+					w.Header().Set("WWW-Authenticate", `Basic realm="registry"`)
+					w.WriteHeader(http.StatusUnauthorized)
+					return
+				}
+				mu.Lock()
+				ranges = append(ranges, value)
+				mu.Unlock()
+				var start int
+				if _, err := fmt.Sscanf(value, "bytes=%d-", &start); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				rangeHeader := tt.rangeHeader
+				if rangeHeader == "" {
+					rangeHeader = fmt.Sprintf("bytes %d-9/10", start)
+				}
+				w.Header().Set("Content-Range", rangeHeader)
+				w.Header().Set("Content-Length", strconv.Itoa(len(data)-start))
+				if tt.encoding != "" {
+					w.Header().Set("Content-Encoding", tt.encoding)
+				}
+				w.WriteHeader(tt.status)
+				end := len(data)
+				if tt.interrupt && start == 3 {
+					end = 6
+				}
+				_, _ = w.Write(data[start:end])
+			}))
+			t.Cleanup(server.Close)
+			host := strings.TrimPrefix(server.URL, "https://")
+			source, err := NewOrasRemote(host+"/source", ocispec.Platform{},
+				WithTransport(server.Client().Transport.(*http.Transport)),
+				WithCredentialFunc(auth.StaticCredential(host, auth.Credential{Username: username, Password: password})),
+				WithRetryPolicy(testRetryPolicy(1)))
+			require.NoError(t, err)
+			body, err := source.FetchBlobAt(t.Context(), desc, 3)
+			if !tt.wantErr {
+				require.NoError(t, err)
+				tail, err := io.ReadAll(body)
+				require.NoError(t, err)
+				require.NoError(t, body.Close())
+				require.Equal(t, data[3:], tail)
+			} else if tt.status == http.StatusNotFound {
+				require.ErrorIs(t, err, errdef.ErrNotFound)
+			} else {
+				require.Error(t, err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			require.Equal(t, tt.wantRanges, ranges)
+		})
+	}
+}
 
 func TestRetryReader(t *testing.T) {
 	data := []byte("each interrupted read advances its own cursor")

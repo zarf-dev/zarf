@@ -1,0 +1,126 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021-Present The Zarf Authors
+
+package oci
+
+import (
+	"bytes"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+
+	"github.com/distribution/distribution/v3/configuration"
+	"github.com/distribution/distribution/v3/registry/handlers"
+	_ "github.com/distribution/distribution/v3/registry/storage/driver/filesystem"
+	"github.com/stretchr/testify/require"
+	"oras.land/oras-go/v2/content"
+	"oras.land/oras-go/v2/registry/remote"
+)
+
+func TestResumableUploadSurvivesRegistryHandlerRestart(t *testing.T) {
+	ctx := t.Context()
+	root := t.TempDir()
+	newRegistry := func(secret string) http.Handler {
+		cfg := &configuration.Configuration{Storage: configuration.Storage{
+			"filesystem":  {"rootdirectory": root},
+			"maintenance": {"uploadpurging": map[any]any{"enabled": false}},
+		}}
+		cfg.HTTP.Secret = secret
+		return handlers.NewApp(ctx, cfg)
+	}
+	backend := newRegistry("initial test secret")
+	var mu sync.RWMutex
+	var sessions atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			sessions.Add(1)
+		}
+		if r.Method == http.MethodGet && strings.Contains(r.URL.Path, "/blobs/uploads/") && r.URL.RawQuery != "" {
+			t.Error("resume sent signed write state instead of only the upload ID")
+		}
+		mu.RLock()
+		defer mu.RUnlock()
+		backend.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	repo, err := remote.NewRepository(strings.TrimPrefix(server.URL, "http://") + "/test/package")
+	require.NoError(t, err)
+	repo.PlainHTTP = true
+	repo.Client = server.Client()
+	data := bytes.Repeat([]byte("ab"), 8<<20)
+	desc := content.NewDescriptorFromBytes("application/octet-stream", data)
+	session, err := CreateBlobUpload(ctx, repo, desc)
+	require.NoError(t, err)
+	uploadID := session.ID()
+	require.NotEmpty(t, uploadID)
+	var accepted int64
+	interrupted := errors.New("interrupted before saving acknowledged chunk")
+	for _, secret := range []string{"second test secret", "third test secret"} {
+		require.Equal(t, accepted, session.Offset())
+		err := session.Upload(ctx, bytes.NewReader(data[session.Offset():]), func(offset int64) error {
+			require.Greater(t, offset, accepted)
+			accepted = offset
+			return interrupted
+		})
+		require.ErrorIs(t, err, interrupted)
+		mu.Lock()
+		backend = newRegistry(secret)
+		mu.Unlock()
+		session, err = ResumeBlobUpload(ctx, repo, desc, uploadID)
+		require.NoError(t, err)
+		require.Equal(t, uploadID, session.ID())
+	}
+	// The last chunk was accepted too: resume must finalize without reading.
+	require.Equal(t, desc.Size, session.Offset())
+	require.NoError(t, session.Upload(ctx, nil, nil))
+	require.EqualValues(t, 1, sessions.Load())
+	stored, err := content.FetchAll(ctx, repo.Blobs(), desc)
+	require.NoError(t, err)
+	require.Equal(t, data, stored)
+}
+
+func TestResumeBlobUploadLeavesUnavailableSessionToCaller(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v2/test/blob/blobs/uploads/gone" || r.URL.RawQuery != "" {
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(server.Close)
+	repo, err := remote.NewRepository(strings.TrimPrefix(server.URL, "http://") + "/test/blob")
+	require.NoError(t, err)
+	repo.PlainHTTP = true
+	desc := content.NewDescriptorFromBytes("application/octet-stream", []byte("blob"))
+	_, err = ResumeBlobUpload(t.Context(), repo, desc, "gone")
+	require.ErrorIs(t, err, ErrBlobUploadUnavailable)
+}
+
+func TestBlobUploadSessionDoesNotFollowWriteRedirect(t *testing.T) {
+	data := []byte("blob")
+	desc := content.NewDescriptorFromBytes("application/octet-stream", data)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.Method == http.MethodPost:
+			w.Header().Set("Docker-Upload-UUID", "new")
+			w.Header().Set("Location", "/sessions/new?state=opaque")
+			w.WriteHeader(http.StatusAccepted)
+		case r.Method == http.MethodPatch && r.URL.Path == "/sessions/new" && r.URL.RawQuery == "state=opaque":
+			w.Header().Set("Location", "/unexpected")
+			w.WriteHeader(http.StatusTemporaryRedirect)
+		default:
+			t.Errorf("unexpected request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+		}
+	}))
+	t.Cleanup(server.Close)
+	repo, err := remote.NewRepository(strings.TrimPrefix(server.URL, "http://") + "/test/blob")
+	require.NoError(t, err)
+	repo.PlainHTTP, repo.Client = true, server.Client()
+	session, err := CreateBlobUpload(t.Context(), repo, desc)
+	require.NoError(t, err)
+	require.Error(t, session.Upload(t.Context(), bytes.NewReader(data), nil))
+}
