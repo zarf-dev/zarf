@@ -19,7 +19,6 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
-	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
@@ -28,7 +27,6 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"oras.land/oras-go/v2/content"
-	"oras.land/oras-go/v2/content/file"
 )
 
 var (
@@ -37,7 +35,7 @@ var (
 )
 
 // PullPackage pulls the package from the remote repository and saves it to the given path.
-func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) (_ []ocispec.Descriptor, err error) {
+func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	start := time.Now()
 	// layersToPull is an explicit requirement for pulling package layers
 	if len(layersToPull) == 0 {
@@ -52,26 +50,7 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 	ref := r.Reference()
 	logger.From(ctx).Info("pulling package", "name", ref, "size", utils.ByteFormat(float64(layerSize), 2))
 
-	dst, err := file.New(destinationDir)
-	if err != nil {
-		return nil, err
-	}
-	// Zarf lays out package layers itself and never relies on oras-go's annotation-driven auto-unpack
-	dst.SkipUnpack = true
-	defer func(dst *file.Store) {
-		err2 := dst.Close()
-		err = errors.Join(err, err2)
-	}(dst)
-
-	report := ocitransport.DefaultReport(r.Log(), "package pull in progress", ref.String())
-	trackedDst := ocitransport.NewTrackedTarget(dst, layerSize, report)
-	trackedDst.StartReporting(ctx)
-	defer trackedDst.StopReporting()
-
-	copyOpts := ocitransport.DefaultCopyOptions(r.Log())
-	copyOpts.Concurrency = concurrency
-	err = r.CopyToTarget(ctx, layersToPull, trackedDst, copyOpts) //nolint:staticcheck // This is the only entry point for graph copying with the remote's cache and resumable reads.
-	if err != nil {
+	if err := r.PullLayersToDir(ctx, destinationDir, layersToPull, concurrency); err != nil {
 		return nil, err
 	}
 	if err := restoreDuplicateLayers(destinationDir, layersToPull); err != nil {

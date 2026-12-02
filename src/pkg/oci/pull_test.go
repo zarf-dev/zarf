@@ -5,6 +5,7 @@ package oci
 
 import (
 	"bytes"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -13,10 +14,49 @@ import (
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
+	"oras.land/oras-go/v2/content/file"
 	"oras.land/oras-go/v2/content/memory"
 	ociDirectory "oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry"
 )
+
+func TestPullLayersToDirCopiesOnlyRequestedLayers(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	repoRef := testutil.SetupInMemoryRegistryDynamic(ctx, t) + "/packages"
+	repo := testutil.NewRepo(t, repoRef)
+	const payload = "requested bytes"
+	requested := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeImageLayer, []byte(payload))
+	requested.Annotations = map[string]string{
+		ocispec.AnnotationTitle: "nested/requested.tar",
+		file.AnnotationUnpack:   "true",
+	}
+	excluded := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeImageLayer, []byte("excluded"))
+	excluded.Annotations = map[string]string{ocispec.AnnotationTitle: "excluded.txt"}
+	config := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeImageConfig, []byte("{}"))
+	manifest := testutil.PushManifest(ctx, t, repo, config, []ocispec.Descriptor{requested, excluded})
+	require.NoError(t, repo.Tag(ctx, manifest, "example"))
+
+	cacheDir := t.TempDir()
+	cacheModifier, err := WithCacheDir(cacheDir)
+	require.NoError(t, err)
+	remote, err := NewOrasRemote(repoRef+":example", ocispec.Platform{}, WithPlainHTTP(true), cacheModifier)
+	require.NoError(t, err)
+
+	dir := filepath.Join(t.TempDir(), "pulled")
+	layers := []ocispec.Descriptor{{Digest: requested.Digest}}
+	require.NoError(t, remote.PullLayersToDir(ctx, dir, layers, 2))
+	got, err := os.ReadFile(filepath.Join(dir, "nested", "requested.tar"))
+	require.NoError(t, err)
+	require.Equal(t, payload, string(got))
+	require.NoFileExists(t, filepath.Join(dir, "excluded.txt"))
+	cache, err := ociDirectory.NewStorage(cacheDir)
+	require.NoError(t, err)
+	cached, err := content.FetchAll(ctx, cache, requested)
+	require.NoError(t, err)
+	require.Equal(t, payload, string(cached))
+}
 
 func TestCopyToTargetCopiesOnlyRequestedLayers(t *testing.T) {
 	t.Parallel()
