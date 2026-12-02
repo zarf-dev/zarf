@@ -249,7 +249,7 @@ for (const [name, setup] of [
   ['inaccessible board', h => { h.state.project = null; }],
   ['closed board', h => { h.state.project.closed = true; }],
   ['missing Status field', h => { h.state.project.field = null; }],
-  ['missing Ready option', h => { h.state.project.field.options = [{ name: 'accepted' }]; }],
+  ['Status is not a single-select field', h => { h.state.project.field = {}; }],
   ['project API failure', h => { h.state.projectError = apiError(403); }],
   ['invalid manual PR input', h => {
     h.options.context.payload = { inputs: { pull_request: '1; echo bad' } };
@@ -418,8 +418,70 @@ test('reports both unmet issue requirements without treating a PR dependency as 
   h.state.pages.set('issue-5714', [page([item('Triage')])]);
   const report = await h.run();
   assert.deepEqual(report.results, [['#101', 'Violation',
-    'zarf-dev/zarf#5714 must be assigned to the PR author. zarf-dev/zarf#5714 must have Ready status on the configured project.',
+    'zarf-dev/zarf#5714 must be assigned to the PR author. zarf-dev/zarf#5714 must have a nonempty status other than Triage or Accepted on the configured project.',
   ]]);
   assert.equal(report.failures, 0);
   assert.deepEqual(h.state.mutations, []);
+});
+
+test('accepts In Progress and removes the label even when the board has no Ready option', async () => {
+  const h = harness();
+  h.state.project.field.options = [{ name: 'In Progress' }];
+  h.state.pages.set('issue-42', [page([item('In Progress')])]);
+  h.state.labels.set(101, [label]);
+  const report = await h.run();
+  assert.equal(report.results[0][1], 'Compliant');
+  assert.equal(report.failures, 0);
+  assert.deepEqual(h.state.mutations, [['remove', { ...repository, issue_number: 101, name: label }]]);
+});
+
+for (const [status, allowed] of [
+  ['Ready', true],
+  ['In Progress', true],
+  ['Blocked', true],
+  ['Done', true],
+  ['Review', true],
+  ['  bLoCkEd  ', true],
+  ['Triage', false],
+  ['Accepted', false],
+  ['  tRiAgE  ', false],
+  ['  aCcEpTeD  ', false],
+  [null, false],
+  ['', false],
+  ['   ', false],
+]) {
+  test(`project status ${JSON.stringify(status)} ${allowed ? 'allows the PR and clears its label' : 'requires the violation label'}`, async () => {
+    const h = harness();
+    if (status?.trim()) h.state.project.field.options = [{ name: status }];
+    h.state.pages.set('issue-42', [page([item(status)])]);
+    h.state.labels.set(101, allowed ? [label] : []);
+    const report = await h.run();
+    assert.equal(report.results[0][1], allowed ? 'Compliant' : 'Violation');
+    assert.equal(report.failures, 0);
+    assert.deepEqual(h.state.mutations, allowed
+      ? [['remove', { ...repository, issue_number: 101, name: label }]]
+      : [['add', { ...repository, issue_number: 101, labels: [label] }]]);
+  });
+}
+
+test('a Done issue must still be assigned to the PR author', async () => {
+  const h = harness();
+  h.state.issues.set('zarf-dev/zarf#42', issue(42, ['someone-else']));
+  h.state.pages.set('issue-42', [page([item('Done')])]);
+  const report = await h.run();
+  assert.equal(report.results[0][1], 'Violation');
+  assert.equal(report.results[0][2], 'zarf-dev/zarf#42 must be assigned to the PR author.');
+});
+
+test('a qualifying Blocked issue passes despite another issue still in Accepted', async () => {
+  const h = harness();
+  h.state.prs[0].body = 'Relates to #42 and #43';
+  h.state.pages.set('issue-42', [page([item('Accepted')])]);
+  h.state.issues.set('zarf-dev/zarf#43', issue(43));
+  h.state.pages.set('issue-43', [page([item('Blocked')])]);
+  h.state.labels.set(101, [label]);
+  const report = await h.run();
+  assert.equal(report.results[0][1], 'Compliant');
+  assert.equal(report.failures, 0);
+  assert.deepEqual(h.state.mutations, [['remove', { ...repository, issue_number: 101, name: label }]]);
 });

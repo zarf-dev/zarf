@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Policy: a human PR needs at least one referenced issue assigned to its author
-// with ready status on the configured board. Bot authors are exempt. Other
-// issue/PR links never invalidate an issue that meets both requirements.
+// with a nonempty status other than triage or accepted on the configured board.
+// Bot authors are exempt. Additional issue/PR links never invalidate an issue
+// that meets both requirements.
 // Accepted body references: `#123`, `owner/repo#123`, or a GitHub `/issues/123` URL.
 // HTML comments and code examples are ignored. Archived project items do not
-// qualify. Additional assignees are allowed; ready matching ignores case.
+// qualify. Additional assignees are allowed; status matching ignores case and
+// surrounding whitespace. New statuses are allowed unless explicitly excluded.
 //
 // Reconciles only contribution-rules-violation, creating it if needed and removing
 // it after correction. Policy violations are reported, not failed checks. Missing
@@ -15,6 +17,11 @@
 // Tests: node --test .github/scripts/check-contribution-rules.test.cjs
 
 const LABEL = 'contribution-rules-violation';
+
+function statusAllowsPR(name) {
+  const status = name?.trim().toLowerCase();
+  return Boolean(status) && status !== 'triage' && status !== 'accepted';
+}
 
 function issueReferences(body, repository) {
   // Template comments and code examples are not statements of related issues.
@@ -81,13 +88,13 @@ async function projectConfiguration(projects, owner, projectNumber) {
     }
   `, { owner, number: Number(projectNumber) });
   const project = result.organization?.projectV2;
-  if (!project || project.closed || !project.field?.options?.some(option => option.name.toLowerCase() === 'ready')) {
-    throw new Error('The configured project must be accessible, open, and have a Status field with a Ready option');
+  if (!project || project.closed || !Array.isArray(project.field?.options)) {
+    throw new Error('The configured project must be accessible, open, and have a Status single-select field');
   }
   return project.id;
 }
 
-async function issueIsReady(projects, issueId, projectId) {
+async function issueHasAllowedStatus(projects, issueId, projectId) {
   let cursor = null;
   do {
     const result = await projects.graphql(`
@@ -111,7 +118,7 @@ async function issueIsReady(projects, issueId, projectId) {
     if (!items) throw new Error(`Cannot read project membership for issue ${issueId}`);
     for (const item of items.nodes) {
       if (item?.project.id === projectId) {
-        return item.fieldValueByName?.name?.toLowerCase() === 'ready';
+        return statusAllowsPR(item.fieldValueByName?.name);
       }
     }
     cursor = items.pageInfo.hasNextPage ? items.pageInfo.endCursor : null;
@@ -142,13 +149,13 @@ async function violationsFor(pr, repository, projects, projectId) {
       // Dependency PR links are context, not candidate issues or violations.
       if (issue.pull_request) continue;
       const assigned = issue.assignees.some(user => user.login.toLowerCase() === pr.user.login.toLowerCase());
-      const ready = await issueIsReady(projects, issue.node_id, projectId);
-      if (assigned && ready) {
+      const statusAllowed = await issueHasAllowedStatus(projects, issue.node_id, projectId);
+      if (assigned && statusAllowed) {
         // One issue must meet both conditions; additional links do not matter.
         return [];
       }
       if (!assigned) violations.push(`${name} must be assigned to the PR author.`);
-      if (!ready) violations.push(`${name} must have Ready status on the configured project.`);
+      if (!statusAllowed) violations.push(`${name} must have a nonempty status other than Triage or Accepted on the configured project.`);
     } catch (error) {
       errors.push(`${name}: ${error.message}`);
     }
@@ -208,7 +215,7 @@ module.exports = async function checkContributionRules({ github, projects, conte
             if (error.status !== 404) throw error;
             await github.rest.issues.createLabel({
               ...repository, name: LABEL, color: 'B60205',
-              description: 'No referenced issue is Ready on the project and assigned to the PR author',
+              description: 'No referenced issue has an eligible project status and is assigned to the PR author',
             });
           }
           labelExists = true;
@@ -222,7 +229,7 @@ module.exports = async function checkContributionRules({ github, projects, conte
         }
       }
       const status = violations.length ? 'Violation' : 'Compliant';
-      const details = violations.join(' ') || 'A referenced issue is Ready and assigned to the PR author.';
+      const details = violations.join(' ') || 'A referenced issue has an eligible project status and is assigned to the PR author.';
       core.info(`#${number}: ${status}. ${details}`);
       results.push([`#${number}`, status, details]);
     } catch (error) {
