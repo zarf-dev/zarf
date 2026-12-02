@@ -6,45 +6,91 @@ package zoci
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci"
 )
+
+// CopyOptions controls retries and concurrency when copying a package.
+type CopyOptions struct {
+	// Retries is the number of times to retry a failed copy.
+	Retries int
+	// OCIConcurrency limits the number of layers copied in parallel.
+	OCIConcurrency int
+}
 
 // CopyPackage copies a Zarf package from one OCI repository to another.
 //
 // Deprecated: Open both endpoints with [NewPackageRemote] and call
 // [PackageRemote.CopyFrom] on the destination.
 func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOptions) error {
-	return packageRemoteFromLegacy(dst).CopyFrom(ctx, packageRemoteFromLegacy(src), opts)
+	source := packageRemoteFromLegacy(src)
+	destination := packageRemoteFromLegacy(dst)
+	srcRoot, err := source.ResolveRoot(ctx)
+	if err != nil {
+		return err
+	}
+	tag := opts.Tag
+	if tag == "" {
+		tag = source.ref.GetReference()
+	}
+	return destination.copyFrom(ctx, source, srcRoot, tag, nil, CopyOptions{
+		Retries:        opts.Retries,
+		OCIConcurrency: opts.OCIConcurrency,
+	})
 }
 
-// CopyFrom copies the source package for its configured platform into this
-// repository. It keeps the source selector unless opts.Tag overrides it.
-func (r *PackageRemote) CopyFrom(ctx context.Context, src *PackageRemote, opts PublishOptions) error {
-	if opts.OCIConcurrency <= 0 {
-		opts.OCIConcurrency = DefaultConcurrency
+// CopyFrom copies the source package to the destination's explicit tag.
+// A configured destination OS or architecture must match the package platform.
+func (r *PackageRemote) CopyFrom(ctx context.Context, src *PackageRemote, opts CopyOptions) error {
+	if r.ref.Tag == "" || r.ref.Digest != "" {
+		return fmt.Errorf("copy destination must specify a tag without a digest: %w", oci.ErrInvalidReference)
 	}
 
-	// Resolve the root digest of the source package (manifest or index)
 	srcRoot, err := src.ResolveRoot(ctx)
 	if err != nil {
 		return err
 	}
-	tag := src.ref.GetReference()
-	if opts.Tag != "" {
-		tag = opts.Tag
+	manifest, err := oci.FetchAndUnmarshal[oci.Manifest](ctx, src.repository, json.Unmarshal, srcRoot)
+	if err != nil {
+		return fmt.Errorf("reading source package manifest: %w", err)
 	}
+	pkg, err := FetchPackageDefinition(ctx, &manifest, src.repository)
+	if err != nil {
+		return fmt.Errorf("reading source package definition: %w", err)
+	}
+	arch := pkg.Build.Architecture
+	if arch == "" {
+		arch = pkg.Metadata.Architecture
+	}
+	if arch == "" {
+		return fmt.Errorf("source package does not declare an architecture")
+	}
+	platform := oci.PlatformForArch(arch)
+	if (r.platform.OS != "" && r.platform.OS != platform.OS) ||
+		(r.platform.Architecture != "" && r.platform.Architecture != platform.Architecture) {
+		return fmt.Errorf("copy destination platform %s/%s does not match source package platform %s/%s",
+			r.platform.OS, r.platform.Architecture, platform.OS, platform.Architecture)
+	}
+	return r.copyFrom(ctx, src, srcRoot, r.ref.Tag, &platform, opts)
+}
 
+func (r *PackageRemote) copyFrom(ctx context.Context, src *PackageRemote, srcRoot ocispec.Descriptor, tag string, platform *ocispec.Platform, opts CopyOptions) error {
+	if opts.OCIConcurrency <= 0 {
+		opts.OCIConcurrency = DefaultConcurrency
+	}
 	l := logger.From(ctx)
-	err = Retry(ctx, opts.Retries, func() error {
+	err := Retry(ctx, opts.Retries, func() error {
 		l.Info("copying package", "src", src.ref.String(), "dst", r.ref.String(), "ref", srcRoot.Digest.String())
 
 		publishedDesc, err := r.repository.CopyByDigest(ctx, src.repository, srcRoot.Digest, opts.OCIConcurrency, r.log)
 		if err != nil {
 			return err
 		}
-		return r.updateIndex(ctx, tag, publishedDesc)
+		return r.updateIndex(ctx, tag, platform, publishedDesc)
 	})
 	if err != nil {
 		return fmt.Errorf("copy failed after retries: %w", err)

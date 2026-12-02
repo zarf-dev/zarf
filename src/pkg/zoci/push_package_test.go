@@ -115,6 +115,97 @@ func TestPublishAndCopyWithZarfReferences(t *testing.T) {
 	require.ErrorIs(t, err, oci.ErrNotFound)
 }
 
+func TestPackageCopyDestination(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	pkg := buildVirtualPackage(ctx, t)
+	pkgLayout, err := layout.LoadFromTar(ctx, pkg.packagePath, layout.PackageLayoutOptions{Filter: filters.Empty()})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
+
+	remoteOptions := types.RemoteOptions{PlainHTTP: true}
+	options := zoci.PackageRemoteOptions{RemoteOptions: remoteOptions}
+	source, err := packager.PublishPackageTo(ctx, pkgLayout, oci.Reference{Registry: pkg.registryAddr}, packager.PublishPackageOptions{
+		RemoteOptions: remoteOptions,
+		Tag:           "candidate",
+	})
+	require.NoError(t, err)
+	platform := oci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
+	sourceRemote, err := zoci.NewPackageRemote(ctx, source, platform, options)
+	require.NoError(t, err)
+	sourceManifest, err := sourceRemote.ResolveRoot(ctx)
+	require.NoError(t, err)
+	destination := oci.Reference{Registry: pkg.registryAddr, Repository: "copies/" + source.Repository, Tag: "release"}
+
+	t.Run("uses the destination tag and derives the package platform", func(t *testing.T) {
+		dst, err := zoci.NewPackageRemote(ctx, destination, ocispec.Platform{}, options)
+		require.NoError(t, err)
+		require.NoError(t, dst.CopyFrom(ctx, sourceRemote, zoci.CopyOptions{}))
+
+		released, err := zoci.NewPackageRemote(ctx, destination, platform, options)
+		require.NoError(t, err)
+		manifest, err := released.ResolveRoot(ctx)
+		require.NoError(t, err)
+		require.Equal(t, sourceManifest.Digest, manifest.Digest)
+
+		candidate := destination
+		candidate.Tag = source.Tag
+		unpublished, err := zoci.NewPackageRemote(ctx, candidate, platform, options)
+		require.NoError(t, err)
+		_, err = unpublished.ResolveRoot(ctx)
+		require.ErrorIs(t, err, oci.ErrNotFound)
+	})
+
+	t.Run("rejects a destination without an unambiguous tag", func(t *testing.T) {
+		for _, ref := range []oci.Reference{
+			{Registry: destination.Registry, Repository: destination.Repository},
+			{Registry: destination.Registry, Repository: destination.Repository, Tag: destination.Tag, Digest: sourceManifest.Digest.String()},
+		} {
+			dst, err := zoci.NewPackageRemote(ctx, ref, platform, options)
+			require.NoError(t, err)
+			require.ErrorIs(t, dst.CopyFrom(ctx, sourceRemote, zoci.CopyOptions{}), oci.ErrInvalidReference)
+		}
+	})
+
+	t.Run("rejects an architecture mismatch even for a digest source", func(t *testing.T) {
+		wrongArch := "arm64"
+		if platform.Architecture == wrongArch {
+			wrongArch = "amd64"
+		}
+		wrongPlatform := oci.PlatformForArch(wrongArch)
+		pinned := source
+		pinned.Tag, pinned.Digest = "", sourceManifest.Digest.String()
+		src, err := zoci.NewPackageRemote(ctx, pinned, wrongPlatform, options)
+		require.NoError(t, err)
+		mismatch := destination
+		mismatch.Repository = "mismatch/" + source.Repository
+		dst, err := zoci.NewPackageRemote(ctx, mismatch, wrongPlatform, options)
+		require.NoError(t, err)
+		require.ErrorContains(t, dst.CopyFrom(ctx, src, zoci.CopyOptions{}), "does not match source package platform")
+
+		exists, err := testutil.NewRepo(t, mismatch.String()).Exists(ctx, sourceManifest)
+		require.NoError(t, err)
+		require.False(t, exists, "destination should receive no manifest on a platform mismatch")
+	})
+
+	t.Run("legacy copy still defaults to the source tag", func(t *testing.T) {
+		legacyOptions := zoci.RemoteClientOptions{RemoteOptions: remoteOptions}
+		src, err := zoci.NewRemote(ctx, source.String(), platform, legacyOptions)
+		require.NoError(t, err)
+		legacy := destination
+		legacy.Repository = "legacy/" + source.Repository
+		dst, err := zoci.NewRemote(ctx, legacy.String(), platform, legacyOptions)
+		require.NoError(t, err)
+		require.NoError(t, zoci.CopyPackage(ctx, src, dst, zoci.PublishOptions{}))
+		legacy.Tag = source.Tag
+		copied, err := zoci.NewPackageRemote(ctx, legacy, platform, options)
+		require.NoError(t, err)
+		manifest, err := copied.ResolveRoot(ctx)
+		require.NoError(t, err)
+		require.Equal(t, sourceManifest.Digest, manifest.Digest)
+	})
+}
+
 func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 	ctx := testutil.TestContext(t)
 	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)

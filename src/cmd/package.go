@@ -1934,14 +1934,21 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		// Grab the package name and append it to the ref.repository to ensure package name and tag/digest match
+		// Preserve the package name when copying into a different registry or namespace.
 		srcRepoParts := strings.Split(srcRef.Repository, "/")
 		srcPackageName := srcRepoParts[len(srcRepoParts)-1]
 
 		dstRef.Repository = path.Join(dstRef.Repository, srcPackageName)
-		dstRef.Tag, dstRef.Digest = srcRef.Tag, srcRef.Digest
-		if o.tag != "" {
-			dstRef.Tag, dstRef.Digest = o.tag, ""
+		dstRef.Tag = o.tag
+		if dstRef.Tag == "" {
+			switch {
+			case srcRef.Tag != "":
+				dstRef.Tag = srcRef.Tag
+			case srcRef.Digest != "":
+				return errors.New("--tag is required when publishing from an OCI digest without a tag")
+			default:
+				dstRef.Tag = "latest"
+			}
 		}
 
 		return packager.CopyPackage(ctx, srcRef, dstRef, ociOpts)

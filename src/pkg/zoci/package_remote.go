@@ -65,11 +65,11 @@ func (r *PackageRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, er
 	return r.repository.Resolve(ctx, r.ref.GetReference(), &r.platform)
 }
 
-func (r *PackageRemote) updateIndex(ctx context.Context, tag string, desc ocispec.Descriptor) error {
+func (r *PackageRemote) updateIndex(ctx context.Context, tag string, platform *ocispec.Platform, desc ocispec.Descriptor) error {
 	if r.legacy != nil {
 		return r.legacy.UpdateIndex(ctx, tag, desc)
 	}
-	return ocipackage.UpdateIndex(ctx, r.repository, tag, &r.platform, desc)
+	return ocipackage.UpdateIndex(ctx, r.repository, tag, platform, desc)
 }
 
 func packageRemoteFromLegacy(remote *Remote) *PackageRemote {

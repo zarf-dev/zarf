@@ -41,8 +41,8 @@ type PublishFromOCIOptions struct {
 	DestinationRegistryTLS *pki.GeneratedPKI
 }
 
-// CopyPackage copies the selected package architecture to a full destination
-// reference. Source and destination repositories must have the same package name.
+// CopyPackage copies the selected package architecture to an explicit destination
+// tag. Source and destination repositories must have the same package name.
 func CopyPackage(ctx context.Context, src, dst oci.Reference, opts PublishFromOCIOptions) error {
 	l := logger.From(ctx)
 	start := time.Now()
@@ -92,12 +92,11 @@ func CopyPackage(ctx context.Context, src, dst oci.Reference, opts PublishFromOC
 		return fmt.Errorf("could not instantiate destination remote: %w", err)
 	}
 
-	publishOptions := zoci.PublishOptions{
+	copyOptions := zoci.CopyOptions{
 		OCIConcurrency: opts.OCIConcurrency,
 		Retries:        opts.Retries,
-		Tag:            dst.GetReference(),
 	}
-	if err := dstRemote.CopyFrom(ctx, srcRemote, publishOptions); err != nil {
+	if err := dstRemote.CopyFrom(ctx, srcRemote, copyOptions); err != nil {
 		return fmt.Errorf("could not copy package: %w", err)
 	}
 

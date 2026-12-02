@@ -16,6 +16,9 @@ import (
 //
 // Deprecated: Use [CopyPackage] with [oci.Reference].
 func PublishFromOCI(ctx context.Context, src, dst registry.Reference, opts PublishFromOCIOptions) error {
+	if dst.Reference == "" {
+		dst.Reference = src.Reference
+	}
 	return CopyPackage(ctx, referenceFromORAS(src), referenceFromORAS(dst), opts)
 }
 

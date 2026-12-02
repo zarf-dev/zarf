@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"time"
 
@@ -143,6 +144,12 @@ func (r *Repository) Resolve(ctx context.Context, selector string, platform *oci
 	}
 	desc, err = oras.Resolve(ctx, r.repo, selector, oras.ResolveOptions{TargetPlatform: platform})
 	return desc, classifyError(err)
+}
+
+// Fetch opens the content identified by desc.
+func (r *Repository) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
+	reader, err := r.repo.Fetch(ctx, desc)
+	return reader, classifyError(err)
 }
 
 // FetchManifest fetches and verifies manifest or index bytes by selector.

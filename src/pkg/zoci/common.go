@@ -85,7 +85,7 @@ type PublishOptions struct {
 	Retries int
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
-	// Tag allows for overriding the destination reference
+	// Tag overrides the destination tag for the legacy CopyPackage function.
 	Tag string
 }
 
