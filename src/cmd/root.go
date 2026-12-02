@@ -272,12 +272,9 @@ func setupRootFlags(rootCmd *cobra.Command, architecture *architectureOptions) {
 
 // Execute is the entrypoint for the CLI.
 func Execute(ctx context.Context) error {
-	// Cobra's parent-first parser consumes the Zarf prefix before the tool sees its args.
-	if args := os.Args[1:]; len(args) > 0 && strings.HasPrefix(args[0], "-") {
-		target, _, err := rootCmd.Find(args)
-		if err == nil && target.Annotations[embeddedToolRoute] == "true" {
-			rootCmd.TraverseChildren = true
-		}
+	if err := parseEmbeddedToolPrefix(rootCmd, os.Args[1:]); err != nil {
+		logger.Default().Error(err.Error())
+		return err
 	}
 	cmd, err := rootCmd.ExecuteContextC(ctx)
 	if err == nil {

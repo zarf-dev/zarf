@@ -111,12 +111,13 @@ func (o *internalGenCliDocsOptions) run(_ *cobra.Command, _ []string) error {
 					addHiddenDummyFlag(toolCmd, "no-color")
 				}
 
-				// Remove the docs for the various sub-commands for `kubectl` and `helm`
-				if toolCmd.Use == "kubectl" || toolCmd.Use == "helm" {
+				// Publish one overview per embedded CLI. Its native help covers subcommands.
+				switch toolCmd.Name() {
+				case "helm", "kubectl", "monitor", "sbom", "yq":
 					toolCmd.RemoveCommand(toolCmd.Commands()...)
 				}
 
-				// Remove the default values from all of the helm commands during the CLI command doc generation
+				// Omit machine-specific string defaults from generated tool docs.
 				if toolCmd.Use == "helm" || toolCmd.Use == "sbom" || toolCmd.Use == "kubectl" {
 					toolCmd.PersistentFlags().VisitAll(func(flag *pflag.Flag) {
 						if flag.Value.Type() == "string" {
@@ -124,24 +125,10 @@ func (o *internalGenCliDocsOptions) run(_ *cobra.Command, _ []string) error {
 						}
 					})
 					resetStringFlags(toolCmd)
-					for _, subCmd := range toolCmd.Commands() {
-						resetStringFlags(subCmd)
-						for _, helmSubCmd := range subCmd.Commands() {
-							resetStringFlags(helmSubCmd)
-						}
-					}
 				}
 
 				if toolCmd.Use == "monitor" {
 					resetStringFlags(toolCmd)
-				}
-
-				if toolCmd.Use == "yq" {
-					for _, subCmd := range toolCmd.Commands() {
-						if subCmd.Name() == "shell-completion" {
-							subCmd.Hidden = true
-						}
-					}
 				}
 			}
 		}

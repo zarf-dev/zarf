@@ -10,10 +10,10 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// NewCommand returns a Syft root so its config command can inspect its own flags.
-func NewCommand(version string) *cobra.Command {
+// NewCommand returns a Syft root that reports the supplied build version.
+func NewCommand(buildVersion string) *cobra.Command {
 	return syftCLI.Command(clio.Identification{
 		Name:    "syft",
-		Version: version,
+		Version: buildVersion,
 	})
 }

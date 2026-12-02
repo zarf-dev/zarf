@@ -31,13 +31,14 @@ func TestEmbeddedToolRoots(t *testing.T) {
 		require.Contains(t, stdout, "zarf tools kubectl get")
 		require.Contains(t, stdout, "--selector")
 		require.NotContains(t, stdout, "--no-color")
-		require.NotContains(t, stderr, "ignores Zarf global flags")
+		require.NotContains(t, stderr, "Zarf global flags are deprecated and ignored")
 	})
 
 	t.Run("kubectl rejects Zarf flags after the prefix", func(t *testing.T) {
 		t.Parallel()
 		for _, args := range [][]string{
 			{"tools", "--no-color", "kubectl", "version", "--client"},
+			{"--log-level", "debug", "tools", "--no-color", "kubectl", "version", "--client"},
 			{"tools", "kubectl", "version", "--client", "--no-color"},
 		} {
 			_, stderr, err := e2e.Zarf(t, args...)
@@ -81,8 +82,8 @@ func TestEmbeddedToolRoots(t *testing.T) {
 		stdout, stderr, err := e2e.Zarf(t, "-l", "debug", "--no-color", "tools", "kubectl",
 			"get", "pods", "-l", "app=demo", "--server", server.URL, "--kubeconfig", kubeconfig, "-o", "json")
 		require.NoError(t, err, "%s", stderr)
-		require.Contains(t, stderr, "Warning: kubectl ignores Zarf global flags: --log-level, --no-color")
-		require.NotContains(t, stdout, "ignores Zarf global flags")
+		require.Contains(t, stderr, "Warning: Zarf global flags are deprecated and ignored for embedded tools. Remove these flags: --log-level, --no-color")
+		require.NotContains(t, stdout, "Zarf global flags are deprecated and ignored")
 		require.Contains(t, stdout, `"items": []`)
 		select {
 		case selector := <-selectors:

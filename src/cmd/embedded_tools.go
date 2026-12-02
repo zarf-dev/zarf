@@ -9,26 +9,23 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
+	kubeversion "k8s.io/component-base/version"
 
-	"github.com/zarf-dev/zarf/src/cmd/internal/kubectl"
-	"github.com/zarf-dev/zarf/src/cmd/internal/syft"
+	"github.com/zarf-dev/zarf/src/cmd/tools/kubectl"
+	"github.com/zarf-dev/zarf/src/cmd/tools/syft"
 	"github.com/zarf-dev/zarf/src/config/lang"
 )
 
-// TODO: this is how we have embedded tool versions injected via ldflags, I'm not sure if this is the best approach for managing versions of
-// embedded tools. we should probably have a centralized version management system for all embedded tools, or at least a more structured way
-// to handle them. Also, there should be guardrails to ensure that the versions are supported, and we should have this consistent across all embedded tools.
 // ldflags github.com/zarf-dev/zarf/src/cmd.syftVersion=x.x.x
 var syftVersion string
-
-// TODO: should we also have a version variable for kubectl like we do for syft? what about the other tools?
-// // ldflags github.com/zarf-dev/zarf/src/cmd.kubectlVersion=x.x.x
-// var kubectlVersion string
 
 const embeddedToolRoute = "zarf.dev/embedded-tool-route"
 
 func newKubectlCommand() *cobra.Command {
-	return newEmbeddedToolCommand("kubectl", "kubectl controls the Kubernetes cluster manager", []string{"k"}, kubectl.NewCommand)
+	return newEmbeddedToolCommand("kubectl", "kubectl controls the Kubernetes cluster manager", []string{"k"},
+		func(args []string, streams genericiooptions.IOStreams) *cobra.Command {
+			return kubectl.NewCommand(kubeversion.Get().GitVersion, args, streams)
+		})
 }
 
 func newSbomCommand() *cobra.Command {
@@ -58,7 +55,7 @@ func newEmbeddedToolCommand(name, short string, aliases []string, newRoot func([
 				}
 			})
 			if len(ignored) > 0 {
-				route.PrintErrf("Warning: global flags are ignored when running the tools command%s ignores Zarf global flags: %s\n", route.Name(), strings.Join(ignored, ", "))
+				route.PrintErrf("Warning: Zarf global flags are deprecated and ignored for embedded tools. Remove these flags: %s\n", strings.Join(ignored, ", "))
 			}
 		},
 		RunE: func(route *cobra.Command, args []string) error {
@@ -82,4 +79,32 @@ func newEmbeddedToolCommand(name, short string, aliases []string, newRoot func([
 			return root.ExecuteContext(route.Context())
 		},
 	}
+}
+
+// Parse only the prefix before "tools". The wrapper must receive every argument
+// after that boundary so it can leave them to the selected tool.
+func parseEmbeddedToolPrefix(root *cobra.Command, args []string) error {
+	if len(args) == 0 || !strings.HasPrefix(args[0], "-") {
+		return nil
+	}
+	tool, _, err := root.Find(args)
+	if err != nil || tool.Annotations[embeddedToolRoute] != "true" {
+		return nil
+	}
+
+	group := tool.Parent()
+	for i, arg := range args {
+		if arg != group.Name() && !group.HasAlias(arg) {
+			continue
+		}
+		// Cobra distinguishes the group name from a flag value with the same text.
+		if found, _, err := root.Find(args[:i+1]); err == nil && found == group {
+			if err := root.ParseFlags(args[:i]); err != nil {
+				return err
+			}
+			root.SetArgs(args[i:])
+			break
+		}
+	}
+	return nil
 }
