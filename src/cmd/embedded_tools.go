@@ -4,7 +4,10 @@
 package cmd
 
 import (
+	"strings"
+
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
 
 	"github.com/zarf-dev/zarf/src/cmd/internal/kubectl"
@@ -22,6 +25,8 @@ var syftVersion string
 // // ldflags github.com/zarf-dev/zarf/src/cmd.kubectlVersion=x.x.x
 // var kubectlVersion string
 
+const embeddedToolRoute = "zarf.dev/embedded-tool-route"
+
 func newKubectlCommand() *cobra.Command {
 	return newEmbeddedToolCommand("kubectl", "kubectl controls the Kubernetes cluster manager", []string{"k"}, kubectl.NewCommand)
 }
@@ -37,14 +42,25 @@ func newSbomCommand() *cobra.Command {
 // this allows the embedded tool to be executed as if it were a standalone command, while still being integrated into the Zarf CLI.
 func newEmbeddedToolCommand(name, short string, aliases []string, newRoot func([]string, genericiooptions.IOStreams) *cobra.Command) *cobra.Command {
 	return &cobra.Command{
-		Use:     name,
-		Short:   short,
-		Aliases: aliases,
-		// Zarf only finds the route. Cobra leaves the remaining arguments intact,
+		Use:         name,
+		Short:       short,
+		Aliases:     aliases,
+		Annotations: map[string]string{embeddedToolRoute: "true"},
+		// After Zarf resolves the route, forward the remaining arguments intact
 		// so the tool's own parser decides which flags it accepts.
 		DisableFlagParsing: true,
-		// The tool's own hooks run during execution of its standalone root.
-		PersistentPreRun: func(*cobra.Command, []string) {},
+		// Report only global flags the user supplied and Cobra parsed.
+		PersistentPreRun: func(route *cobra.Command, _ []string) {
+			var ignored []string
+			route.Root().PersistentFlags().VisitAll(func(flag *pflag.Flag) {
+				if flag.Changed {
+					ignored = append(ignored, "--"+flag.Name)
+				}
+			})
+			if len(ignored) > 0 {
+				route.PrintErrf("Warning: global flags are ignored when running the tools command%s ignores Zarf global flags: %s\n", route.Name(), strings.Join(ignored, ", "))
+			}
+		},
 		RunE: func(route *cobra.Command, args []string) error {
 			streams := genericiooptions.IOStreams{In: route.InOrStdin(), Out: route.OutOrStdout(), ErrOut: route.ErrOrStderr()}
 			// Keep the real root unattached so its commands see only their own

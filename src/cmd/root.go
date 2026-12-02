@@ -244,7 +244,7 @@ func setupRootFlags(rootCmd *cobra.Command, architecture *architectureOptions) {
 	// That happens whenever root flags are registered alongside one, i.e. when they are given
 	// before the subcommand: `zarf --log-level info tools helm list`.
 	logShorthand, archShorthand := "l", "a"
-	if vendorCmdInArgs(os.Args) {
+	if legacyVendorCmdInArgs(os.Args) {
 		logShorthand, archShorthand = "", ""
 	}
 
@@ -272,6 +272,13 @@ func setupRootFlags(rootCmd *cobra.Command, architecture *architectureOptions) {
 
 // Execute is the entrypoint for the CLI.
 func Execute(ctx context.Context) error {
+	// Cobra's parent-first parser consumes the Zarf prefix before the tool sees its args.
+	if args := os.Args[1:]; len(args) > 0 && strings.HasPrefix(args[0], "-") {
+		target, _, err := rootCmd.Find(args)
+		if err == nil && target.Annotations[embeddedToolRoute] == "true" {
+			rootCmd.TraverseChildren = true
+		}
+	}
 	cmd, err := rootCmd.ExecuteContextC(ctx)
 	if err == nil {
 		return nil

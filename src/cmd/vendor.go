@@ -14,12 +14,9 @@ import (
 	"github.com/zarf-dev/zarf/src/config"
 )
 
-var vendorCmds = []string{
-	"kubectl",
-	"k",
-	"syft",
-	"sbom",
-	"s",
+var vendorCmds = append([]string{"kubectl", "k", "syft", "sbom", "s"}, legacyVendorCmds...)
+
+var legacyVendorCmds = []string{
 	"k9s",
 	"monitor",
 	"m",
@@ -43,16 +40,16 @@ func checkVendorOnlyFromPath(cmd *cobra.Command) bool {
 	return IsVendorCmd(args, vendorCmds)
 }
 
-// vendorCmdInArgs reports whether the invocation targets a vendored tool, allowing for root
+// legacyVendorCmdInArgs reports whether the invocation targets an attached vendored tool, allowing for root
 // flags before the subcommand as in `zarf --log-level info tools helm list`. Unlike
 // IsVendorCmd that form still needs the root flags registered, so this is only used to avoid
 // colliding with the flags the vendored command defines for itself.
 // shortcut: a literal "tools" argument elsewhere (say a directory named tools) also matches,
 // costing only the -l/-a shorthands; upgrade to real flag parsing if that ever bites.
-func vendorCmdInArgs(args []string) bool {
+func legacyVendorCmdInArgs(args []string) bool {
 	for i, arg := range args {
 		if arg == "tools" || arg == "t" {
-			return i+1 < len(args) && slices.Contains(vendorCmds, args[i+1])
+			return i+1 < len(args) && slices.Contains(legacyVendorCmds, args[i+1])
 		}
 	}
 	return false
