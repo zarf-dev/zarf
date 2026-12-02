@@ -191,7 +191,7 @@ func pushComponentArtifact(ctx context.Context, store ocitransport.BlobSource, m
 		opts.OCIConcurrency = zoci.DefaultConcurrency
 	}
 	destination := componentRef.String()
-	report := images.DefaultReport(l, "component publish in progress", destination)
+	report := ocitransport.DefaultReport(l, "component publish in progress", destination)
 	published := manifest
 	err := zoci.Retry(ctx, opts.Retries,
 		func() error {

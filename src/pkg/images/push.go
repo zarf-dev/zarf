@@ -18,6 +18,7 @@ import (
 	orasRemote "oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
@@ -266,7 +267,8 @@ func copyImage(ctx context.Context, src *oci.Store, remote oras.Target, srcName 
 	copyOpts := oras.DefaultCopyOptions
 	copyOpts.Concurrency = concurrency
 
-	trackedRemote := NewTrackedTarget(remote, size, DefaultReport(logger.From(ctx), "image push in progress", srcName))
+	report := ocitransport.DefaultReport(logger.From(ctx), "image push in progress", srcName)
+	trackedRemote := ocitransport.NewTrackedTarget(remote, size, report)
 	trackedRemote.StartReporting(ctx)
 	defer trackedRemote.StopReporting()
 	_, err = oras.Copy(ctx, src, srcName, trackedRemote.CopyTarget(), dstName, copyOpts)

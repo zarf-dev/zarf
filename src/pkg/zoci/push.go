@@ -10,7 +10,7 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/zarf-dev/zarf/src/pkg/images"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
@@ -49,7 +49,7 @@ func (r *PackageRemote) PushPackage(ctx context.Context, pkgLayout *layout.Packa
 		"size", utils.ByteFormat(float64(totalSize), 2),
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
-	report := images.DefaultReport(r.log, "package publish in progress", destination)
+	report := ocitransport.DefaultReport(r.log, "package publish in progress", destination)
 	err = Retry(ctx, opts.Retries, func() error {
 		// Upload the graph first so the tagged index never points at missing content.
 		if err := r.repository.PushGraph(ctx, pkgLayout, manifestDesc, opts.OCIConcurrency, r.log, totalSize, report); err != nil {

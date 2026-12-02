@@ -5,15 +5,31 @@ package ocitransport
 
 import (
 	"context"
+	"fmt"
 	"io"
+	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
 )
+
+// DefaultReport returns a callback that logs transfer progress.
+func DefaultReport(log *slog.Logger, message, name string) func(bytesRead, totalBytes int64) {
+	return func(bytesRead, totalBytes int64) {
+		if totalBytes <= 0 {
+			log.Warn("total bytes is a non-positive integer, can't report progress")
+			return
+		}
+		percentComplete := float64(bytesRead) / float64(totalBytes) * 100
+		remaining := float64(totalBytes) - float64(bytesRead)
+		log.Info(message, "name", name, "complete", fmt.Sprintf("%.1f%%", percentComplete), "remaining", utils.ByteFormat(remaining, 2))
+	}
+}
 
 // trackedReader wraps an io.Reader to track bytes read incrementally
 type trackedReader struct {

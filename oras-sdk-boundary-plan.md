@@ -12,7 +12,7 @@ Jump to the [open questions](#open-questions) at the bottom of this plan.
 - [ ] `oci.WithRetryPolicy` accepts `retry.Policy`. [Retry policy](src/pkg/oci/common.go)
 - [ ] `oci/cache.New` accepts `oras.ReadOnlyTarget` and `content.Storage`, and returns `oras.ReadOnlyTarget`. [Cache constructor](src/pkg/oci/cache/cache.go)
 - [ ] `images.NewAuthClientFromDocker` returns `*auth.Client`, which `utils.GetCosignArtifacts` accepts. [Image authentication](src/pkg/images/common.go) · [Cosign lookup](src/pkg/utils/oci_artifacts.go)
-- [ ] `images.NewTrackedTarget` accepts `oras.Target`. The public `images.TrackedTarget` alias also exposes `oras.Target` through its embedded `Target` field and its `CopyTarget()` method. [Image progress](src/pkg/images/progress.go) · [Tracked target](src/internal/ocitransport/progress.go)
+- [x] Image, package, and component transfers use the internal OCI progress helpers. The `images` progress APIs remain available as deprecated aliases and wrappers. [Legacy progress APIs](src/pkg/images/progress.go) · [Internal progress](src/internal/ocitransport/progress.go)
 
 The importable `src/test/testutil` package exposes `*remote.Repository` through `NewRepo` and its registry push helpers. Step 4 allows direct ORAS use in test fixtures. [Registry test helpers](src/test/testutil/ociregistry.go)
 
