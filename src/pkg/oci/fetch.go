@@ -76,6 +76,9 @@ func (o *OrasRemote) FetchLayer(ctx context.Context, desc ocispec.Descriptor) (b
 }
 
 // FetchLayerReader fetches the layer with the given descriptor from the remote repository.
+//
+// Deprecated: The returned reader hides the underlying stream's Close method.
+// Use [OrasRemote.FetchLayer] to read and verify the entire layer.
 func (o *OrasRemote) FetchLayerReader(ctx context.Context, desc ocispec.Descriptor) (*content.VerifyReader, error) {
 	r, err := o.Fetch(ctx, desc)
 	if err != nil {
