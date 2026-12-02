@@ -16,6 +16,7 @@ import (
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/errdef"
+	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
@@ -106,25 +107,25 @@ func (o *OrasRemote) FetchBlobAt(ctx context.Context, desc ocispec.Descriptor, o
 		return http.NoBody, nil
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	body, err := o.openBlobAt(ctx, desc, offset)
+	body, err := openBlobAt(ctx, o.repo, desc, offset)
 	if err != nil {
 		cancel()
 		return nil, err
 	}
-	return &retryReader{ctx: ctx, cancel: cancel, open: o.openBlobAt, desc: desc, policy: o.retryPolicy, body: body, offset: offset}, nil
+	return &retryReader{ctx: ctx, cancel: cancel, repo: o.repo, desc: desc, policy: o.retryPolicy, body: body, offset: offset}, nil
 }
 
-func (o *OrasRemote) openBlobAt(ctx context.Context, desc ocispec.Descriptor, offset int64) (io.ReadCloser, error) {
+func openBlobAt(ctx context.Context, repo *remote.Repository, desc ocispec.Descriptor, offset int64) (io.ReadCloser, error) {
 	if offset == 0 {
-		return o.repo.Blobs().Fetch(ctx, desc)
+		return repo.Blobs().Fetch(ctx, desc)
 	}
 
 	// TODO(https://github.com/oras-project/oras-go/issues/1794): Once Zarf depends
 	// on an ORAS release with direct ranged fetch, delegate the request and range
 	// validation to ORAS. Keep using that primitive for read retries.
-	ref := o.repo.Reference
+	ref := repo.Reference
 	scheme := "https"
-	if o.repo.PlainHTTP {
+	if repo.PlainHTTP {
 		scheme = "http"
 	}
 	blobURL := url.URL{
@@ -142,7 +143,7 @@ func (o *OrasRemote) openBlobAt(ctx context.Context, desc ocispec.Descriptor, of
 	// Offsets count bytes in the blob itself, not in an HTTP-compressed response.
 	req.Header.Set("Accept-Encoding", "identity")
 
-	client := o.repo.Client
+	client := repo.Client
 	if client == nil {
 		client = auth.DefaultClient
 	}

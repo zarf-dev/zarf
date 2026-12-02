@@ -6,7 +6,6 @@ package oci
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"sync"
 	"time"
@@ -36,26 +35,7 @@ func (s *retrySource) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.Re
 	if _, ok := body.(io.Seeker); !ok {
 		policy = nil
 	}
-	return &retryReader{ctx: ctx, cancel: cancel, open: s.openAt, desc: desc, policy: policy, body: body}, nil
-}
-
-func (s *retrySource) openAt(ctx context.Context, desc ocispec.Descriptor, offset int64) (io.ReadCloser, error) {
-	body, err := s.Repository.Fetch(ctx, desc)
-	if err != nil || offset == 0 {
-		return body, err
-	}
-	seeker, ok := body.(io.Seeker)
-	if !ok {
-		return nil, errors.Join(fmt.Errorf("blob %s cannot resume at %d: %w", desc.Digest, offset, errors.ErrUnsupported), body.Close())
-	}
-	// Release the initial ORAS response before opening another on the same connection pool.
-	if _, err := seeker.Seek(0, io.SeekEnd); err != nil {
-		return nil, errors.Join(err, body.Close())
-	}
-	if _, err := seeker.Seek(offset, io.SeekStart); err != nil {
-		return nil, errors.Join(err, body.Close())
-	}
-	return body, nil
+	return &retryReader{ctx: ctx, cancel: cancel, repo: s.Repository, desc: desc, policy: policy, body: body}, nil
 }
 
 // retryReader tracks bytes returned to its consumer, not bytes sent by the server
@@ -63,7 +43,7 @@ func (s *retrySource) openAt(ctx context.Context, desc ocispec.Descriptor, offse
 type retryReader struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	open   func(context.Context, ocispec.Descriptor, int64) (io.ReadCloser, error)
+	repo   *remote.Repository
 	desc   ocispec.Descriptor
 	policy retry.Policy
 
@@ -141,6 +121,6 @@ func (r *retryReader) resume() error {
 	if err := r.body.Close(); err != nil {
 		return errors.Join(r.err, err)
 	}
-	r.body, err = r.open(r.ctx, r.desc, r.offset)
+	r.body, err = openBlobAt(r.ctx, r.repo, r.desc, r.offset)
 	return err
 }

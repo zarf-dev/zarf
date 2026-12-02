@@ -121,8 +121,8 @@ func TestRetryReader(t *testing.T) {
 		maxConns    int
 		disabled    bool
 		noRanges    bool
-		withdraw    bool
 		corrupt     bool
+		shiftRange  bool
 		rangeStatus int
 		wantErr     string
 		wantRanges  []int
@@ -133,7 +133,6 @@ func TestRetryReader(t *testing.T) {
 		{name: "zero retries", wantErr: "unexpected EOF"},
 		{name: "budget is not reset by progress", retries: 1, wantErr: "unexpected EOF", wantRanges: []int{3}},
 		{name: "no range support", retries: 2, noRanges: true, wantErr: "unexpected EOF"},
-		{name: "withdrawn range support", retries: 2, withdraw: true, wantErr: "unsupported"},
 		{name: "rejected range is terminal", retries: 2, rangeStatus: http.StatusForbidden, wantErr: "403", wantRanges: []int{3}},
 		{
 			name:    "failed HTTP recovery is not retried by the reader",
@@ -145,7 +144,8 @@ func TestRetryReader(t *testing.T) {
 			wantErr:     "503",
 			wantRanges:  []int{3, 3, 3},
 		},
-		{name: "ignored range is terminal", retries: 2, rangeStatus: http.StatusOK, wantErr: "unexpected status code 200", wantRanges: []int{3}},
+		{name: "ignored range is terminal", retries: 2, rangeStatus: http.StatusOK, wantErr: "expected partial content, got HTTP 200", wantRanges: []int{3}},
+		{name: "shifted range is terminal", retries: 2, shiftRange: true, wantErr: "unexpected Content-Range", wantRanges: []int{3}},
 		{name: "corruption cannot pass verification", retries: 2, corrupt: true, wantErr: "mismatched digest", wantRanges: []int{3, 7}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
@@ -154,9 +154,6 @@ func TestRetryReader(t *testing.T) {
 			var ranges []int
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				start, end := 0, len(data)
-				if !tt.noRanges && (!tt.withdraw || fullGets.Load() == 0) {
-					w.Header().Set("Accept-Ranges", "bytes")
-				}
 				if value := r.Header.Get("Range"); value != "" {
 					_, err := fmt.Sscanf(value, "bytes=%d-", &start)
 					assert.NoError(t, err)
@@ -167,13 +164,20 @@ func TestRetryReader(t *testing.T) {
 						w.WriteHeader(tt.rangeStatus)
 						return
 					}
-					w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(data)-1, len(data)))
+					rangeStart := start
+					if tt.shiftRange {
+						rangeStart++
+					}
+					w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", rangeStart, len(data)-1, len(data)))
 					w.Header().Set("Content-Length", strconv.Itoa(len(data)-start))
 					w.WriteHeader(http.StatusPartialContent)
 					if start == 3 {
 						end = 7
 					}
 				} else {
+					if !tt.noRanges {
+						w.Header().Set("Accept-Ranges", "bytes")
+					}
 					w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 					if fullGets.Add(1) == 1 {
 						end = 3
@@ -214,6 +218,7 @@ func TestRetryReader(t *testing.T) {
 			mu.Lock()
 			defer mu.Unlock()
 			require.Equal(t, tt.wantRanges, ranges)
+			require.EqualValues(t, 1, fullGets.Load())
 		})
 	}
 }
@@ -225,12 +230,14 @@ func TestRetryIndependentReaders(t *testing.T) {
 	var ranges []int
 	transport := retryTestTransport(func(r *http.Request) (*http.Response, error) {
 		status, size := http.StatusOK, len(data)
+		header := http.Header{"Accept-Ranges": {"bytes"}}
 		body := io.NopCloser(bytes.NewReader(data))
 		if value := r.Header.Get("Range"); value != "" {
 			var offset int
 			_, err := fmt.Sscanf(value, "bytes=%d-", &offset)
 			require.NoError(t, err)
 			ranges = append(ranges, offset)
+			header.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", offset, len(data)-1, len(data)))
 			status, size, body = http.StatusPartialContent, len(data)-offset, io.NopCloser(bytes.NewReader(data[offset:]))
 		} else {
 			fullGets++
@@ -238,7 +245,7 @@ func TestRetryIndependentReaders(t *testing.T) {
 				body = io.NopCloser(retryTestReadError{Reader: bytes.NewReader(data[:fullGets*3])})
 			}
 		}
-		return &http.Response{StatusCode: status, ContentLength: int64(size), Header: http.Header{"Accept-Ranges": {"bytes"}}, Body: body, Request: r}, nil
+		return &http.Response{StatusCode: status, ContentLength: int64(size), Header: header, Body: body, Request: r}, nil
 	})
 	remote, err := NewOrasRemote("registry.example.com/source", ocispec.Platform{},
 		WithCredentialFunc(auth.StaticCredential("", auth.EmptyCredential)), WithRetryPolicy(testRetryPolicy(1)),
