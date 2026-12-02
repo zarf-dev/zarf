@@ -16,8 +16,10 @@ import (
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
@@ -92,8 +94,12 @@ type PublishOptions struct {
 type RemoteClientOptions struct {
 	// CachePath stores OCI layers locally when non-empty.
 	CachePath string
+	// CredentialProvider supplies registry credentials and takes precedence over
+	// CredentialFunc. If both are nil, Zarf uses the Docker credential store.
+	CredentialProvider credentials.Provider
 	// CredentialFunc supplies registry credentials.
-	// If nil, the Docker credential store is used instead.
+	//
+	// Deprecated: Use CredentialProvider.
 	CredentialFunc auth.CredentialFunc
 	// Transport configures HTTP transport behavior such as proxies and mTLS.
 	// It is cloned before use and is never modified.
@@ -118,8 +124,12 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 		oci.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
 		oci.WithRegistryTLS(options.RegistryTLS),
 	}
-	if options.CredentialFunc != nil {
-		modifiers = append(modifiers, oci.WithCredentialFunc(options.CredentialFunc))
+	provider := options.CredentialProvider
+	if provider == nil {
+		provider = ocitransport.AdaptCredentialFunc(options.CredentialFunc)
+	}
+	if provider != nil {
+		modifiers = append(modifiers, oci.WithCredentialFunc(provider))
 	}
 	if options.Transport != nil {
 		modifiers = append(modifiers, oci.WithTransport(options.Transport))

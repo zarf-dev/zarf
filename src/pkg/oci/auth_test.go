@@ -20,18 +20,16 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
 func TestNewOrasRemoteCredentialFunc(t *testing.T) {
-	credential := auth.Credential{Username: "registry-user", Password: "registry-password"}
+	credential := credentials.Credential{Username: "registry-user", Password: "registry-password"}
 	providerErr := errors.New("credential provider unavailable")
-	basicCredential := func(_ context.Context, _ string) (auth.Credential, error) {
+	basicCredential := func(_ context.Context, _ string) (credentials.Credential, error) {
 		return credential, nil
-	}
-	emptyCredential := func(_ context.Context, _ string) (auth.Credential, error) {
-		return auth.EmptyCredential, nil
 	}
 	withoutHome := func(t *testing.T, _ string) {
 		t.Helper()
@@ -67,7 +65,7 @@ func TestNewOrasRemoteCredentialFunc(t *testing.T) {
 		{
 			name:      "acquires an anonymous bearer token without a home directory",
 			setup:     withoutHome,
-			modifiers: []Modifier{WithCredentialFunc(emptyCredential)},
+			modifiers: []Modifier{WithCredentialFunc(anonymousCredentials)},
 			anonymous: true,
 		},
 		{
@@ -82,7 +80,7 @@ func TestNewOrasRemoteCredentialFunc(t *testing.T) {
 			setup: func(t *testing.T, _ string) {
 				writeCredentialTestDockerConfig(t, []byte(`{"credsStore":"zarf-test-helper-does-not-exist"}`))
 			},
-			modifiers: []Modifier{WithCredentialFunc(emptyCredential)},
+			modifiers: []Modifier{WithCredentialFunc(anonymousCredentials)},
 			anonymous: true,
 		},
 		{
@@ -97,14 +95,14 @@ func TestNewOrasRemoteCredentialFunc(t *testing.T) {
 		{
 			name:      "does not fall back to Docker when the provider returns empty credentials",
 			setup:     withDockerCredentials,
-			modifiers: []Modifier{WithCredentialFunc(emptyCredential)},
+			modifiers: []Modifier{WithCredentialFunc(anonymousCredentials)},
 			wantErr:   auth.ErrBasicCredentialNotFound,
 		},
 		{
 			name:  "does not fall back to Docker when the provider fails",
 			setup: withDockerCredentials,
-			modifiers: []Modifier{WithCredentialFunc(func(_ context.Context, _ string) (auth.Credential, error) {
-				return auth.EmptyCredential, providerErr
+			modifiers: []Modifier{WithCredentialFunc(func(_ context.Context, _ string) (credentials.Credential, error) {
+				return credentials.Credential{}, providerErr
 			})},
 			wantErr: providerErr,
 		},
@@ -132,7 +130,7 @@ func TestNewOrasRemoteCredentialFunc(t *testing.T) {
 func TestNewOrasRemoteCredentialFuncUsesNormalizedRegistry(t *testing.T) {
 	t.Parallel()
 
-	credential := auth.Credential{Username: "registry-user", Password: "registry-password"}
+	credential := credentials.Credential{Username: "registry-user", Password: "registry-password"}
 	server, descriptor := newCredentialTestRegistry(t, credential, false)
 	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
 	require.True(t, ok)
@@ -146,7 +144,7 @@ func TestNewOrasRemoteCredentialFuncUsesNormalizedRegistry(t *testing.T) {
 	var credentialHost string
 	remote, err := NewOrasRemote("docker.io/credential-tests:latest", ocispec.Platform{},
 		WithPlainHTTP(true), WithTransport(transport),
-		WithCredentialFunc(func(_ context.Context, hostport string) (auth.Credential, error) {
+		WithCredentialFunc(func(_ context.Context, hostport string) (credentials.Credential, error) {
 			credentialHost = hostport
 			return credential, nil
 		}))
@@ -159,7 +157,7 @@ func TestNewOrasRemoteCredentialFuncUsesNormalizedRegistry(t *testing.T) {
 	require.Equal(t, "credential-tests", remote.Repo().Reference.Repository)
 }
 
-func newCredentialTestRegistry(t *testing.T, credential auth.Credential, anonymous bool) (*httptest.Server, ocispec.Descriptor) {
+func newCredentialTestRegistry(t *testing.T, credential credentials.Credential, anonymous bool) (*httptest.Server, ocispec.Descriptor) {
 	t.Helper()
 	manifest := []byte(`{"schemaVersion":2,"manifests":[]}`)
 	descriptor := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, manifest)
@@ -209,4 +207,8 @@ func writeCredentialTestDockerConfig(t *testing.T, config []byte) {
 	configDir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(configDir, "config.json"), config, 0o600))
 	t.Setenv("DOCKER_CONFIG", configDir)
+}
+
+func anonymousCredentials(context.Context, string) (credentials.Credential, error) {
+	return credentials.Credential{}, nil
 }

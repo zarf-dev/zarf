@@ -12,6 +12,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry"
@@ -29,7 +30,7 @@ const (
 type OrasRemote struct {
 	repo               *remote.Repository
 	cache              content.Storage
-	credentialFunc     auth.CredentialFunc
+	credentialProvider credentials.Provider
 	root               *Manifest
 	progTransport      *retry.Transport
 	targetPlatform     *ocispec.Platform
@@ -44,8 +45,9 @@ type Modifier func(*OrasRemote)
 
 // WithCredentialFunc sets fn as the source of registry credentials.
 // If fn is nil, the Docker credential store is used instead.
-func WithCredentialFunc(fn auth.CredentialFunc) Modifier {
-	return func(o *OrasRemote) { o.credentialFunc = fn }
+// FIXME: lets keep the old credential function around deprecated
+func WithCredentialFunc(fn credentials.Provider) Modifier {
+	return func(o *OrasRemote) { o.credentialProvider = fn }
 }
 
 // WithPlainHTTP sets the plain HTTP flag for the remote
@@ -201,5 +203,5 @@ func (o *OrasRemote) setRepository(ref registry.Reference) error {
 	}
 	o.repo.Reference = ref
 
-	return ocitransport.ConfigureCredentials(client, o.credentialFunc, o.log)
+	return ocitransport.ConfigureCredentials(client, o.credentialProvider, o.log)
 }

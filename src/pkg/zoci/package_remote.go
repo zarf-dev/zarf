@@ -13,6 +13,7 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
 )
@@ -20,6 +21,9 @@ import (
 // PackageRemoteOptions configures the connection to a package registry.
 type PackageRemoteOptions struct {
 	types.RemoteOptions
+	// CredentialProvider supplies registry credentials. If nil, Zarf uses the
+	// Docker credential store.
+	CredentialProvider credentials.Provider
 	// RegistryTLS supplies trust roots and a client identity for this registry's HTTPS origin.
 	// When set, the registry is always accessed over HTTPS.
 	RegistryTLS *pki.GeneratedPKI
@@ -34,12 +38,17 @@ type PackageRemote struct {
 	legacy     *oci.OrasRemote
 }
 
-// NewPackageRemote configures a package endpoint using Docker registry credentials.
+// NewPackageRemote configures a package endpoint with the provided options.
 func NewPackageRemote(ctx context.Context, ref oci.Reference, platform ocispec.Platform, options PackageRemoteOptions) (*PackageRemote, error) {
 	if err := ref.Validate(); err != nil {
 		return nil, err
 	}
-	repo, err := ocitransport.NewRepository(ctx, ref.Registry, ref.Repository, "zarf/"+config.CLIVersion, options.RemoteOptions, options.RegistryTLS)
+	repo, err := ocitransport.NewRepository(ctx, ref.Registry, ref.Repository, ocitransport.RepositoryOptions{
+		RemoteOptions:      options.RemoteOptions,
+		RegistryTLS:        options.RegistryTLS,
+		UserAgent:          "zarf/" + config.CLIVersion,
+		CredentialProvider: options.CredentialProvider,
+	})
 	if err != nil {
 		return nil, err
 	}

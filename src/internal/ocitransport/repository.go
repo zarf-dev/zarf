@@ -9,11 +9,11 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
-	"log/slog"
 	"net/http"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
@@ -22,7 +22,6 @@ import (
 	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
-	"oras.land/oras-go/v2/registry/remote/credentials"
 	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
@@ -31,8 +30,16 @@ type Repository struct {
 	repo *remote.Repository
 }
 
-// NewRepository opens a repository using Docker credentials.
-func NewRepository(ctx context.Context, host, name, userAgent string, options types.RemoteOptions, registryTLS *pki.GeneratedPKI) (*Repository, error) {
+// RepositoryOptions configures transport and authentication to a registry.
+type RepositoryOptions struct {
+	types.RemoteOptions
+	RegistryTLS        *pki.GeneratedPKI
+	UserAgent          string
+	CredentialProvider credentials.Provider
+}
+
+// NewRepository opens a repository with the configured credentials.
+func NewRepository(ctx context.Context, host, name string, options RepositoryOptions) (*Repository, error) {
 	if err := ValidateReference(host, name, ""); err != nil {
 		return nil, err
 	}
@@ -45,14 +52,14 @@ func NewRepository(ctx context.Context, host, name, userAgent string, options ty
 	if err != nil {
 		return nil, err
 	}
-	client.SetUserAgent(userAgent)
-	if err := ConfigureCredentials(client, nil, logger.From(ctx)); err != nil {
+	client.SetUserAgent(options.UserAgent)
+	if err := ConfigureCredentials(client, options.CredentialProvider, logger.From(ctx)); err != nil {
 		return nil, err
 	}
 	repo.Client = client
 	switch {
-	case registryTLS != nil:
-		if err := ConfigureRegistryTLS(transport, host, *registryTLS); err != nil {
+	case options.RegistryTLS != nil:
+		if err := ConfigureRegistryTLS(transport, host, *options.RegistryTLS); err != nil {
 			return nil, err
 		}
 	case options.PlainHTTP:
@@ -96,23 +103,6 @@ func NewClient(insecureSkipVerify *bool) (*auth.Client, *retry.Transport, error)
 		Cache:  auth.NewCache(),
 	}
 	return client, transport, nil
-}
-
-// ConfigureCredentials installs the credential function or the default Docker store.
-func ConfigureCredentials(client *auth.Client, credential auth.CredentialFunc, log *slog.Logger) error {
-	if credential != nil {
-		client.Credential = credential
-		return nil
-	}
-	store, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to get credentials: %w", err)
-	}
-	client.Credential = credentials.Credential(store)
-	if log != nil {
-		log.Debug("gathering credentials from default Docker config file", "credentialsConfigured", store.IsAuthConfigured())
-	}
-	return nil
 }
 
 // SetInsecureSkipVerify sets certificate verification on an owned transport.
