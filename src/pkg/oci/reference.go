@@ -20,6 +20,7 @@ var (
 
 // Reference identifies an OCI repository and optionally a tag or digest within it.
 // A registry by itself can be used as a destination when publishing a package.
+// FIXME: it'd be better if this matched the oras v3 api
 type Reference struct {
 	Registry   string
 	Repository string

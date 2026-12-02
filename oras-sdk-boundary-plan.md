@@ -6,9 +6,17 @@ Jump to the [open questions](#open-questions) at the bottom of this plan.
 
 ## Where the dependency reaches callers
 
-- Package and component publish APIs accept or return `registry.Reference`. The package metadata helpers expose the same type. [Package publishing](src/pkg/packager/publish.go), [component publishing](src/pkg/component/publish.go), [reference helpers](src/pkg/zoci/utils.go).
-- `zoci.Remote` embeds `*oci.OrasRemote`, promoting access to the raw repository, copy options, and verification reader. Constructors and options also expose ORAS credential, cache, and retry types. Image progress and authentication helpers expose ORAS targets and clients. [Package remotes](src/pkg/zoci/common.go), [OCI remotes](src/pkg/oci/common.go), [verified reads](src/pkg/oci/fetch.go), [image progress](src/pkg/images/progress.go), [image authentication](src/pkg/images/common.go).
-- Some coupling is behavioral. Package layout exposes an ORAS error sentinel through methods that already use standard Go and OCI types. Package index updates mutate the tag on the underlying repository and clear the cached root. [Package layout](src/pkg/packager/layout/oci.go), [package index updates](src/pkg/oci/push.go).
+- [x] `component.PublishTo` takes and returns `oci.Reference`. The CLI uses it, and `component.Publish` remains available as a deprecated wrapper. [Component publishing](src/pkg/component/publish.go)
+- [ ] `OrasRemote.Repo()` returns `*remote.Repository`, and `oci.UpdateIndexWithDescriptor` accepts it. `zoci.Remote` promotes `Repo()` through its embedded `*oci.OrasRemote`. [OCI remote](src/pkg/oci/common.go) · [Index updates](src/pkg/oci/index.go) · [Package remote](src/pkg/zoci/common.go)
+- [ ] `OrasRemote.CopyToTarget` takes `oras.Target` and `oras.CopyOptions`, and `GetDefaultCopyOpts` returns `oras.CopyOptions`. `zoci.Remote` promotes both methods. [Copy targets](src/pkg/oci/pull.go) · [Copy options](src/pkg/oci/utils.go) · [Package remote](src/pkg/zoci/common.go)
+- [ ] `oci.WithRetryPolicy` accepts `retry.Policy`. [Retry policy](src/pkg/oci/common.go)
+- [ ] `oci/cache.New` accepts `oras.ReadOnlyTarget` and `content.Storage`, and returns `oras.ReadOnlyTarget`. [Cache constructor](src/pkg/oci/cache/cache.go)
+- [ ] `images.NewAuthClientFromDocker` returns `*auth.Client`, which `utils.GetCosignArtifacts` accepts. [Image authentication](src/pkg/images/common.go) · [Cosign lookup](src/pkg/utils/oci_artifacts.go)
+- [ ] `images.NewTrackedTarget` accepts `oras.Target`. The public `images.TrackedTarget` alias also exposes `oras.Target` through its embedded `Target` field and its `CopyTarget()` method. [Image progress](src/pkg/images/progress.go) · [Tracked target](src/internal/ocitransport/progress.go)
+
+The importable `src/test/testutil` package exposes `*remote.Repository` through `NewRepo` and its registry push helpers. Step 4 allows direct ORAS use in test fixtures. [Registry test helpers](src/test/testutil/ociregistry.go)
+
+Some coupling is behavioral. Package layout exposes an ORAS error sentinel through methods that already use standard Go and OCI types. Package index updates mutate the tag on the underlying repository and clear the cached root. [Package layout](src/pkg/packager/layout/oci.go) · [Package index updates](src/pkg/oci/push.go)
 
 ## Proposed architecture
 
