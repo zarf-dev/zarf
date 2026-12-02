@@ -138,7 +138,7 @@ func WithCacheDir(dir string) (Modifier, error) {
 	if err != nil {
 		return nil, err
 	}
-	return WithCache(storage), nil
+	return func(o *OrasRemote) { o.cache = storage }, nil
 }
 
 // WithRetryPolicy configures HTTP retries and resumable blob reads.
@@ -207,9 +207,16 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 
 // Repo gives access to the underlying ORAS repository.
 //
-// Deprecated: Use the package or component APIs for registry operations.
+// Deprecated: Use [OrasRemote.Reference] for the current reference and the
+// package or component APIs for registry operations.
 func (o *OrasRemote) Repo() *remote.Repository {
 	return o.repo
+}
+
+// Reference returns the remote's current OCI reference.
+func (o *OrasRemote) Reference() Reference {
+	ref := o.repo.Reference
+	return Reference{Registry: ref.Registry, Repository: ref.Repository, Selector: ref.Reference}
 }
 
 // Log gives you access to the OrasRemote logger

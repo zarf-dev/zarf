@@ -121,7 +121,7 @@ func pushManifest(ctx context.Context, t *testing.T, remote *OrasRemote, content
 	})
 	require.NoError(t, err)
 	require.NoError(t, store.Tag(ctx, manifest, manifest.Digest.String()))
-	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), "", remote.GetDefaultCopyOpts())
+	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), "", oras.DefaultCopyOptions)
 	require.NoError(t, err)
 	return manifest
 }

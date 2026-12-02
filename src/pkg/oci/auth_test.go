@@ -161,7 +161,7 @@ func TestNewOrasRemoteCredentialProviderUsesNormalizedRegistry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, descriptor, resolved)
 	require.Equal(t, "registry-1.docker.io", credentialHost)
-	require.Equal(t, "credential-tests", remote.Repo().Reference.Repository)
+	require.Equal(t, Reference{Registry: "registry-1.docker.io", Repository: "credential-tests", Selector: "latest"}, remote.Reference())
 }
 
 func newCredentialTestRegistry(t *testing.T, credential credentials.Credential, anonymous bool) (*httptest.Server, ocispec.Descriptor) {

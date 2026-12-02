@@ -34,7 +34,8 @@ func NormalizeOCISource(source string) string {
 //
 // Deprecated: Use [PackageReferenceFromMetadata] with zero-value options.
 func ReferenceFromMetadata(registryLocation string, pkg api.Package) (registry.Reference, error) {
-	return ReferenceFromMetadataWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
+	ref, err := PackageReferenceFromMetadata(registryLocation, pkg, ReferenceFromMetadataOptions{})
+	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.Selector}, err
 }
 
 // ReferenceFromMetadataOptions provides extensible options

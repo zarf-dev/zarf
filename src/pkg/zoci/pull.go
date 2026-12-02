@@ -49,8 +49,7 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 	}
 
 	layerSize := oci.SumDescsSize(layersToPull)
-	// FIXME: how should this be done in a non-deprecated way?
-	ref := r.Repo().Reference //nolint:staticcheck // Report the active reference of the legacy remote.
+	ref := r.Reference()
 	logger.From(ctx).Info("pulling package", "name", ref, "size", utils.ByteFormat(float64(layerSize), 2))
 
 	dst, err := file.New(destinationDir)
@@ -71,7 +70,7 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 
 	copyOpts := ocitransport.DefaultCopyOptions(r.Log())
 	copyOpts.Concurrency = concurrency
-	err = r.CopyToTarget(ctx, layersToPull, trackedDst, copyOpts) //nolint:staticcheck // The legacy remote supplies the configured cache and resumable reads.
+	err = r.CopyToTarget(ctx, layersToPull, trackedDst, copyOpts) //nolint:staticcheck // This is the only entry point for graph copying with the remote's cache and resumable reads.
 	if err != nil {
 		return nil, err
 	}

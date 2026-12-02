@@ -145,7 +145,6 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 	if err != nil {
 		return nil, err
 	}
-	remote := &Remote{orasRemote}
 
 	// Negotiate only for registries without explicit TLS settings and after normalizing the registry name.
 	if options.PlainHTTP && options.RegistryTLS == nil {
@@ -155,16 +154,14 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 		if options.Transport != nil {
 			probeOptions.Transport = transportForProbe(options.Transport, options.InsecureSkipTLSVerify)
 		}
-		// FIXME: how should this be done in the non-deprecated way
-		repo := remote.Repo() //nolint:staticcheck // Configure the repository exposed by the legacy remote.
-		plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, repo.Reference.Registry, probeOptions)
+		plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, orasRemote.Reference().Registry, probeOptions)
 		if err != nil {
 			return nil, fmt.Errorf("could not resolve registry transport: %w", err)
 		}
-		repo.PlainHTTP = plainHTTP
+		oci.WithPlainHTTP(plainHTTP)(orasRemote)
 	}
 
-	return remote, nil
+	return &Remote{orasRemote}, nil
 }
 
 // transportForProbe returns a copy of transport with the same TLS verification
