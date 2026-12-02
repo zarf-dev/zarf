@@ -7,35 +7,13 @@ import (
 	"context"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"oras.land/oras-go/v2"
 )
 
-// CopyToTarget copies the given layers from the remote repository to the given target
+// CopyToTarget copies the given layers from the remote repository to the given target.
+//
+// Deprecated: Use the package pull API to copy package layers to disk.
 func (o *OrasRemote) CopyToTarget(ctx context.Context, layers []ocispec.Descriptor, target oras.Target, copyOpts oras.CopyOptions) error {
-	layerDigests := make(map[string]struct{}, len(layers))
-	for _, layer := range layers {
-		if len(layer.Digest.String()) > 0 {
-			layerDigests[layer.Digest.Encoded()] = struct{}{}
-		}
-	}
-	preCopy := copyOpts.PreCopy
-	copyOpts.PreCopy = func(ctx context.Context, desc ocispec.Descriptor) error {
-		if preCopy != nil {
-			if err := preCopy(ctx, desc); err != nil {
-				return err
-			}
-		}
-
-		if _, found := layerDigests[desc.Digest.Encoded()]; found {
-			return nil
-		}
-
-		return oras.SkipNode
-	}
-
-	_, err := oras.Copy(ctx, o.src(), o.repo.Reference.String(), target, o.repo.Reference.String(), copyOpts)
-	if err != nil {
-		return err
-	}
-	return nil
+	return ocitransport.CopySelectedLayers(ctx, o.src(), o.repo.Reference.String(), target, layers, copyOpts)
 }

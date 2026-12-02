@@ -47,11 +47,14 @@ func TestCopyToTargetCopiesOnlyRequestedLayers(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, source.Tag(ctx, manifest, ref.Reference))
-	_, err = oras.Copy(ctx, source, ref.Reference, remote.Repo(), ref.Reference, remote.GetDefaultCopyOpts())
+	repo := testutil.NewRepo(t, ref.String())
+	_, err = oras.Copy(ctx, source, ref.Reference, repo, ref.Reference, oras.DefaultCopyOptions)
 	require.NoError(t, err)
 
 	target := memory.New()
-	require.NoError(t, remote.CopyToTarget(ctx, []ocispec.Descriptor{requested}, target, remote.GetDefaultCopyOpts()))
+	opts := remote.GetDefaultCopyOpts()
+	opts.Concurrency = 1
+	require.NoError(t, remote.CopyToTarget(ctx, []ocispec.Descriptor{requested}, target, opts))
 	exists, err := target.Exists(ctx, requested)
 	require.NoError(t, err)
 	require.True(t, exists)

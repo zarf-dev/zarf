@@ -14,13 +14,13 @@ import (
 	"time"
 
 	"github.com/mholt/archives"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	pkgvalidate "github.com/zarf-dev/zarf/src/internal/packager/requirements"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/archive"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 
-	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/oci"
 	ocistore "oras.land/oras-go/v2/content/oci"
@@ -336,7 +336,7 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 			return "", err
 		}
 		if !exists {
-			err = remote.CopyToTarget(ctx, []ocispec.Descriptor{componentDesc}, store, remote.GetDefaultCopyOpts())
+			err = ocitransport.CopyBlob(ctx, remote, store, componentDesc)
 			if err != nil {
 				return "", err
 			}

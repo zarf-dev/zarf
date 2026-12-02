@@ -15,12 +15,53 @@ import (
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/memory"
+	"oras.land/oras-go/v2/errdef"
 )
 
 // BlobSource provides the content identified by a descriptor.
 type BlobSource interface {
 	Fetch(context.Context, ocispec.Descriptor) (io.ReadCloser, error)
 	Exists(context.Context, ocispec.Descriptor) (bool, error)
+}
+
+// CopySelectedLayers copies the requested descendants of reference to target.
+func CopySelectedLayers(ctx context.Context, source oras.ReadOnlyTarget, reference string, target oras.Target, layers []ocispec.Descriptor, opts oras.CopyOptions) error {
+	digests := make(map[string]struct{}, len(layers))
+	for _, layer := range layers {
+		if layer.Digest != "" {
+			digests[layer.Digest.Encoded()] = struct{}{}
+		}
+	}
+	preCopy := opts.PreCopy
+	opts.PreCopy = func(ctx context.Context, desc ocispec.Descriptor) error {
+		if preCopy != nil {
+			if err := preCopy(ctx, desc); err != nil {
+				return err
+			}
+		}
+		if _, selected := digests[desc.Digest.Encoded()]; selected {
+			return nil
+		}
+		return oras.SkipNode
+	}
+	_, err := oras.Copy(ctx, source, reference, target, reference, opts)
+	return err
+}
+
+// CopyBlob streams a blob into a content store that verifies the descriptor.
+func CopyBlob(ctx context.Context, source content.Fetcher, target content.Pusher, desc ocispec.Descriptor) (err error) {
+	reader, err := source.Fetch(ctx, desc)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		err = errors.Join(err, reader.Close())
+	}()
+	err = target.Push(ctx, desc, reader)
+	if errors.Is(err, errdef.ErrAlreadyExists) {
+		return nil
+	}
+	return err
 }
 
 // PushGraph uploads the manifest and its dependencies without applying a tag.

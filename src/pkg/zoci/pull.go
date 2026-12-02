@@ -64,15 +64,14 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 		err = errors.Join(err, err2)
 	}(dst)
 
-	copyOpts := r.GetDefaultCopyOpts()
-	copyOpts.Concurrency = concurrency
-
 	report := ocitransport.DefaultReport(r.Log(), "package pull in progress", ref.String())
 	trackedDst := ocitransport.NewTrackedTarget(dst, layerSize, report)
 	trackedDst.StartReporting(ctx)
 	defer trackedDst.StopReporting()
 
-	err = r.CopyToTarget(ctx, layersToPull, trackedDst.CopyTarget(), copyOpts)
+	copyOpts := ocitransport.DefaultCopyOptions(r.Log())
+	copyOpts.Concurrency = concurrency
+	err = r.CopyToTarget(ctx, layersToPull, trackedDst, copyOpts) //nolint:staticcheck // The legacy remote supplies the configured cache and resumable reads.
 	if err != nil {
 		return nil, err
 	}

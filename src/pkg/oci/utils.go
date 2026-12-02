@@ -37,7 +37,9 @@ func SumDescsSize(descriptors []ocispec.Descriptor) int64 {
 	return total
 }
 
-// GetDefaultCopyOpts returns the default copy options
+// GetDefaultCopyOpts returns the default ORAS copy options.
+//
+// Deprecated: The package pull API configures copy defaults internally.
 func (o *OrasRemote) GetDefaultCopyOpts() oras.CopyOptions {
 	return ocitransport.DefaultCopyOptions(o.log)
 }
