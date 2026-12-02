@@ -216,7 +216,8 @@ func (o *OrasRemote) Repo() *remote.Repository {
 // Reference returns the remote's current OCI reference.
 func (o *OrasRemote) Reference() Reference {
 	ref := o.repo.Reference
-	return Reference{Registry: ref.Registry, Repository: ref.Repository, Selector: ref.Reference}
+	tag, digest := ocitransport.SplitLegacySelector(ref.Reference)
+	return Reference{Registry: ref.Registry, Repository: ref.Repository, Tag: tag, Digest: digest}
 }
 
 // Log gives you access to the OrasRemote logger

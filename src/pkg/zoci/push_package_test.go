@@ -76,11 +76,12 @@ func TestPublishAndCopyWithZarfReferences(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, pkgLayout.Definition().Metadata.Name, source.Repository)
-	require.Equal(t, "source-tag", source.Tag())
+	require.Equal(t, "source-tag", source.Tag)
 
-	destination := oci.Reference{Registry: pkg.registryAddr, Repository: "copies/" + source.Repository, Selector: "copied-tag"}
+	destination := oci.Reference{Registry: pkg.registryAddr, Repository: "copies/" + source.Repository, Tag: "copied-tag"}
 	sourceByDigest := source
-	sourceByDigest.Selector = pkgLayout.Digest()
+	sourceByDigest.Tag = "missing-tag"
+	sourceByDigest.Digest = pkgLayout.Digest()
 	arch := pkgLayout.Definition().Build.Architecture
 	require.NoError(t, packager.CopyPackage(ctx, sourceByDigest, destination, packager.PublishFromOCIOptions{
 		Architecture:  arch,
@@ -107,7 +108,7 @@ func TestPublishAndCopyWithZarfReferences(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, pulled.Cleanup()) })
 	require.Equal(t, pkgLayout.Definition().Metadata.Name, pulled.Definition().Metadata.Name)
 
-	destination.Selector = source.Tag()
+	destination.Tag = source.Tag
 	untagged, err := zoci.NewPackageRemote(ctx, destination, platform, packageRemoteOptions)
 	require.NoError(t, err)
 	_, err = untagged.ResolveRoot(ctx)

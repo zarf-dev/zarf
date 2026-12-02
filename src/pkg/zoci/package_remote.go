@@ -62,7 +62,7 @@ func (r *PackageRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, er
 	if r.legacy != nil {
 		return r.legacy.ResolveRoot(ctx)
 	}
-	return r.repository.Resolve(ctx, r.ref.Selector, &r.platform)
+	return r.repository.Resolve(ctx, r.ref.GetReference(), &r.platform)
 }
 
 func (r *PackageRemote) updateIndex(ctx context.Context, tag string, desc ocispec.Descriptor) error {
@@ -76,12 +76,8 @@ func packageRemoteFromLegacy(remote *Remote) *PackageRemote {
 	repo := remote.Repo() //nolint:staticcheck // Reuse the caller-configured repository when adapting a legacy remote.
 	return &PackageRemote{
 		repository: ocitransport.WrapRepository(repo),
-		ref: oci.Reference{
-			Registry:   repo.Reference.Registry,
-			Repository: repo.Reference.Repository,
-			Selector:   repo.Reference.Reference,
-		},
-		log:    remote.Log(),
-		legacy: remote.OrasRemote,
+		ref:        remote.Reference(),
+		log:        remote.Log(),
+		legacy:     remote.OrasRemote,
 	}
 }

@@ -6,6 +6,7 @@ package packager
 import (
 	"context"
 
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/oci"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"oras.land/oras-go/v2/registry"
@@ -37,9 +38,10 @@ func PublishSkeleton(ctx context.Context, path string, dst registry.Reference, o
 }
 
 func referenceFromORAS(ref registry.Reference) oci.Reference {
-	return oci.Reference{Registry: ref.Registry, Repository: ref.Repository, Selector: ref.Reference}
+	tag, digest := ocitransport.SplitLegacySelector(ref.Reference)
+	return oci.Reference{Registry: ref.Registry, Repository: ref.Repository, Tag: tag, Digest: digest}
 }
 
 func referenceToORAS(ref oci.Reference) registry.Reference {
-	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.Selector}
+	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.GetReference()}
 }

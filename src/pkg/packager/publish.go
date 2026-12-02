@@ -95,7 +95,7 @@ func CopyPackage(ctx context.Context, src, dst oci.Reference, opts PublishFromOC
 	publishOptions := zoci.PublishOptions{
 		OCIConcurrency: opts.OCIConcurrency,
 		Retries:        opts.Retries,
-		Tag:            dst.Selector,
+		Tag:            dst.GetReference(),
 	}
 	if err := dstRemote.CopyFrom(ctx, srcRemote, publishOptions); err != nil {
 		return fmt.Errorf("could not copy package: %w", err)

@@ -6,6 +6,8 @@ package ocitransport
 
 import (
 	"errors"
+	"fmt"
+	"strings"
 
 	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
@@ -45,16 +47,52 @@ func MissingContent() error {
 	return classifyError(errdef.ErrNotFound)
 }
 
-// ParseReference returns the registry, repository, and selector of an OCI reference.
-func ParseReference(value string) (host, repository, selector string, err error) {
-	ref, err := registry.ParseReference(value)
-	return ref.Registry, ref.Repository, ref.Reference, classifyError(err)
+// ParseReference extracts the parts of an OCI reference, keeping both selectors.
+func ParseReference(value string) (host, repository, tag, digest string, err error) {
+	host, path, _ := strings.Cut(value, "/")
+	if path == "" {
+		return "", "", "", "", classifyError(fmt.Errorf("%w: missing registry or repository", errdef.ErrInvalidReference))
+	}
+	name, digest, hasDigest := strings.Cut(path, "@")
+	if hasDigest && digest == "" {
+		return "", "", "", "", classifyError(fmt.Errorf("%w: missing digest", errdef.ErrInvalidReference))
+	}
+	repository, tag, hasTag := strings.Cut(name, ":")
+	if hasTag && tag == "" && !hasDigest {
+		return "", "", "", "", classifyError(fmt.Errorf("%w: missing tag", errdef.ErrInvalidReference))
+	}
+	host = strings.ToLower(host)
+	if err := ValidateReference(host, repository, tag, digest); err != nil {
+		return "", "", "", "", err
+	}
+	return host, repository, tag, digest, nil
 }
 
 // ValidateReference validates the parts of an artifact reference.
-func ValidateReference(host, repository, selector string) error {
-	ref := registry.Reference{Registry: host, Repository: repository, Reference: selector}
-	return classifyError(ref.Validate())
+func ValidateReference(host, repository, tag, digest string) error {
+	ref := registry.Reference{Registry: host, Repository: repository}
+	if err := ref.Validate(); err != nil {
+		return classifyError(err)
+	}
+	if digest != "" {
+		ref.Reference = digest
+		if err := ref.ValidateReferenceAsDigest(); err != nil {
+			return classifyError(err)
+		}
+	}
+	if tag != "" {
+		ref.Reference = tag
+		return classifyError(ref.ValidateReferenceAsTag())
+	}
+	return nil
+}
+
+// SplitLegacySelector separates the single selector stored by an ORAS v2 reference.
+func SplitLegacySelector(selector string) (tag, digest string) {
+	if strings.Contains(selector, ":") {
+		return "", selector
+	}
+	return selector, ""
 }
 
 // ValidateRegistry validates an OCI registry host.

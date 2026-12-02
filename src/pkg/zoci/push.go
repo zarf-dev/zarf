@@ -56,7 +56,7 @@ func (r *PackageRemote) PushPackage(ctx context.Context, pkgLayout *layout.Packa
 			return err
 		}
 
-		return r.updateIndex(ctx, r.ref.Selector, manifestDesc)
+		return r.updateIndex(ctx, r.ref.GetReference(), manifestDesc)
 	})
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("publish failed: %w", err)

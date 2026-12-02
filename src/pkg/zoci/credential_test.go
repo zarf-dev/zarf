@@ -51,7 +51,7 @@ func TestRemoteCredentialProviders(t *testing.T) {
 	t.Cleanup(server.Close)
 	host := strings.TrimPrefix(server.URL, "https://")
 	registryTLS := &pki.GeneratedPKI{CA: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})}
-	ref := oci.Reference{Registry: host, Repository: "test", Selector: "latest"}
+	ref := oci.Reference{Registry: host, Repository: "test", Tag: "latest"}
 	platform := oci.PlatformForArch("amd64")
 	provider := func(_ context.Context, registry string) (credentials.Credential, error) {
 		if registry != host {

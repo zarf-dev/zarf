@@ -233,7 +233,7 @@ func TestPublishComponent(t *testing.T) {
 	require.Equal(t, oci.Reference{
 		Registry:   destination.Registry,
 		Repository: "my-namespace/team/published-component",
-		Selector:   "0.0.1",
+		Tag:        "0.0.1",
 	}, published)
 
 	component, manifest := getPublishedComponent(ctx, t, published)
@@ -338,7 +338,7 @@ func TestPublishComponentFlavor(t *testing.T) {
 	ctx := context.Background()
 	published, err := PublishTo(ctx, filepath.Join("testdata", "publish-component-v1beta1", "component-flavor.yaml"), createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
-	require.Equal(t, "0.0.1-test", published.Selector)
+	require.Equal(t, "0.0.1-test", published.Tag)
 
 	component, _ := getPublishedComponent(ctx, t, published)
 	require.Equal(t, "test", component.Variant.Flavor)
@@ -694,7 +694,7 @@ component:
 			RemoteOptions:       defaultTestRemoteOptions(),
 		})
 		require.NoError(t, err)
-		require.Equal(t, "0.0.1-hardened", published.Selector)
+		require.Equal(t, "0.0.1-hardened", published.Tag)
 	}
 
 	published, err := oci.ParseReference(fmt.Sprintf("%s/%s/architecture-variant:0.0.1-%s", destination.Registry, destination.Repository, flavor))
@@ -702,7 +702,7 @@ component:
 	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
 	require.NoError(t, err)
 	repo.PlainHTTP = true
-	rootDescriptor, err := repo.Resolve(ctx, published.Selector)
+	rootDescriptor, err := repo.Resolve(ctx, published.GetReference())
 	require.NoError(t, err)
 	require.Equal(t, ocispec.MediaTypeImageIndex, rootDescriptor.MediaType)
 
@@ -898,10 +898,10 @@ func getPublishedComponentForArchitecture(ctx context.Context, t *testing.T, pub
 	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
 	require.NoError(t, err)
 	repo.PlainHTTP = true
-	descriptor, err := repo.Resolve(ctx, published.Selector)
+	descriptor, err := repo.Resolve(ctx, published.GetReference())
 	require.NoError(t, err)
 	if descriptor.MediaType == ocispec.MediaTypeImageIndex {
-		descriptor, err = oras.Resolve(ctx, repo, published.Selector, oras.ResolveOptions{TargetPlatform: &ocispec.Platform{Architecture: architecture}})
+		descriptor, err = oras.Resolve(ctx, repo, published.GetReference(), oras.ResolveOptions{TargetPlatform: &ocispec.Platform{Architecture: architecture}})
 		require.NoError(t, err)
 	}
 	require.Equal(t, ocispec.MediaTypeImageManifest, descriptor.MediaType)

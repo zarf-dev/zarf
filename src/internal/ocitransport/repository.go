@@ -40,7 +40,7 @@ type RepositoryOptions struct {
 
 // NewRepository opens a repository with the configured credentials.
 func NewRepository(ctx context.Context, host, name string, options RepositoryOptions) (*Repository, error) {
-	if err := ValidateReference(host, name, ""); err != nil {
+	if err := ValidateReference(host, name, "", ""); err != nil {
 		return nil, err
 	}
 	host = RegistryHost(host)

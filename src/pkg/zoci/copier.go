@@ -31,7 +31,7 @@ func (r *PackageRemote) CopyFrom(ctx context.Context, src *PackageRemote, opts P
 	if err != nil {
 		return err
 	}
-	tag := src.ref.Selector
+	tag := src.ref.GetReference()
 	if opts.Tag != "" {
 		tag = opts.Tag
 	}

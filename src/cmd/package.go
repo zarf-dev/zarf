@@ -1939,9 +1939,9 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		srcPackageName := srcRepoParts[len(srcRepoParts)-1]
 
 		dstRef.Repository = path.Join(dstRef.Repository, srcPackageName)
-		dstRef.Selector = srcRef.Selector
+		dstRef.Tag, dstRef.Digest = srcRef.Tag, srcRef.Digest
 		if o.tag != "" {
-			dstRef.Selector = o.tag
+			dstRef.Tag, dstRef.Digest = o.tag, ""
 		}
 
 		return packager.CopyPackage(ctx, srcRef, dstRef, ociOpts)
@@ -2166,7 +2166,9 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				return fmt.Errorf("failed to parse source OCI reference: %w", err)
 			}
-			publishTag = srcRef.Tag()
+			if srcRef.Digest == "" {
+				publishTag = srcRef.Tag
+			}
 
 			// Extract repository path without the package name
 			// e.g., "registry.com/namespace/package:tag" -> "registry.com/namespace"

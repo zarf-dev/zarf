@@ -61,12 +61,14 @@ type PublishOptions struct {
 //
 // Deprecated: Use [PublishTo] with [oci.Reference].
 func Publish(ctx context.Context, componentPath string, destination registry.Reference, opts PublishOptions) (registry.Reference, error) {
+	tag, digest := ocitransport.SplitLegacySelector(destination.Reference)
 	ref, err := PublishTo(ctx, componentPath, oci.Reference{
 		Registry:   destination.Registry,
 		Repository: destination.Repository,
-		Selector:   destination.Reference,
+		Tag:        tag,
+		Digest:     digest,
 	}, opts)
-	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.Selector}, err
+	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.GetReference()}, err
 }
 
 // PublishTo validates and publishes a v1beta1 ZarfComponentConfig to a registry
@@ -171,12 +173,12 @@ func PublishTo(ctx context.Context, componentPath string, destination oci.Refere
 	}
 	if opts.SignManifestOptions != nil {
 		immutableRef := componentRef
-		immutableRef.Selector = published.Digest.String()
+		immutableRef.Tag, immutableRef.Digest = "", published.Digest.String()
 		if err := signing.SignManifest(ctx, immutableRef.String(), *opts.SignManifestOptions, opts.RemoteOptions); err != nil {
 			return oci.Reference{}, fmt.Errorf("failed to sign published component: %w", err)
 		}
 	}
-	if err := remote.Tag(ctx, published, componentRef.Selector); err != nil {
+	if err := remote.Tag(ctx, published, componentRef.Tag); err != nil {
 		return oci.Reference{}, fmt.Errorf("tag published component: %w", err)
 	}
 	logger.From(ctx).Info("published component", "destination", helpers.OCIURLPrefix+componentRef.String())
@@ -195,7 +197,7 @@ func pushComponentArtifact(ctx context.Context, store ocitransport.BlobSource, m
 	published := manifest
 	err := zoci.Retry(ctx, opts.Retries,
 		func() error {
-			existing, err := remote.ResolveDescriptor(ctx, componentRef.Selector)
+			existing, err := remote.ResolveDescriptor(ctx, componentRef.Tag)
 			if err != nil && !errors.Is(err, oci.ErrNotFound) {
 				return err
 			}
@@ -210,7 +212,7 @@ func pushComponentArtifact(ctx context.Context, store ocitransport.BlobSource, m
 				return err
 			}
 			if architecture != "" {
-				published, err = remote.PushUpdatedIndex(ctx, componentRef.Selector, ocispec.Platform{Architecture: architecture}, manifest)
+				published, err = remote.PushUpdatedIndex(ctx, componentRef.Tag, ocispec.Platform{Architecture: architecture}, manifest)
 				return err
 			}
 			return nil
