@@ -164,7 +164,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		desc, err := remote.PushPackage(ctx, pkgLayout, zoci.PublishOptions{Retries: 1})
 		require.NoError(t, err, "publishing %s must tolerate an unreadable newly uploaded manifest", arch)
 		require.Equal(t, pkgLayout.Digest(), desc.Digest.String())
-		manifest, err := oci.FetchUnmarshal[oci.Manifest](ctx, repo, json.Unmarshal, desc)
+		manifest, err := oci.FetchAndUnmarshal[oci.Manifest](ctx, repo, json.Unmarshal, desc)
 		require.NoError(t, err)
 		localManifest, err := pkgLayout.Manifest()
 		require.NoError(t, err)
@@ -173,7 +173,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 
 	desc, err := repo.Resolve(ctx, repo.Reference.Reference)
 	require.NoError(t, err)
-	index, err := oci.FetchUnmarshal[ocispec.Index](ctx, repo, json.Unmarshal, desc)
+	index, err := oci.FetchAndUnmarshal[ocispec.Index](ctx, repo, json.Unmarshal, desc)
 	require.NoError(t, err)
 	require.Len(t, index.Manifests, len(expected))
 	actual := map[string]string{}

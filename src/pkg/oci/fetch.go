@@ -16,6 +16,11 @@ import (
 	"oras.land/oras-go/v2/content"
 )
 
+// Fetcher reads OCI content by descriptor.
+type Fetcher interface {
+	Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error)
+}
+
 // ResolveRoot returns the root descriptor for the remote repository
 func (o *OrasRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error) {
 	return ocitransport.WrapRepository(o.repo).Resolve(ctx, o.repo.Reference.Reference, o.targetPlatform)
@@ -43,7 +48,7 @@ func (o *OrasRemote) FetchRoot(ctx context.Context) (*Manifest, error) {
 
 // FetchManifest fetches the manifest with the given descriptor from the remote repository.
 func (o *OrasRemote) FetchManifest(ctx context.Context, desc ocispec.Descriptor) (manifest *Manifest, err error) {
-	return FetchUnmarshal[*Manifest](ctx, o, json.Unmarshal, desc)
+	return FetchAndUnmarshal[*Manifest](ctx, o, json.Unmarshal, desc)
 }
 
 // src returns the read target for layer fetches, wrapping the repository with the
@@ -59,9 +64,8 @@ func (o *OrasRemote) src() oras.ReadOnlyTarget {
 	return source
 }
 
-// Fetch fetches the content for the given descriptor, honoring the layer cache
-// when configured. This satisfies oras content.Fetcher, so an OrasRemote can be
-// passed directly to oras helpers such as content.FetchAll and FetchJSONFile.
+// Fetch reads the content for the given descriptor using the configured layer
+// cache and retry policy.
 func (o *OrasRemote) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
 	return o.src().Fetch(ctx, desc)
 }
@@ -81,16 +85,30 @@ func (o *OrasRemote) FetchLayerReader(ctx context.Context, desc ocispec.Descript
 }
 
 // FetchJSONFile fetches and unmarshals the JSON file at path, located via the manifest.
-func FetchJSONFile[T any](ctx context.Context, fetcher content.Fetcher, manifest *Manifest, path string) (result T, err error) {
+//
+// Deprecated: Use [FetchJSON].
+func FetchJSONFile[T any](ctx context.Context, fetcher content.Fetcher, manifest *Manifest, path string) (T, error) {
+	return FetchJSON[T](ctx, fetcher, manifest, path)
+}
+
+// FetchJSON fetches, verifies, and unmarshals the JSON file at path in the manifest.
+func FetchJSON[T any](ctx context.Context, fetcher Fetcher, manifest *Manifest, path string) (result T, err error) {
 	descriptor := manifest.Locate(path)
 	if IsEmptyDescriptor(descriptor) {
 		return result, fmt.Errorf("unable to find %s in the manifest", path)
 	}
-	return FetchUnmarshal[T](ctx, fetcher, json.Unmarshal, descriptor)
+	return FetchAndUnmarshal[T](ctx, fetcher, json.Unmarshal, descriptor)
 }
 
-// FetchUnmarshal fetches (and digest-verifies, via content.FetchAll) the descriptor and unmarshals it.
-func FetchUnmarshal[T any](ctx context.Context, fetcher content.Fetcher, unmarshaler func(data []byte, v any) error, descriptor ocispec.Descriptor) (result T, err error) {
+// FetchUnmarshal fetches, verifies, and unmarshals the content for descriptor.
+//
+// Deprecated: Use [FetchAndUnmarshal].
+func FetchUnmarshal[T any](ctx context.Context, fetcher content.Fetcher, unmarshaler func(data []byte, v any) error, descriptor ocispec.Descriptor) (T, error) {
+	return FetchAndUnmarshal[T](ctx, fetcher, unmarshaler, descriptor)
+}
+
+// FetchAndUnmarshal fetches and verifies the content for descriptor before unmarshaling it.
+func FetchAndUnmarshal[T any](ctx context.Context, fetcher Fetcher, unmarshaler func(data []byte, v any) error, descriptor ocispec.Descriptor) (result T, err error) {
 	b, err := content.FetchAll(ctx, fetcher, descriptor)
 	if err != nil {
 		return result, err

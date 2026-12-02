@@ -17,7 +17,14 @@ import (
 )
 
 // FetchZarfYAML fetches and parses the zarf.yaml layer of an already-fetched root manifest.
+//
+// Deprecated: Use [FetchPackageDefinition].
 func FetchZarfYAML(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher) (api.Package, error) {
+	return FetchPackageDefinition(ctx, root, fetcher)
+}
+
+// FetchPackageDefinition fetches, verifies, and parses the zarf.yaml layer in root.
+func FetchPackageDefinition(ctx context.Context, root *oci.Manifest, fetcher oci.Fetcher) (api.Package, error) {
 	descriptor := root.Locate(layout.ZarfYAML)
 	if oci.IsEmptyDescriptor(descriptor) {
 		return api.Package{}, fmt.Errorf("unable to find %s in the manifest", layout.ZarfYAML)
@@ -39,7 +46,7 @@ func (r *Remote) FetchZarfYAML(ctx context.Context) (api.Package, error) {
 	if err != nil {
 		return api.Package{}, err
 	}
-	return FetchZarfYAML(ctx, root, r)
+	return FetchPackageDefinition(ctx, root, r)
 }
 
 // FetchImagesIndex fetches the images/index.json file from the remote repository.
@@ -48,7 +55,7 @@ func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := oci.FetchJSONFile[*ocispec.Index](ctx, r, manifest, layout.IndexPath)
+	result, err := oci.FetchJSON[*ocispec.Index](ctx, r, manifest, layout.IndexPath)
 	if err != nil {
 		return nil, err
 	}
