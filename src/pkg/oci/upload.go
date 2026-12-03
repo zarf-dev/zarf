@@ -25,10 +25,6 @@ import (
 // registry did not report an unambiguous offset. A caller may start a new upload.
 var ErrBlobUploadUnavailable = errors.New("blob upload session unavailable")
 
-// TODO(https://github.com/oras-project/oras-go/issues/1793): Once Zarf depends on
-// an ORAS release with resumable upload sessions, delegate session creation,
-// status, chunk writes, and finalization to ORAS. Callers still own persistence.
-
 const (
 	// 8 MiB caps per-upload buffering without requiring a PATCH for every small read.
 	blobUploadChunkSize = 8 << 20
@@ -70,6 +66,8 @@ func ResumeBlobUpload(ctx context.Context, repo *remote.Repository, desc ocispec
 	return openBlobUpload(ctx, repo, desc, id)
 }
 
+// TODO(https://github.com/oras-project/oras-go/issues/1793): Delegate upload
+// creation and status lookup to ORAS once it exposes resumable sessions.
 func openBlobUpload(ctx context.Context, repo *remote.Repository, desc ocispec.Descriptor, id string) (*BlobUploadSession, error) {
 	if repo == nil || desc.Size < 0 || desc.Digest.Validate() != nil {
 		return nil, fmt.Errorf("invalid blob upload arguments")
@@ -164,22 +162,9 @@ func (s *BlobUploadSession) Upload(ctx context.Context, reader io.Reader, onProg
 			if _, err := io.ReadFull(reader, chunk); err != nil {
 				return fmt.Errorf("read blob chunk at %d: %w", s.offset, err)
 			}
-			status, headers, err := uploadRequest(ctx, s.client, http.MethodPatch, s.location, chunk, s.offset)
-			if err != nil {
+			if err := s.uploadChunk(ctx, chunk); err != nil {
 				return err
 			}
-			if status != http.StatusAccepted {
-				return fmt.Errorf("write blob chunk: HTTP %d", status)
-			}
-			next, err := uploadOffset(headers.Get("Range"), s.desc.Size)
-			if err != nil || next != s.offset+int64(len(chunk)) {
-				return fmt.Errorf("unexpected acknowledged upload range")
-			}
-			location, err := uploadLocation(s.location, headers.Get("Location"))
-			if err != nil {
-				return err
-			}
-			s.location, s.offset = location, next
 			if onProgress != nil {
 				if err := onProgress(s.offset); err != nil {
 					return err
@@ -187,6 +172,34 @@ func (s *BlobUploadSession) Upload(ctx context.Context, reader io.Reader, onProg
 			}
 		}
 	}
+	return s.commitUpload(ctx)
+}
+
+// TODO(https://github.com/oras-project/oras-go/issues/1793): Delegate the chunk
+// write and acknowledgment handling to the ORAS upload session.
+func (s *BlobUploadSession) uploadChunk(ctx context.Context, chunk []byte) error {
+	status, headers, err := uploadRequest(ctx, s.client, http.MethodPatch, s.location, chunk, s.offset)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusAccepted {
+		return fmt.Errorf("write blob chunk: HTTP %d", status)
+	}
+	next, err := uploadOffset(headers.Get("Range"), s.desc.Size)
+	if err != nil || next != s.offset+int64(len(chunk)) {
+		return fmt.Errorf("unexpected acknowledged upload range")
+	}
+	location, err := uploadLocation(s.location, headers.Get("Location"))
+	if err != nil {
+		return err
+	}
+	s.location, s.offset = location, next
+	return nil
+}
+
+// TODO(https://github.com/oras-project/oras-go/issues/1793): Delegate the final
+// commit by digest to the ORAS upload session.
+func (s *BlobUploadSession) commitUpload(ctx context.Context) error {
 	uploadURL := *s.location
 	query, err := url.ParseQuery(uploadURL.RawQuery)
 	if err != nil || query.Has("digest") {
