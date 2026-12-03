@@ -30,23 +30,26 @@ var ErrBlobUploadUnavailable = errors.New("blob upload session unavailable")
 // status, chunk writes, and finalization to ORAS. Callers still own persistence.
 
 const (
+	// 8 MiB caps per-upload buffering without requiring a PATCH for every small read.
 	blobUploadChunkSize = 8 << 20
 	uploadIDHeader      = "Docker-Upload-UUID"
 )
 
-// BlobUploadSession is an open upload for one blob in a Distribution-backed
-// registry. Get one from [CreateBlobUpload] or [ResumeBlobUpload]. The caller must be the only writer
-// to the session. Do not copy the handle or use it concurrently. Session URLs
-// must stay on the repository's origin. Custom clients must not follow
-// redirects or replay writes with unknown outcomes.
+// BlobUploadSession is an open upload for one blob. Get one from
+// [CreateBlobUpload] or [ResumeBlobUpload]. The destination must support
+// Distribution-compatible chunked uploads; there is no fallback to a regular push.
+//
+// The caller must be the only writer to the session. Do not copy the handle or
+// use it concurrently. Session URLs must stay on the repository's origin.
+// Custom clients must not follow redirects or replay writes with unknown outcomes.
 type BlobUploadSession struct {
-	client    remote.Client
-	reference registry.Reference
-	desc      ocispec.Descriptor
-	id        string
-	location  *url.URL
-	offset    int64
-	used      bool
+	client          remote.Client
+	reference       registry.Reference
+	desc            ocispec.Descriptor
+	id              string
+	location        *url.URL
+	offset          int64
+	uploadAttempted bool
 }
 
 // CreateBlobUpload creates a Distribution upload session at offset zero without
@@ -55,9 +58,11 @@ func CreateBlobUpload(ctx context.Context, repo *remote.Repository, desc ocispec
 	return openBlobUpload(ctx, repo, desc, "")
 }
 
-// ResumeBlobUpload opens the Distribution session identified by id for this
-// blob and repository. If the session is unavailable, it returns [ErrBlobUploadUnavailable]
-// without starting a replacement. The caller must ensure no old write is active.
+// ResumeBlobUpload opens the upload session identified by id for this blob and
+// repository. The destination must accept an upload status request using only
+// the saved session ID, without the original Location URL. If the session is
+// unavailable, ResumeBlobUpload returns [ErrBlobUploadUnavailable] without
+// starting a replacement. The caller must ensure no old write is active.
 func ResumeBlobUpload(ctx context.Context, repo *remote.Repository, desc ocispec.Descriptor, id string) (*BlobUploadSession, error) {
 	if !validBlobUploadID(id) {
 		return nil, fmt.Errorf("invalid blob upload ID")
@@ -137,16 +142,20 @@ func (s *BlobUploadSession) Offset() int64 { return s.offset }
 // nil if all bytes have already been accepted and only the commit remains.
 //
 // The optional onProgress callback receives the registry's acknowledged offset
-// after each chunk. A callback error stops the upload. After an upload attempt,
-// reopen the session before trying again; Upload does not replay writes.
+// after each chunk. A callback error stops the upload.
+//
+// Each handle allows one upload attempt. To retry a failed attempt, ensure the
+// previous write is no longer active, then call [ResumeBlobUpload] with the same
+// session ID. Position the reader at the new handle's [BlobUploadSession.Offset]:
+// the registry may have accepted bytes whose acknowledgment was lost.
 func (s *BlobUploadSession) Upload(ctx context.Context, reader io.Reader, onProgress func(int64) error) error {
-	if s.location == nil || s.used {
+	if s.location == nil || s.uploadAttempted {
 		return fmt.Errorf("upload requires a newly opened blob session")
 	}
 	if reader == nil && s.offset < s.desc.Size {
 		return fmt.Errorf("upload requires a reader for remaining bytes")
 	}
-	s.used = true
+	s.uploadAttempted = true
 	ctx = auth.AppendRepositoryScope(ctx, s.reference, auth.ActionPull, auth.ActionPush)
 	if s.offset < s.desc.Size {
 		buf := make([]byte, min(blobUploadChunkSize, s.desc.Size-s.offset))
