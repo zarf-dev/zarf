@@ -7,7 +7,7 @@ import (
 	"context"
 
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"oras.land/oras-go/v2/registry"
 )
@@ -46,5 +46,5 @@ func referenceFromORAS(ref registry.Reference) oci.Reference {
 }
 
 func referenceToORAS(ref oci.Reference) registry.Reference {
-	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.GetReference()}
+	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.Selector()}
 }

@@ -18,7 +18,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/pkg/archive"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
@@ -702,7 +702,7 @@ component:
 	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
 	require.NoError(t, err)
 	repo.PlainHTTP = true
-	rootDescriptor, err := repo.Resolve(ctx, published.GetReference())
+	rootDescriptor, err := repo.Resolve(ctx, published.Selector())
 	require.NoError(t, err)
 	require.Equal(t, ocispec.MediaTypeImageIndex, rootDescriptor.MediaType)
 
@@ -898,10 +898,10 @@ func getPublishedComponentForArchitecture(ctx context.Context, t *testing.T, pub
 	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
 	require.NoError(t, err)
 	repo.PlainHTTP = true
-	descriptor, err := repo.Resolve(ctx, published.GetReference())
+	descriptor, err := repo.Resolve(ctx, published.Selector())
 	require.NoError(t, err)
 	if descriptor.MediaType == ocispec.MediaTypeImageIndex {
-		descriptor, err = oras.Resolve(ctx, repo, published.GetReference(), oras.ResolveOptions{TargetPlatform: &ocispec.Platform{Architecture: architecture}})
+		descriptor, err = oras.Resolve(ctx, repo, published.Selector(), oras.ResolveOptions{TargetPlatform: &ocispec.Platform{Architecture: architecture}})
 		require.NoError(t, err)
 	}
 	require.Equal(t, ocispec.MediaTypeImageManifest, descriptor.MediaType)

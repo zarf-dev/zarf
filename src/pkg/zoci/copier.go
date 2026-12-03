@@ -10,8 +10,10 @@ import (
 	"fmt"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // Package copy shares manifest decoding with the legacy package reader.
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 )
 
 // CopyOptions controls retries and concurrency when copying a package.
@@ -35,7 +37,7 @@ func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOpti
 	}
 	tag := opts.Tag
 	if tag == "" {
-		tag = source.ref.GetReference()
+		tag = source.ref.Selector()
 	}
 	return destination.copyFrom(ctx, source, srcRoot, tag, nil, CopyOptions{
 		Retries:        opts.Retries,
@@ -47,7 +49,7 @@ func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOpti
 // A configured destination OS or architecture must match the package platform.
 func (r *PackageRemote) CopyFrom(ctx context.Context, src *PackageRemote, opts CopyOptions) error {
 	if r.ref.Tag == "" || r.ref.Digest != "" {
-		return fmt.Errorf("copy destination must specify a tag without a digest: %w", oci.ErrInvalidReference)
+		return fmt.Errorf("copy destination must specify a tag without a digest: %w", ociv2.ErrInvalidReference)
 	}
 
 	srcRoot, err := src.ResolveRoot(ctx)
@@ -69,7 +71,7 @@ func (r *PackageRemote) CopyFrom(ctx context.Context, src *PackageRemote, opts C
 	if arch == "" {
 		return fmt.Errorf("source package does not declare an architecture")
 	}
-	platform := oci.PlatformForArch(arch)
+	platform := ocipackage.PlatformForArch(arch)
 	if (r.platform.OS != "" && r.platform.OS != platform.OS) ||
 		(r.platform.Architecture != "" && r.platform.Architecture != platform.Architecture) {
 		return fmt.Errorf("copy destination platform %s/%s does not match source package platform %s/%s",

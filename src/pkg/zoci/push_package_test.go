@@ -16,7 +16,8 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // Read published content with the legacy SDK to verify interoperability.
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -70,7 +71,7 @@ func TestPublishAndCopyWithZarfReferences(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
 
 	remoteOptions := types.RemoteOptions{PlainHTTP: true}
-	source, err := packager.PublishPackageTo(ctx, pkgLayout, oci.Reference{Registry: pkg.registryAddr}, packager.PublishPackageOptions{
+	source, err := packager.PublishPackageTo(ctx, pkgLayout, ociv2.Reference{Registry: pkg.registryAddr}, packager.PublishPackageOptions{
 		RemoteOptions: remoteOptions,
 		Tag:           "source-tag",
 	})
@@ -78,7 +79,7 @@ func TestPublishAndCopyWithZarfReferences(t *testing.T) {
 	require.Equal(t, pkgLayout.Definition().Metadata.Name, source.Repository)
 	require.Equal(t, "source-tag", source.Tag)
 
-	destination := oci.Reference{Registry: pkg.registryAddr, Repository: "copies/" + source.Repository, Tag: "copied-tag"}
+	destination := ociv2.Reference{Registry: pkg.registryAddr, Repository: "copies/" + source.Repository, Tag: "copied-tag"}
 	sourceByDigest := source
 	sourceByDigest.Tag = "missing-tag"
 	sourceByDigest.Digest = pkgLayout.Digest()
@@ -112,7 +113,7 @@ func TestPublishAndCopyWithZarfReferences(t *testing.T) {
 	untagged, err := zoci.NewPackageRemote(ctx, destination, platform, packageRemoteOptions)
 	require.NoError(t, err)
 	_, err = untagged.ResolveRoot(ctx)
-	require.ErrorIs(t, err, oci.ErrNotFound)
+	require.ErrorIs(t, err, ociv2.ErrNotFound)
 }
 
 func TestPackageCopyDestination(t *testing.T) {
@@ -125,7 +126,7 @@ func TestPackageCopyDestination(t *testing.T) {
 
 	remoteOptions := types.RemoteOptions{PlainHTTP: true}
 	options := zoci.PackageRemoteOptions{RemoteOptions: remoteOptions}
-	source, err := packager.PublishPackageTo(ctx, pkgLayout, oci.Reference{Registry: pkg.registryAddr}, packager.PublishPackageOptions{
+	source, err := packager.PublishPackageTo(ctx, pkgLayout, ociv2.Reference{Registry: pkg.registryAddr}, packager.PublishPackageOptions{
 		RemoteOptions: remoteOptions,
 		Tag:           "candidate",
 	})
@@ -135,7 +136,7 @@ func TestPackageCopyDestination(t *testing.T) {
 	require.NoError(t, err)
 	sourceManifest, err := sourceRemote.ResolveRoot(ctx)
 	require.NoError(t, err)
-	destination := oci.Reference{Registry: pkg.registryAddr, Repository: "copies/" + source.Repository, Tag: "release"}
+	destination := ociv2.Reference{Registry: pkg.registryAddr, Repository: "copies/" + source.Repository, Tag: "release"}
 
 	t.Run("uses the destination tag and derives the package platform", func(t *testing.T) {
 		dst, err := zoci.NewPackageRemote(ctx, destination, ocispec.Platform{}, options)
@@ -153,17 +154,17 @@ func TestPackageCopyDestination(t *testing.T) {
 		unpublished, err := zoci.NewPackageRemote(ctx, candidate, platform, options)
 		require.NoError(t, err)
 		_, err = unpublished.ResolveRoot(ctx)
-		require.ErrorIs(t, err, oci.ErrNotFound)
+		require.ErrorIs(t, err, ociv2.ErrNotFound)
 	})
 
 	t.Run("rejects a destination without an unambiguous tag", func(t *testing.T) {
-		for _, ref := range []oci.Reference{
+		for _, ref := range []ociv2.Reference{
 			{Registry: destination.Registry, Repository: destination.Repository},
 			{Registry: destination.Registry, Repository: destination.Repository, Tag: destination.Tag, Digest: sourceManifest.Digest.String()},
 		} {
 			dst, err := zoci.NewPackageRemote(ctx, ref, platform, options)
 			require.NoError(t, err)
-			require.ErrorIs(t, dst.CopyFrom(ctx, sourceRemote, zoci.CopyOptions{}), oci.ErrInvalidReference)
+			require.ErrorIs(t, dst.CopyFrom(ctx, sourceRemote, zoci.CopyOptions{}), ociv2.ErrInvalidReference)
 		}
 	})
 

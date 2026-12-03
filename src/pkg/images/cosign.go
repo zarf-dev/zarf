@@ -11,7 +11,7 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/cosignartifacts"
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/types"
 )

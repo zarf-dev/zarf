@@ -22,7 +22,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	ocistore "oras.land/oras-go/v2/content/oci"
 
 	"github.com/zarf-dev/zarf/src/api/convert"
@@ -320,7 +320,7 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 	var tarball, dir string
 	// If the descriptor for the component tarball was not found then all resources in the component are remote
 	// In this case, we represent the component with an empty directory
-	if oci.IsEmptyDescriptor(componentDesc) {
+	if componentDesc.Digest == "" && componentDesc.Size == 0 {
 		h := sha256.New()
 		h.Write([]byte(component.Import.URL + name))
 		id := fmt.Sprintf("%x", h.Sum(nil))
@@ -359,7 +359,7 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 	}
 
 	// If it is a remote component, there is nothing to extract
-	if oci.IsEmptyDescriptor(componentDesc) {
+	if componentDesc.Digest == "" && componentDesc.Size == 0 {
 		return rel, nil
 	}
 

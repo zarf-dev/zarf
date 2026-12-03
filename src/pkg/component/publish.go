@@ -28,7 +28,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
@@ -68,7 +68,7 @@ func Publish(ctx context.Context, componentPath string, destination registry.Ref
 		Tag:        tag,
 		Digest:     digest,
 	}, opts)
-	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.GetReference()}, err
+	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.Selector()}, err
 }
 
 // PublishTo validates and publishes a v1beta1 ZarfComponentConfig to a registry
@@ -155,7 +155,7 @@ func PublishTo(ctx context.Context, componentPath string, destination oci.Refere
 	if err != nil {
 		return oci.Reference{}, fmt.Errorf("unable to create component artifact: %w", err)
 	}
-	remote, err := oci.NewRepository(ctx, componentRef.Registry, componentRef.Repository, oci.RepositoryOptions{
+	remote, err := oci.NewRemote(ctx, componentRef.Registry, componentRef.Repository, oci.RemoteOptions{
 		AllowPlainHTTP:        opts.PlainHTTP,
 		InsecureSkipTLSVerify: opts.InsecureSkipTLSVerify,
 		UserAgent:             "zarf/" + config.CLIVersion,
@@ -186,7 +186,7 @@ func PublishTo(ctx context.Context, componentPath string, destination oci.Refere
 	return componentRef, nil
 }
 
-func pushComponentArtifact(ctx context.Context, store oci.ContentSource, manifest ocispec.Descriptor, remote *oci.Repository, componentRef oci.Reference, architecture string, totalSize int64, opts PublishOptions) (ocispec.Descriptor, error) {
+func pushComponentArtifact(ctx context.Context, store oci.ContentSource, manifest ocispec.Descriptor, remote *oci.Remote, componentRef oci.Reference, architecture string, totalSize int64, opts PublishOptions) (ocispec.Descriptor, error) {
 	l := logger.From(ctx)
 	start := time.Now()
 

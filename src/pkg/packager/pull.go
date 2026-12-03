@@ -26,7 +26,7 @@ import (
 
 	"github.com/mholt/archives"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
@@ -127,7 +127,7 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 		opts.Source = fmt.Sprintf("%s@sha256:%s", opts.Source, opts.Shasum)
 	}
 
-	platform := oci.PlatformForArch(opts.Architecture)
+	platform := ocipackage.PlatformForArch(opts.Architecture)
 	remote, err := zoci.NewRemote(ctx, opts.Source, platform, opts.RemoteClientOptions)
 	if err != nil {
 		return nil, err

@@ -15,6 +15,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/pkg/oci"
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/errdef"
@@ -37,7 +38,7 @@ func TestResolveReturnsIndex(t *testing.T) {
 	require.True(t, exists)
 
 	_, err = remote.Resolve(ctx, "missing")
-	require.ErrorIs(t, err, oci.ErrNotFound)
+	require.ErrorIs(t, err, ociv2.ErrNotFound)
 	require.ErrorIs(t, err, errdef.ErrNotFound)
 }
 
@@ -94,12 +95,12 @@ func TestResolveRootNotFound(t *testing.T) {
 			require.NoError(t, err)
 
 			_, err = remote.ResolveRoot(ctx)
-			require.ErrorIs(t, err, oci.ErrNotFound)
+			require.ErrorIs(t, err, ociv2.ErrNotFound)
 			require.ErrorIs(t, err, errdef.ErrNotFound)
 			if tc.wantPlatform {
-				require.ErrorIs(t, err, oci.ErrPlatformNotFound)
+				require.ErrorIs(t, err, ociv2.ErrPlatformNotFound)
 			} else {
-				require.NotErrorIs(t, err, oci.ErrPlatformNotFound)
+				require.NotErrorIs(t, err, ociv2.ErrPlatformNotFound)
 			}
 		})
 	}
@@ -129,8 +130,8 @@ func TestResolveRootMissingPlatformConfig(t *testing.T) {
 	require.NoError(t, err)
 
 	_, err = remote.ResolveRoot(ctx)
-	require.ErrorIs(t, err, oci.ErrNotFound)
-	require.NotErrorIs(t, err, oci.ErrPlatformNotFound)
+	require.ErrorIs(t, err, ociv2.ErrNotFound)
+	require.NotErrorIs(t, err, ociv2.ErrPlatformNotFound)
 }
 
 func TestReadMissingRegistryContent(t *testing.T) {
@@ -146,10 +147,10 @@ func TestReadMissingRegistryContent(t *testing.T) {
 	}
 
 	_, err = remote.Fetch(ctx, desc)
-	require.ErrorIs(t, err, oci.ErrNotFound)
+	require.ErrorIs(t, err, ociv2.ErrNotFound)
 	require.ErrorIs(t, err, errdef.ErrNotFound)
 
 	err = remote.PullLayersToDir(ctx, t.TempDir(), []ocispec.Descriptor{desc}, 1)
-	require.ErrorIs(t, err, oci.ErrNotFound)
+	require.ErrorIs(t, err, ociv2.ErrNotFound)
 	require.ErrorIs(t, err, errdef.ErrNotFound)
 }

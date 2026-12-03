@@ -18,7 +18,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/pkg/images"
-	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2/credentials"
 	"github.com/zarf-dev/zarf/src/types"
 )
 

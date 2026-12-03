@@ -16,8 +16,9 @@ import (
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
-	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"oras.land/oras-go/v2/registry/remote/auth"
 )
@@ -52,7 +53,7 @@ func TestRemoteCredentialProviders(t *testing.T) {
 	host := strings.TrimPrefix(server.URL, "https://")
 	registryTLS := &pki.GeneratedPKI{CA: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})}
 	ref := oci.Reference{Registry: host, Repository: "test", Tag: "latest"}
-	platform := oci.PlatformForArch("amd64")
+	platform := ocipackage.PlatformForArch("amd64")
 	provider := func(_ context.Context, registry string) (credentials.Credential, error) {
 		if registry != host {
 			return credentials.Credential{}, fmt.Errorf("unexpected registry %q", registry)

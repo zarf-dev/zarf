@@ -11,20 +11,6 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 )
 
-// Tag applies tag to an existing manifest or index in this repository.
-// If tag is the remote's active selector, subsequent calls to [OrasRemote.FetchRoot]
-// resolve the new target.
-func (o *OrasRemote) Tag(ctx context.Context, desc ocispec.Descriptor, tag string) error {
-	repository := Repository{transport: ocitransport.WrapRepository(o.repo)}
-	if err := repository.Tag(ctx, desc, tag); err != nil {
-		return err
-	}
-	if o.repo.Reference.Reference == tag {
-		o.root = nil
-	}
-	return nil
-}
-
 // UpdateIndex updates the index for the given package and changes the remote's
 // active selector to tag.
 func (o *OrasRemote) UpdateIndex(ctx context.Context, tag string, publishedDesc ocispec.Descriptor) error {

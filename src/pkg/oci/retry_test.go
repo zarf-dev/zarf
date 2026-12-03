@@ -22,6 +22,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/retry"
@@ -52,7 +53,7 @@ func TestRetryReader(t *testing.T) {
 		{name: "budget is not reset by progress", retries: 1, wantErr: "unexpected EOF", wantRanges: []int{3}},
 		{name: "no range support", retries: 2, noRanges: true, wantErr: "unexpected EOF"},
 		{name: "withdrawn range support", retries: 2, withdraw: true, wantErr: "unsupported"},
-		{name: "blob disappears before recovery", retries: 2, reopenStatus: http.StatusNotFound, wantErrIs: ErrNotFound},
+		{name: "blob disappears before recovery", retries: 2, reopenStatus: http.StatusNotFound, wantErrIs: ociv2.ErrNotFound},
 		{name: "rejected range is terminal", retries: 2, rangeStatus: http.StatusForbidden, wantErr: "403", wantRanges: []int{3}},
 		{
 			name:    "failed HTTP recovery is not retried by the reader",

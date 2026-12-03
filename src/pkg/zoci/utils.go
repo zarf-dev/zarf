@@ -11,7 +11,7 @@ import (
 
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"oras.land/oras-go/v2/registry"
 )
 
@@ -35,7 +35,7 @@ func NormalizeOCISource(source string) string {
 // Deprecated: Use [PackageReferenceFromMetadata] with zero-value options.
 func ReferenceFromMetadata(registryLocation string, pkg api.Package) (registry.Reference, error) {
 	ref, err := PackageReferenceFromMetadata(registryLocation, pkg, ReferenceFromMetadataOptions{})
-	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.GetReference()}, err
+	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.Selector()}, err
 }
 
 // ReferenceFromMetadataOptions provides extensible options
@@ -49,7 +49,7 @@ type ReferenceFromMetadataOptions struct {
 // Deprecated: Use [PackageReferenceFromMetadata].
 func ReferenceFromMetadataWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (registry.Reference, error) {
 	ref, err := PackageReferenceFromMetadata(registryLocation, pkg, opts)
-	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.GetReference()}, err
+	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.Selector()}, err
 }
 
 // PackageReferenceFromMetadata builds the publish reference from package metadata

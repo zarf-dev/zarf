@@ -18,8 +18,8 @@ import (
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
-	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // Remote continues to embed the legacy client for existing SDK callers.
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"

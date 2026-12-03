@@ -11,9 +11,10 @@ import (
 	"time"
 
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
@@ -75,7 +76,7 @@ func CopyPackage(ctx context.Context, src, dst oci.Reference, opts PublishFromOC
 	}
 
 	arch := helpers.ResolveArch(opts.Architecture)
-	p := oci.PlatformForArch(arch)
+	p := ocipackage.PlatformForArch(arch)
 
 	srcRemote, err := zoci.NewPackageRemote(ctx, src, p, zoci.PackageRemoteOptions{
 		RemoteOptions: opts.RemoteOptions,
@@ -267,7 +268,7 @@ func publishSkeleton(ctx context.Context, path string, ref oci.Reference, opts P
 func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref oci.Reference, concurrency int, retries int, remoteOpts zoci.PackageRemoteOptions) error {
 	arch := layout.Definition().Metadata.Architecture
 	// Set platform
-	platform := oci.PlatformForArch(arch)
+	platform := ocipackage.PlatformForArch(arch)
 
 	remote, err := zoci.NewPackageRemote(ctx, ref, platform, remoteOpts)
 	if err != nil {

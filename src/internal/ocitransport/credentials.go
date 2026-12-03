@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	ocicredentials "github.com/zarf-dev/zarf/src/pkg/oci/credentials"
+	ocicredentials "github.com/zarf-dev/zarf/src/pkg/oci/v2/credentials"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/credentials"

@@ -11,9 +11,11 @@ import (
 	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
-	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"oras.land/oras-go/v2/content"
 	ociDirectory "oras.land/oras-go/v2/content/oci"
@@ -25,7 +27,7 @@ import (
 
 const (
 	// MultiOS is the OS used for multi-platform packages
-	MultiOS = "multi"
+	MultiOS = ocipackage.MultiOS
 )
 
 // OrasRemote is a wrapper around the Oras remote repository.
@@ -177,10 +179,7 @@ func WithRetryPolicy(policy retry.Policy) Modifier {
 
 // PlatformForArch sets the target architecture for the remote
 func PlatformForArch(arch string) ocispec.Platform {
-	return ocispec.Platform{
-		OS:           MultiOS,
-		Architecture: arch,
-	}
+	return ocipackage.PlatformForArch(arch)
 }
 
 // NewOrasRemote returns an oras remote repository client and context for the given url.
@@ -221,7 +220,7 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 
 // Repo gives access to the underlying ORAS repository.
 //
-// Deprecated: Use [NewRepository] for registry operations or the package and
+// Deprecated: Use [ociv2.NewRemote] for registry operations or the package and
 // component publishing APIs. On an existing OrasRemote, use [OrasRemote.Reference]
 // for the current reference and its read and publishing methods for OCI artifacts.
 func (o *OrasRemote) Repo() *remote.Repository {
@@ -229,10 +228,10 @@ func (o *OrasRemote) Repo() *remote.Repository {
 }
 
 // Reference returns the remote's current OCI reference.
-func (o *OrasRemote) Reference() Reference {
+func (o *OrasRemote) Reference() ociv2.Reference {
 	ref := o.repo.Reference
 	tag, digest := ocitransport.SplitLegacySelector(ref.Reference)
-	return Reference{Registry: ref.Registry, Repository: ref.Repository, Tag: tag, Digest: digest}
+	return ociv2.Reference{Registry: ref.Registry, Repository: ref.Repository, Tag: tag, Digest: digest}
 }
 
 // Log gives you access to the OrasRemote logger

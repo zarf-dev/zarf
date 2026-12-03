@@ -12,8 +12,8 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
-	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
 )
@@ -35,7 +35,7 @@ type PackageRemote struct {
 	ref        oci.Reference
 	platform   ocispec.Platform
 	log        *slog.Logger
-	legacy     *oci.OrasRemote
+	legacy     *Remote
 }
 
 // NewPackageRemote configures a package endpoint with the provided options.
@@ -63,7 +63,7 @@ func (r *PackageRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, er
 	if r.legacy != nil {
 		return r.legacy.ResolveRoot(ctx)
 	}
-	return r.repository.Resolve(ctx, r.ref.GetReference(), &r.platform)
+	return r.repository.Resolve(ctx, r.ref.Selector(), &r.platform)
 }
 
 func (r *PackageRemote) updateIndex(ctx context.Context, tag string, platform *ocispec.Platform, desc ocispec.Descriptor) error {
@@ -79,6 +79,6 @@ func packageRemoteFromLegacy(remote *Remote) *PackageRemote {
 		repository: ocitransport.WrapRepository(repo),
 		ref:        remote.Reference(),
 		log:        remote.Log(),
-		legacy:     remote.OrasRemote,
+		legacy:     remote,
 	}
 }

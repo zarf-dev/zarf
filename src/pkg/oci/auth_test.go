@@ -20,7 +20,8 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
-	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2/credentials"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote/auth"
 )
@@ -161,7 +162,7 @@ func TestNewOrasRemoteCredentialProviderUsesNormalizedRegistry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, descriptor, resolved)
 	require.Equal(t, "registry-1.docker.io", credentialHost)
-	require.Equal(t, Reference{Registry: "registry-1.docker.io", Repository: "credential-tests", Tag: "latest"}, remote.Reference())
+	require.Equal(t, ociv2.Reference{Registry: "registry-1.docker.io", Repository: "credential-tests", Tag: "latest"}, remote.Reference())
 }
 
 func TestNewOrasRemoteUsesRegistryClientCredentials(t *testing.T) {
