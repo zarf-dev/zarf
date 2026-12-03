@@ -241,8 +241,8 @@ func uploadLocation(base *url.URL, raw string) (*url.URL, error) {
 	if u.Scheme != base.Scheme && u.Scheme != "https" {
 		return nil, fmt.Errorf("invalid blob upload location scheme")
 	}
-	if u.Scheme == base.Scheme {
-		// Keep equivalent host spellings under the repository's credential scope.
+	// Preserve the repository's credential key, including an explicit :443 on upgrade.
+	if u.Scheme == base.Scheme || (base.Port() == "443" && u.Port() == "") {
 		u.Host = base.Host
 	}
 	return u, nil
