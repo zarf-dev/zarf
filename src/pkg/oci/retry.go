@@ -35,7 +35,7 @@ func (s *retrySource) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.Re
 	if _, ok := body.(io.Seeker); !ok {
 		policy = nil
 	}
-	return &retryReader{ctx: ctx, cancel: cancel, repo: s.Repository, desc: desc, policy: policy, body: body}, nil
+	return &retryReader{ctx: ctx, cancel: cancel, source: s.Repository, desc: desc, policy: policy, body: body}, nil
 }
 
 // retryReader tracks bytes returned to its consumer, not bytes sent by the server
@@ -43,7 +43,7 @@ func (s *retrySource) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.Re
 type retryReader struct {
 	ctx    context.Context
 	cancel context.CancelFunc
-	repo   *remote.Repository
+	source *remote.Repository
 	desc   ocispec.Descriptor
 	policy retry.Policy
 
@@ -121,6 +121,6 @@ func (r *retryReader) resume() error {
 	if err := r.body.Close(); err != nil {
 		return errors.Join(r.err, err)
 	}
-	r.body, err = openBlobAt(r.ctx, r.repo, r.desc, r.offset)
+	r.body, err = openBlobAt(r.ctx, r.source, r.desc, r.offset)
 	return err
 }

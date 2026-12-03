@@ -113,7 +113,7 @@ func (o *OrasRemote) FetchBlobAt(ctx context.Context, desc ocispec.Descriptor, o
 		cancel()
 		return nil, err
 	}
-	return &retryReader{ctx: ctx, cancel: cancel, repo: o.repo, desc: desc, policy: o.retryPolicy, body: body, offset: offset}, nil
+	return &retryReader{ctx: ctx, cancel: cancel, source: o.repo, desc: desc, policy: o.retryPolicy, body: body, offset: offset}, nil
 }
 
 // TODO(https://github.com/oras-project/oras-go/issues/1794): Replace openBlobAt
