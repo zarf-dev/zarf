@@ -19,11 +19,16 @@ import (
 	"oras.land/oras-go/v2/errdef"
 )
 
+// Push uploads content by digest.
+func (r *Repository) Push(ctx context.Context, desc ocispec.Descriptor, body io.Reader) error {
+	return ClassifyError(r.repo.Push(ctx, desc, body))
+}
+
 // PushManifestByDigest uploads manifest or index bytes without applying a tag.
 func (r *Repository) PushManifestByDigest(ctx context.Context, mediaType string, data []byte) (ocispec.Descriptor, error) {
 	desc := content.NewDescriptorFromBytes(mediaType, data)
-	if err := r.repo.Push(ctx, desc, bytes.NewReader(data)); err != nil {
-		return ocispec.Descriptor{}, ClassifyError(err)
+	if err := r.Push(ctx, desc, bytes.NewReader(data)); err != nil {
+		return ocispec.Descriptor{}, err
 	}
 	return desc, nil
 }
@@ -46,19 +51,18 @@ func CopyBlob(ctx context.Context, source content.Fetcher, target content.Pusher
 
 // PushGraph uploads the manifest and its dependencies without applying a tag.
 func (r *Repository) PushGraph(ctx context.Context, source content.ReadOnlyStorage, root ocispec.Descriptor, concurrency int, log *slog.Logger, totalSize int64, report func(int64, int64)) error {
-	var target content.Storage = r.repo
+	return PushGraph(ctx, source, r.repo, root, concurrency, log, totalSize, report)
+}
+
+// PushGraph uploads the manifest and its dependencies with optional progress reporting.
+func PushGraph(ctx context.Context, source content.ReadOnlyStorage, target oras.Target, root ocispec.Descriptor, concurrency int, log *slog.Logger, totalSize int64, report func(int64, int64)) error {
 	if report != nil {
-		tracked := NewTrackedTarget(r.repo, totalSize, report)
+		tracked := NewTrackedTarget(target, totalSize, report)
 		tracked.StartReporting(ctx)
 		defer tracked.StopReporting()
 		target = tracked
 	}
 
-	return CopyGraph(ctx, source, target, root, concurrency, log)
-}
-
-// CopyGraph transfers a complete graph rooted at an OCI descriptor.
-func CopyGraph(ctx context.Context, source content.ReadOnlyStorage, target content.Storage, root ocispec.Descriptor, concurrency int, log *slog.Logger) error {
 	opts := DefaultCopyOptions(log)
 	opts.Concurrency = concurrency
 	return ClassifyError(oras.CopyGraph(ctx, source, target, root, opts.CopyGraphOptions))

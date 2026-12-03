@@ -11,7 +11,6 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
-	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci/v2/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
@@ -98,39 +97,16 @@ func (r *Remote) Exists(ctx context.Context, desc ocispec.Descriptor) (bool, err
 	return r.transport.Exists(ctx, desc)
 }
 
-// ContentSource provides OCI content for an upload. Its methods may be called concurrently.
-type ContentSource interface {
-	Fetcher
-	Exists(ctx context.Context, desc ocispec.Descriptor) (bool, error)
-}
-
-// ContentTarget stores content by descriptor. Its methods may be called concurrently.
-type ContentTarget interface {
-	ContentSource
-	Push(ctx context.Context, desc ocispec.Descriptor, body io.Reader) error
-}
-
-// PullGraph copies root and its dependencies to target. An existing descriptor
-// in target is assumed to have all its dependencies. A nonpositive concurrency
-// uses the default.
-func (r *Remote) PullGraph(ctx context.Context, target ContentTarget, root ocispec.Descriptor, concurrency int) error {
-	return ocitransport.CopyGraph(ctx, r, target, root, concurrency, logger.From(ctx))
-}
-
-// PushGraphOptions configures an upload with [Remote.PushGraph].
-type PushGraphOptions struct {
-	// Concurrency limits parallel uploads. Zero uses the default.
-	Concurrency int
-	// TotalBytes is the caller's estimated graph size, passed through to OnProgress.
-	TotalBytes int64
-	// OnProgress, if set, periodically receives bytes read for upload and TotalBytes.
-	OnProgress func(bytesRead, totalBytes int64)
-}
-
-// PushGraph uploads root and its dependencies by digest. Call [Remote.Tag]
-// to publish the uploaded root under a tag.
-func (r *Remote) PushGraph(ctx context.Context, source ContentSource, root ocispec.Descriptor, opts PushGraphOptions) error {
-	return r.transport.PushGraph(ctx, source, root, opts.Concurrency, logger.From(ctx), opts.TotalBytes, opts.OnProgress)
+// Push uploads a single blob, manifest, or index by digest. The body must
+// match the descriptor's digest and size. Upload any referenced content first.
+// Use [Remote.Tag] to publish a manifest or index under a tag. The caller
+// remains responsible for closing body if it is also an [io.Closer].
+func (r *Remote) Push(ctx context.Context, desc ocispec.Descriptor, body io.Reader) error {
+	if _, ok := body.(io.Closer); ok {
+		// Keep the HTTP transport from closing the caller's reader.
+		body = io.NopCloser(body)
+	}
+	return r.transport.Push(ctx, desc, body)
 }
 
 // PushIndex uploads an OCI image index by digest and returns its descriptor.

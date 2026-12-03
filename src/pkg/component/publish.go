@@ -187,7 +187,7 @@ func PublishTo(ctx context.Context, componentPath string, destination oci.Refere
 	return componentRef, nil
 }
 
-func pushComponentArtifact(ctx context.Context, store oci.ContentSource, manifest ocispec.Descriptor, remote *oci.Remote, componentRef oci.Reference, architecture string, totalSize int64, opts PublishOptions) (ocispec.Descriptor, error) {
+func pushComponentArtifact(ctx context.Context, store *ocistore.Store, manifest ocispec.Descriptor, remote *oci.Remote, componentRef oci.Reference, architecture string, totalSize int64, opts PublishOptions) (ocispec.Descriptor, error) {
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -195,11 +195,7 @@ func pushComponentArtifact(ctx context.Context, store oci.ContentSource, manifes
 		opts.OCIConcurrency = zoci.DefaultConcurrency
 	}
 	destination := componentRef.String()
-	uploadOptions := oci.PushGraphOptions{
-		Concurrency: opts.OCIConcurrency,
-		TotalBytes:  totalSize,
-		OnProgress:  ocitransport.DefaultReport(l, "component publish in progress", destination),
-	}
+	report := ocitransport.DefaultReport(l, "component publish in progress", destination)
 	published := manifest
 	err := zoci.Retry(ctx, opts.Retries,
 		func() error {
@@ -214,7 +210,7 @@ func pushComponentArtifact(ctx context.Context, store oci.ContentSource, manifes
 				return fmt.Errorf("cannot publish architecture-specific component: %s already contains an architecture-generic artifact", destination)
 			}
 			l.Info("pushing component to registry", "destination", destination, "size", utils.ByteFormat(float64(totalSize), 2))
-			if err := remote.PushGraph(ctx, store, manifest, uploadOptions); err != nil {
+			if err := ocitransport.PushGraph(ctx, store, remote, manifest, opts.OCIConcurrency, l, totalSize, report); err != nil {
 				return err
 			}
 			if architecture != "" {

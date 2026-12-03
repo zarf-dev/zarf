@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -59,11 +61,6 @@ func TestRemotePublishesIndex(t *testing.T) {
 	for _, tag := range []string{"", index.Digest.String()} {
 		require.ErrorIs(t, remote.Tag(ctx, index, tag), oci.ErrInvalidReference)
 	}
-	local := repositoryContent{}
-	require.NoError(t, remote.PullGraph(ctx, local, index, 1))
-	require.Equal(t, index.Digest, digest.FromBytes(local[index.Digest]))
-	require.Equal(t, []byte("linux"), local[digest.FromString("linux")])
-	require.Equal(t, []byte("windows"), local[digest.FromString("windows")])
 }
 
 func TestRemoteFetchManifestRejectsMismatchedContent(t *testing.T) {
@@ -119,12 +116,23 @@ func pushManifest(ctx context.Context, t *testing.T, remote *oci.Remote, content
 		Digest:    digest.FromBytes(manifestBytes),
 		Size:      int64(len(manifestBytes)),
 	}
-	source := repositoryContent{
-		manifest.Config.Digest:    config,
-		manifest.Layers[0].Digest: layer,
-		root.Digest:               manifestBytes,
-	}
-	require.NoError(t, remote.PushGraph(ctx, source, root, oci.PushGraphOptions{}))
+	require.NoError(t, remote.Push(ctx, manifest.Config, bytes.NewReader(config)))
+	layerPath := filepath.Join(t.TempDir(), "layer")
+	require.NoError(t, os.WriteFile(layerPath, layer, 0o600))
+	layerFile, err := os.Open(layerPath)
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, layerFile.Close()) })
+	require.NoError(t, remote.Push(ctx, manifest.Layers[0], layerFile))
+	require.NoError(t, remote.Push(ctx, root, bytes.NewReader(manifestBytes)))
+
+	reader, err := remote.Fetch(ctx, manifest.Layers[0])
+	require.NoError(t, err)
+	fetched, err := io.ReadAll(reader)
+	closeErr := reader.Close()
+	require.NoError(t, err)
+	require.NoError(t, closeErr)
+	require.Equal(t, layer, fetched)
+
 	resolved, err := remote.Resolve(ctx, root.Digest.String())
 	require.NoError(t, err)
 	require.Equal(t, root, resolved)
@@ -141,28 +149,4 @@ func requireIndex(ctx context.Context, t *testing.T, remote *oci.Remote, descrip
 	var index ocispec.Index
 	require.NoError(t, json.Unmarshal(body, &index))
 	require.ElementsMatch(t, manifests, index.Manifests)
-}
-
-type repositoryContent map[digest.Digest][]byte
-
-func (s repositoryContent) Fetch(_ context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
-	data, ok := s[desc.Digest]
-	if !ok {
-		return nil, oci.ErrNotFound
-	}
-	return io.NopCloser(bytes.NewReader(data)), nil
-}
-
-func (s repositoryContent) Exists(_ context.Context, desc ocispec.Descriptor) (bool, error) {
-	_, ok := s[desc.Digest]
-	return ok, nil
-}
-
-func (s repositoryContent) Push(_ context.Context, desc ocispec.Descriptor, body io.Reader) error {
-	data, err := io.ReadAll(body)
-	if err != nil {
-		return err
-	}
-	s[desc.Digest] = data
-	return nil
 }
