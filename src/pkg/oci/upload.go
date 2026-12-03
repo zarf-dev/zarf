@@ -253,6 +253,7 @@ func validBlobUploadID(id string) bool {
 	return id != "" && id != "." && id != ".." && url.PathEscape(id) == id
 }
 
+// uploadOffset converts an inclusive upload Range (0-N) to the next write offset.
 func uploadOffset(raw string, size int64) (int64, error) {
 	end, ok := strings.CutPrefix(raw, "0-")
 	n, err := strconv.ParseInt(end, 10, 64)
