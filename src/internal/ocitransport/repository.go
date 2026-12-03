@@ -31,8 +31,8 @@ import (
 
 // Repository is a registry repository. Operations take artifact selectors separately.
 type Repository struct {
-	repo  *remote.Repository
-	cache oras.ReadOnlyTarget
+	repo   *remote.Repository
+	source oras.ReadOnlyTarget
 }
 
 // RepositoryOptions configures transport and authentication to a registry.
@@ -42,6 +42,8 @@ type RepositoryOptions struct {
 	UserAgent          string
 	CredentialProvider credentials.Provider
 	Transport          *http.Transport
+	RegistryClient     remote.Client
+	ReadRetryPolicy    func(int, error) (time.Duration, error)
 	CacheDir           string
 }
 
@@ -55,6 +57,40 @@ func NewRepository(ctx context.Context, host, name string, options RepositoryOpt
 	if err != nil {
 		return nil, ClassifyError(err)
 	}
+	probeTransport, err := configureRepositoryClient(ctx, repo, options)
+	if err != nil {
+		return nil, err
+	}
+	if options.RegistryTLS == nil && options.PlainHTTP {
+		repo.PlainHTTP, err = ocischeme.From(ctx).UsePlainHTTP(ctx, host, ocischeme.ProbeOptions{
+			InsecureSkipTLSVerify: options.InsecureSkipTLSVerify,
+			Transport:             probeTransport,
+		})
+		if err != nil {
+			return nil, fmt.Errorf("could not resolve registry transport: %w", err)
+		}
+	}
+
+	source := WithReadRetry(repo, options.ReadRetryPolicy)
+	if options.CacheDir != "" {
+		store, err := ocistore.NewStorage(options.CacheDir)
+		if err != nil {
+			return nil, err
+		}
+		source = cache.New(source, store)
+	}
+	return &Repository{repo: repo, source: source}, nil
+}
+
+func configureRepositoryClient(ctx context.Context, repo *remote.Repository, options RepositoryOptions) (http.RoundTripper, error) {
+	if options.RegistryClient != nil {
+		if options.RegistryTLS != nil || options.InsecureSkipTLSVerify {
+			return nil, errors.New("a custom registry client cannot be combined with registry TLS settings")
+		}
+		repo.Client = options.RegistryClient
+		return nil, nil
+	}
+
 	client, transport, err := NewClient(&options.InsecureSkipTLSVerify)
 	if err != nil {
 		return nil, err
@@ -71,34 +107,17 @@ func NewRepository(ctx context.Context, host, name string, options RepositoryOpt
 		return nil, err
 	}
 	repo.Client = client
-	switch {
-	case options.RegistryTLS != nil:
-		if err := ConfigureRegistryTLS(transport, host, *options.RegistryTLS); err != nil {
+	if options.RegistryTLS != nil {
+		if err := ConfigureRegistryTLS(transport, repo.Reference.Registry, *options.RegistryTLS); err != nil {
 			return nil, err
 		}
-	case options.PlainHTTP:
-		repo.PlainHTTP, err = ocischeme.From(ctx).UsePlainHTTP(ctx, host, ocischeme.ProbeOptions{
-			InsecureSkipTLSVerify: options.InsecureSkipTLSVerify,
-			Transport:             probeTransport,
-		})
-		if err != nil {
-			return nil, fmt.Errorf("could not resolve registry transport: %w", err)
-		}
 	}
-	result := &Repository{repo: repo}
-	if options.CacheDir != "" {
-		store, err := ocistore.NewStorage(options.CacheDir)
-		if err != nil {
-			return nil, err
-		}
-		result.cache = cache.New(repo, store)
-	}
-	return result, nil
+	return probeTransport, nil
 }
 
 // WrapRepository uses the repository already configured by a legacy OCI client.
 func WrapRepository(repo *remote.Repository) *Repository {
-	return &Repository{repo: repo}
+	return &Repository{repo: repo, source: repo}
 }
 
 // RegistryHost returns the connection address for a registry.
@@ -195,11 +214,7 @@ func (t platformResolveTarget) FetchReference(ctx context.Context, selector stri
 
 // Fetch opens the content identified by desc.
 func (r *Repository) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
-	source := r.cache
-	if source == nil {
-		source = r.repo
-	}
-	reader, err := source.Fetch(ctx, desc)
+	reader, err := r.source.Fetch(ctx, desc)
 	return reader, ClassifyError(err)
 }
 
@@ -207,6 +222,17 @@ func (r *Repository) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.Rea
 func (r *Repository) Exists(ctx context.Context, desc ocispec.Descriptor) (bool, error) {
 	exists, err := r.repo.Exists(ctx, desc)
 	return exists, ClassifyError(err)
+}
+
+// Predecessors returns descriptors that directly reference desc in the registry.
+func (r *Repository) Predecessors(ctx context.Context, desc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+	predecessors, err := r.repo.Predecessors(ctx, desc)
+	return predecessors, ClassifyError(err)
+}
+
+// Referrers visits each page of registry referrers matching artifactType.
+func (r *Repository) Referrers(ctx context.Context, desc ocispec.Descriptor, artifactType string, fn func([]ocispec.Descriptor) error) error {
+	return ClassifyError(r.repo.Referrers(ctx, desc, artifactType, fn))
 }
 
 // FetchManifest fetches and verifies manifest or index bytes by selector.
@@ -233,10 +259,13 @@ func (r *Repository) ManifestExists(ctx context.Context, selector string) (bool,
 	return err == nil, err
 }
 
-// PushManifest publishes manifest or index bytes under selector.
-func (r *Repository) PushManifest(ctx context.Context, selector, mediaType string, data []byte) error {
+// PushManifest publishes manifest or index bytes under selector and returns its descriptor.
+func (r *Repository) PushManifest(ctx context.Context, selector, mediaType string, data []byte) (ocispec.Descriptor, error) {
 	desc := content.NewDescriptorFromBytes(mediaType, data)
-	return ClassifyError(r.repo.Manifests().PushReference(ctx, desc, bytes.NewReader(data), selector))
+	if err := r.repo.Manifests().PushReference(ctx, desc, bytes.NewReader(data), selector); err != nil {
+		return ocispec.Descriptor{}, ClassifyError(err)
+	}
+	return desc, nil
 }
 
 // Tag applies tag to an existing manifest or index.

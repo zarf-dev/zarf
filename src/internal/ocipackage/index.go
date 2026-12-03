@@ -59,5 +59,6 @@ func UpdateIndex(ctx context.Context, repo *ocitransport.Repository, tag string,
 	if err != nil {
 		return err
 	}
-	return repo.PushManifest(ctx, tag, ocispec.MediaTypeImageIndex, data)
+	_, err = repo.PushManifest(ctx, tag, ocispec.MediaTypeImageIndex, data)
+	return err
 }

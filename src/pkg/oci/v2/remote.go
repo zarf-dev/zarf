@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
@@ -38,6 +39,19 @@ type RemoteOptions struct {
 	// Transport supplies HTTP transport settings such as a proxy. Zarf clones it
 	// and applies the TLS verification option to the clone.
 	Transport *http.Transport
+	// RegistryClient supplies an HTTP client for registry requests. It owns
+	// authentication, transport, and HTTP request retries. It takes precedence
+	// over CredentialProvider, UserAgent, and Transport. It cannot be combined
+	// with RegistryTLS or InsecureSkipTLSVerify. AllowPlainHTTP still uses an
+	// anonymous probe. A nil client uses Zarf's client configuration.
+	RegistryClient interface {
+		Do(*http.Request) (*http.Response, error)
+	}
+	// ReadRetryPolicy decides whether to resume an interrupted, range-capable
+	// blob read. Attempt starts at zero. A negative delay stops recovery with
+	// the read error, and a returned error stops recovery with that error. The
+	// policy can be called concurrently. A nil policy disables read recovery.
+	ReadRetryPolicy func(attempt int, err error) (time.Duration, error)
 	// CacheDir stores fetched content by digest. An empty path disables caching.
 	CacheDir string
 }
@@ -54,6 +68,8 @@ func NewRemote(ctx context.Context, registry, name string, opts RemoteOptions) (
 		CredentialProvider: opts.CredentialProvider,
 		UserAgent:          opts.UserAgent,
 		Transport:          opts.Transport,
+		RegistryClient:     opts.RegistryClient,
+		ReadRetryPolicy:    opts.ReadRetryPolicy,
 		CacheDir:           opts.CacheDir,
 	})
 	if err != nil {
@@ -87,7 +103,8 @@ type Fetcher interface {
 }
 
 // Fetch opens content by descriptor. Reading to EOF verifies its size and
-// digest. The caller must close the reader.
+// digest. Interrupted reads of range-capable blobs can resume with
+// [RemoteOptions.ReadRetryPolicy]. The caller must close the reader.
 func (r *Remote) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
 	return r.transport.FetchVerified(ctx, desc)
 }
@@ -95,6 +112,17 @@ func (r *Remote) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadClo
 // Exists reports whether the remote repository contains the described content.
 func (r *Remote) Exists(ctx context.Context, desc ocispec.Descriptor) (bool, error) {
 	return r.transport.Exists(ctx, desc)
+}
+
+// Predecessors returns descriptors for manifests that directly reference desc in the registry.
+func (r *Remote) Predecessors(ctx context.Context, desc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+	return r.transport.Predecessors(ctx, desc)
+}
+
+// Referrers calls fn for each page of registry referrers to desc. An empty
+// artifactType matches all artifact types.
+func (r *Remote) Referrers(ctx context.Context, desc ocispec.Descriptor, artifactType string, fn func([]ocispec.Descriptor) error) error {
+	return r.transport.Referrers(ctx, desc, artifactType, fn)
 }
 
 // Push uploads a single blob, manifest, or index by digest. The body must
@@ -118,6 +146,19 @@ func (r *Remote) PushIndex(ctx context.Context, index ocispec.Index) (ocispec.De
 		return ocispec.Descriptor{}, err
 	}
 	return r.transport.PushManifestByDigest(ctx, ocispec.MediaTypeImageIndex, data)
+}
+
+// PushIndexToTag publishes an OCI image index directly under tag and returns
+// its descriptor. The registry may require the referenced manifests to exist.
+func (r *Remote) PushIndexToTag(ctx context.Context, index ocispec.Index, tag string) (ocispec.Descriptor, error) {
+	if err := ocitransport.ValidateTag(tag); err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	data, err := json.Marshal(index)
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	return r.transport.PushManifest(ctx, tag, ocispec.MediaTypeImageIndex, data)
 }
 
 // Tag applies tag to an existing manifest or index in this repository.
