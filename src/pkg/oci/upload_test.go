@@ -8,6 +8,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -123,4 +124,28 @@ func TestBlobUploadSessionDoesNotFollowWriteRedirect(t *testing.T) {
 	session, err := CreateBlobUpload(t.Context(), repo, desc)
 	require.NoError(t, err)
 	require.Error(t, session.Upload(t.Context(), bytes.NewReader(data), nil))
+}
+
+func TestUploadLocationSchemeChanges(t *testing.T) {
+	for _, tt := range []struct {
+		name, base, location string
+		wantErr              bool
+	}{
+		{name: "allows HTTPS upgrade on the same port", base: "http://registry.example:443", location: "https://registry.example/uploads/id?state=opaque"},
+		{name: "preserves the explicit port on upgrade", base: "http://registry.example", location: "https://registry.example:80/uploads/id"},
+		{name: "rejects HTTPS downgrade", base: "https://registry.example", location: "http://registry.example:443/uploads/id", wantErr: true},
+		{name: "rejects upgrade to another port", base: "http://registry.example", location: "https://registry.example/uploads/id", wantErr: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			base, err := url.Parse(tt.base)
+			require.NoError(t, err)
+			location, err := uploadLocation(base, tt.location)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tt.location, location.String())
+		})
+	}
 }

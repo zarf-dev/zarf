@@ -36,7 +36,8 @@ const (
 // Distribution-compatible chunked uploads; there is no fallback to a regular push.
 //
 // The caller must be the only writer to the session. Do not copy the handle or
-// use it concurrently. Session URLs must stay on the repository's origin.
+// use it concurrently. Session URLs must stay on the repository's host and
+// effective port and must not downgrade HTTPS to HTTP.
 // Custom clients must not follow redirects or replay writes with unknown outcomes.
 type BlobUploadSession struct {
 	client          remote.Client
@@ -234,11 +235,16 @@ func uploadLocation(base *url.URL, raw string) (*url.URL, error) {
 		}
 		return "80"
 	}
-	if u.Scheme != base.Scheme || !strings.EqualFold(u.Hostname(), base.Hostname()) || port(u) != port(base) || u.User != nil || u.Fragment != "" {
-		return nil, fmt.Errorf("blob upload location is not on the repository origin")
+	if !strings.EqualFold(u.Hostname(), base.Hostname()) || port(u) != port(base) || u.User != nil || u.Fragment != "" {
+		return nil, fmt.Errorf("invalid blob upload location for repository")
 	}
-	// Keep equivalent host spellings under the repository's credential scope.
-	u.Host = base.Host
+	if u.Scheme != base.Scheme && u.Scheme != "https" {
+		return nil, fmt.Errorf("invalid blob upload location scheme")
+	}
+	if u.Scheme == base.Scheme {
+		// Keep equivalent host spellings under the repository's credential scope.
+		u.Host = base.Host
+	}
 	return u, nil
 }
 
