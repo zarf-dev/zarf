@@ -263,6 +263,14 @@ func uploadOffset(raw string, size int64) (int64, error) {
 	return n + 1, nil
 }
 
+// blobUploadClient applies resumable-upload safeguards without changing the
+// repository's client for other requests. Redirects are disabled so writes
+// only use session URLs checked by uploadLocation. Custom client types must
+// enforce the same redirect and replay rules themselves.
+//
+// TODO(https://github.com/oras-project/oras-go/issues/1793): Remove this adapter
+// when ORAS can validate upload destinations and resume after an uncertain
+// write from the registry-reported offset without blindly replaying it.
 func blobUploadClient(client remote.Client) remote.Client {
 	if client == nil {
 		client = auth.DefaultClient
@@ -292,18 +300,23 @@ func blobUploadClient(client remote.Client) remote.Client {
 	}
 }
 
+// uploadTransport blocks rewind-based write retries in ORAS's retry transport.
+// It does not govern custom transports that replay requests independently.
 type uploadTransport struct{ http.RoundTripper }
 
 func (t uploadTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Method != http.MethodGet {
-		// Authentication can rewind after a challenge; the wire transport must
-		// not rewind after an ambiguous write failure.
+		// ORAS auth needs GetBody to resend after a 401. Clear it only on the
+		// transport's copy: after a timeout the registry may already have
+		// accepted the write, so recovery must check the session offset first.
 		req = req.Clone(req.Context())
 		req.GetBody = nil
 	}
 	return t.RoundTripper.RoundTrip(req)
 }
 
+// TODO(https://github.com/oras-project/oras-go/issues/1793): Remove uploadRequest
+// once Zarf delegates resumable upload requests to ORAS.
 func uploadRequest(ctx context.Context, client remote.Client, method string, location *url.URL, body []byte, offset int64) (int, http.Header, error) {
 	req, err := http.NewRequestWithContext(ctx, method, location.String(), bytes.NewReader(body))
 	if err != nil {
