@@ -116,14 +116,14 @@ func (o *OrasRemote) FetchBlobAt(ctx context.Context, desc ocispec.Descriptor, o
 	return &retryReader{ctx: ctx, cancel: cancel, repo: o.repo, desc: desc, policy: o.retryPolicy, body: body, offset: offset}, nil
 }
 
+// TODO(https://github.com/oras-project/oras-go/issues/1794): Replace openBlobAt
+// with ORAS's direct ranged fetch once available in Zarf's ORAS dependency.
+// Use the ORAS primitive for initial offset reads and read retries.
 func openBlobAt(ctx context.Context, repo *remote.Repository, desc ocispec.Descriptor, offset int64) (io.ReadCloser, error) {
 	if offset == 0 {
 		return repo.Blobs().Fetch(ctx, desc)
 	}
 
-	// TODO(https://github.com/oras-project/oras-go/issues/1794): Once Zarf depends
-	// on an ORAS release with direct ranged fetch, delegate the request and range
-	// validation to ORAS. Keep using that primitive for read retries.
 	ref := repo.Reference
 	scheme := "https"
 	if repo.PlainHTTP {
