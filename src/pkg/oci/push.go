@@ -15,10 +15,8 @@ import (
 // If tag is the remote's active selector, subsequent calls to [OrasRemote.FetchRoot]
 // resolve the new target.
 func (o *OrasRemote) Tag(ctx context.Context, desc ocispec.Descriptor, tag string) error {
-	if err := ocitransport.ValidateTag(tag); err != nil {
-		return err
-	}
-	if err := ocitransport.WrapRepository(o.repo).Tag(ctx, desc, tag); err != nil {
+	repository := Repository{transport: ocitransport.WrapRepository(o.repo)}
+	if err := repository.Tag(ctx, desc, tag); err != nil {
 		return err
 	}
 	if o.repo.Reference.Reference == tag {

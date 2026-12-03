@@ -18,12 +18,6 @@ import (
 	"oras.land/oras-go/v2/errdef"
 )
 
-// BlobSource provides the content identified by a descriptor.
-type BlobSource interface {
-	Fetch(context.Context, ocispec.Descriptor) (io.ReadCloser, error)
-	Exists(context.Context, ocispec.Descriptor) (bool, error)
-}
-
 // CopySelectedLayers copies the requested descendants of reference to target.
 func CopySelectedLayers(ctx context.Context, source oras.ReadOnlyTarget, reference string, target oras.Target, layers []ocispec.Descriptor, opts oras.CopyOptions) error {
 	digests := make(map[string]struct{}, len(layers))
@@ -65,14 +59,18 @@ func CopyBlob(ctx context.Context, source content.Fetcher, target content.Pusher
 }
 
 // PushGraph uploads the manifest and its dependencies without applying a tag.
-func (r *Repository) PushGraph(ctx context.Context, source BlobSource, root ocispec.Descriptor, concurrency int, log *slog.Logger, totalSize int64, report func(int64, int64)) error {
-	tracked := NewTrackedTarget(r.repo, totalSize, report)
-	tracked.StartReporting(ctx)
-	defer tracked.StopReporting()
+func (r *Repository) PushGraph(ctx context.Context, source content.ReadOnlyStorage, root ocispec.Descriptor, concurrency int, log *slog.Logger, totalSize int64, report func(int64, int64)) error {
+	var target content.Storage = r.repo
+	if report != nil {
+		tracked := NewTrackedTarget(r.repo, totalSize, report)
+		tracked.StartReporting(ctx)
+		defer tracked.StopReporting()
+		target = tracked
+	}
 
 	opts := DefaultCopyOptions(log)
 	opts.Concurrency = concurrency
-	return ClassifyError(oras.CopyGraph(ctx, source, tracked, root, opts.CopyGraphOptions))
+	return ClassifyError(oras.CopyGraph(ctx, source, target, root, opts.CopyGraphOptions))
 }
 
 // CopyByDigest transfers a resolved manifest and its dependencies to the destination.

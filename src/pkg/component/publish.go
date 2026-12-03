@@ -155,9 +155,10 @@ func PublishTo(ctx context.Context, componentPath string, destination oci.Refere
 	if err != nil {
 		return oci.Reference{}, fmt.Errorf("unable to create component artifact: %w", err)
 	}
-	remote, err := ocitransport.NewRepository(ctx, componentRef.Registry, componentRef.Repository, ocitransport.RepositoryOptions{
-		RemoteOptions: opts.RemoteOptions,
-		UserAgent:     "zarf/" + config.CLIVersion,
+	remote, err := oci.NewRepository(ctx, componentRef.Registry, componentRef.Repository, oci.RepositoryOptions{
+		AllowPlainHTTP:        opts.PlainHTTP,
+		InsecureSkipTLSVerify: opts.InsecureSkipTLSVerify,
+		UserAgent:             "zarf/" + config.CLIVersion,
 	})
 	if err != nil {
 		return oci.Reference{}, fmt.Errorf("unable to connect to component registry: %w", err)
@@ -185,7 +186,7 @@ func PublishTo(ctx context.Context, componentPath string, destination oci.Refere
 	return componentRef, nil
 }
 
-func pushComponentArtifact(ctx context.Context, store ocitransport.BlobSource, manifest ocispec.Descriptor, remote *ocitransport.Repository, componentRef oci.Reference, architecture string, totalSize int64, opts PublishOptions) (ocispec.Descriptor, error) {
+func pushComponentArtifact(ctx context.Context, store oci.ContentSource, manifest ocispec.Descriptor, remote *oci.Repository, componentRef oci.Reference, architecture string, totalSize int64, opts PublishOptions) (ocispec.Descriptor, error) {
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -193,11 +194,15 @@ func pushComponentArtifact(ctx context.Context, store ocitransport.BlobSource, m
 		opts.OCIConcurrency = zoci.DefaultConcurrency
 	}
 	destination := componentRef.String()
-	report := ocitransport.DefaultReport(l, "component publish in progress", destination)
+	uploadOptions := oci.PushGraphOptions{
+		Concurrency: opts.OCIConcurrency,
+		TotalBytes:  totalSize,
+		OnProgress:  ocitransport.DefaultReport(l, "component publish in progress", destination),
+	}
 	published := manifest
 	err := zoci.Retry(ctx, opts.Retries,
 		func() error {
-			existing, err := remote.ResolveDescriptor(ctx, componentRef.Tag)
+			existing, err := remote.Resolve(ctx, componentRef.Tag)
 			if err != nil && !errors.Is(err, oci.ErrNotFound) {
 				return err
 			}
@@ -208,11 +213,13 @@ func pushComponentArtifact(ctx context.Context, store ocitransport.BlobSource, m
 				return fmt.Errorf("cannot publish architecture-specific component: %s already contains an architecture-generic artifact", destination)
 			}
 			l.Info("pushing component to registry", "destination", destination, "size", utils.ByteFormat(float64(totalSize), 2))
-			if err := remote.PushGraph(ctx, store, manifest, opts.OCIConcurrency, l, totalSize, report); err != nil {
+			if err := remote.PushGraph(ctx, store, manifest, uploadOptions); err != nil {
 				return err
 			}
 			if architecture != "" {
-				published, err = remote.PushUpdatedIndex(ctx, componentRef.Tag, ocispec.Platform{Architecture: architecture}, manifest)
+				indexedManifest := manifest
+				indexedManifest.Platform = &ocispec.Platform{Architecture: architecture}
+				published, err = remote.PushUpdatedIndex(ctx, componentRef.Tag, indexedManifest)
 				return err
 			}
 			return nil
