@@ -250,7 +250,7 @@ func uploadLocation(base *url.URL, raw string) (*url.URL, error) {
 
 func validBlobUploadID(id string) bool {
 	// An ID is a single URL path segment, never a URL or an escaped path.
-	return id != "" && id != "." && id != ".." && url.PathEscape(id) == id && !strings.ContainsAny(id, "\\;")
+	return id != "" && id != "." && id != ".." && url.PathEscape(id) == id
 }
 
 func uploadOffset(raw string, size int64) (int64, error) {
