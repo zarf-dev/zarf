@@ -84,10 +84,14 @@ func ValidateReference(host, repository, tag, digest string) error {
 		}
 	}
 	if tag != "" {
-		ref.Reference = tag
-		return ClassifyError(ref.ValidateReferenceAsTag())
+		return ValidateTag(tag)
 	}
 	return nil
+}
+
+// ValidateTag checks that tag is a nonempty OCI tag.
+func ValidateTag(tag string) error {
+	return ClassifyError(registry.Reference{Reference: tag}.ValidateReferenceAsTag())
 }
 
 // SplitLegacySelector separates the single selector stored by an ORAS v2 reference.
