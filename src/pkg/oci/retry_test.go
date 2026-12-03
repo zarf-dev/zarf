@@ -166,8 +166,7 @@ func TestRetryIndependentReaders(t *testing.T) {
 		return &http.Response{StatusCode: status, ContentLength: int64(size), Header: http.Header{"Accept-Ranges": {"bytes"}}, Body: body, Request: r}, nil
 	})
 	remote, err := NewOrasRemote("registry.example.com/source", ocispec.Platform{},
-		WithCredentialProvider(anonymousCredentials), WithRetryPolicy(testRetryPolicy(1)),
-		func(o *OrasRemote) { o.progTransport.Base = transport })
+		WithRegistryClient(&http.Client{Transport: transport}), WithRetryPolicy(testRetryPolicy(1)))
 	require.NoError(t, err)
 	first, err := remote.Fetch(t.Context(), desc)
 	require.NoError(t, err)
@@ -181,6 +180,21 @@ func TestRetryIndependentReaders(t *testing.T) {
 		require.Equal(t, data, got)
 	}
 	require.Equal(t, []int{3, 6}, ranges)
+}
+
+func TestRegistryClientOwnsRequestRetries(t *testing.T) {
+	requests := 0
+	client := &http.Client{Transport: retryTestTransport(func(r *http.Request) (*http.Response, error) {
+		requests++
+		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Request: r}, nil
+	})}
+	remote, err := NewOrasRemote("registry.example.com/source", ocispec.Platform{},
+		WithRetryPolicy(testRetryPolicy(1)), WithRegistryClient(client))
+	require.NoError(t, err)
+	desc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, []byte("unavailable"))
+	_, err = remote.Fetch(t.Context(), desc)
+	require.ErrorContains(t, err, "503")
+	require.Equal(t, 1, requests)
 }
 
 func TestRetryNativeHTTPPolicy(t *testing.T) {

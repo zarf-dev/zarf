@@ -31,6 +31,7 @@ const (
 // OrasRemote is a wrapper around the Oras remote repository.
 type OrasRemote struct {
 	repo               *remote.Repository
+	registryClient     remote.Client
 	cache              content.Storage
 	credentialProvider credentials.Provider
 	root               *Manifest
@@ -57,6 +58,17 @@ func WithCredentialFunc(fn auth.CredentialFunc) Modifier {
 // If provider is nil, the Docker credential store is used instead.
 func WithCredentialProvider(provider credentials.Provider) Modifier {
 	return func(o *OrasRemote) { o.credentialProvider = provider }
+}
+
+// WithRegistryClient uses a caller-configured HTTP client for registry requests.
+// The client owns credentials, user agent, transport, and HTTP retries. It
+// takes precedence over [WithCredentialProvider], [WithUserAgent], and [WithTransport].
+// It cannot be combined with [WithRegistryTLS] or [WithInsecureSkipVerify].
+// A nil client uses Zarf's client configuration.
+func WithRegistryClient(client interface {
+	Do(*http.Request) (*http.Response, error)
+}) Modifier {
+	return func(o *OrasRemote) { o.registryClient = client }
 }
 
 // WithPlainHTTP sets the plain HTTP flag for the remote
@@ -143,6 +155,7 @@ func WithCacheDir(dir string) (Modifier, error) {
 
 // WithRetryPolicy configures HTTP retries and resumable blob reads.
 // Nil keeps default HTTP retries and disables read recovery.
+// With [WithRegistryClient], the policy only applies to read recovery.
 //
 // On policy-approved read failures, the returned reader automatically continues
 // after the bytes already returned to the caller. If recovery fails or retries
@@ -173,7 +186,8 @@ func PlatformForArch(arch string) ocispec.Platform {
 // NewOrasRemote returns an oras remote repository client and context for the given url.
 //
 // Registry credentials come from the Docker credential store by default.
-// Use [WithCredentialProvider] to provide a different credential source.
+// Use [WithCredentialProvider] to provide a different credential source or
+// [WithRegistryClient] to supply an HTTP client.
 func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
 	ref, err := registry.ParseReference(strings.TrimPrefix(url, helpers.OCIURLPrefix))
 	if err != nil {
@@ -230,11 +244,18 @@ func (o *OrasRemote) setRepository(ref registry.Reference) error {
 	o.root = nil
 
 	ref.Registry = ocitransport.RegistryHost(ref.Registry)
+	o.repo.Reference = ref
+	if o.registryClient != nil {
+		if o.registryTLS != nil || o.insecureSkipVerify != nil {
+			return errors.New("a custom registry client cannot be combined with registry TLS settings")
+		}
+		o.repo.Client = o.registryClient
+		return nil
+	}
 	client, ok := o.repo.Client.(*auth.Client)
 	if !ok {
 		return fmt.Errorf("repository client is not an auth client")
 	}
-	o.repo.Reference = ref
 
 	return ocitransport.ConfigureCredentials(client, o.credentialProvider, o.log)
 }

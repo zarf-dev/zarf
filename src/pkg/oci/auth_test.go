@@ -164,6 +164,27 @@ func TestNewOrasRemoteCredentialProviderUsesNormalizedRegistry(t *testing.T) {
 	require.Equal(t, Reference{Registry: "registry-1.docker.io", Repository: "credential-tests", Tag: "latest"}, remote.Reference())
 }
 
+func TestNewOrasRemoteUsesRegistryClientCredentials(t *testing.T) {
+	credential := credentials.Credential{Username: "registry-user", Password: "registry-password"}
+	server, descriptor := newCredentialTestRegistry(t, credential, false)
+	host := strings.TrimPrefix(server.URL, "http://")
+	writeCredentialTestDockerConfig(t, []byte("{invalid Docker configuration"))
+
+	client := &auth.Client{
+		Client: server.Client(),
+		Credential: auth.StaticCredential(host, auth.Credential{
+			Username: credential.Username,
+			Password: credential.Password,
+		}),
+		Cache: auth.NewCache(),
+	}
+	remote, err := NewOrasRemote(host+"/credential-tests:latest", ocispec.Platform{}, WithPlainHTTP(true), WithRegistryClient(client))
+	require.NoError(t, err)
+	resolved, err := remote.Resolve(t.Context(), "latest")
+	require.NoError(t, err)
+	require.Equal(t, descriptor, resolved)
+}
+
 func newCredentialTestRegistry(t *testing.T, credential credentials.Credential, anonymous bool) (*httptest.Server, ocispec.Descriptor) {
 	t.Helper()
 	manifest := []byte(`{"schemaVersion":2,"manifests":[]}`)
