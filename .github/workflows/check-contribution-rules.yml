@@ -1,0 +1,49 @@
+name: Check Contribution Rules
+
+on:
+  pull_request_target:
+    types: [opened, reopened, edited, synchronize, ready_for_review, milestoned]
+
+permissions: {}
+
+# Serialize PR checks so they cannot race to change a label.
+concurrency:
+  group: contribution-rules
+  cancel-in-progress: false
+
+jobs:
+  contribution-rules:
+    if: github.repository == 'zarf-dev/zarf' && github.event.pull_request.user.type != 'Bot'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      CONTRIBUTION_PROJECT_NUMBER: 1
+      CONTRIBUTION_PROJECT_TOKEN: ${{ secrets.CONTRIBUTION_PROJECT_TOKEN }}
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      # This job has write permissions and a project credential. Only load code
+      # from the default branch, including when a PR targets another branch.
+      - name: Checkout trusted contribution checker
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+
+      - name: Label contribution rule violations
+        uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+        with:
+          script: |
+            if (!process.env.CONTRIBUTION_PROJECT_TOKEN) {
+              throw new Error('Set the Actions secret CONTRIBUTION_PROJECT_TOKEN with organization Projects: read and repository Issues: read access');
+            }
+            const check = require('./.github/scripts/check-contribution-rules.cjs');
+            await check({
+              github,
+              projects: getOctokit(process.env.CONTRIBUTION_PROJECT_TOKEN),
+              context,
+              core,
+              projectNumber: process.env.CONTRIBUTION_PROJECT_NUMBER,
+            });
