@@ -104,7 +104,7 @@ func registryHost(repoRef string) (string, error) {
 func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureSkipTLSVerify bool) (registryConnection, error) {
 	l := logger.From(ctx)
 
-	client, err := ocitransport.NewDockerAuthClient(ctx, insecureSkipTLSVerify, registryListResponseHeaderTimeout, nil)
+	client, err := ocitransport.NewRegistryAuthClient(ctx, insecureSkipTLSVerify, registryListResponseHeaderTimeout, nil, nil)
 	if err != nil {
 		return registryConnection{}, err
 	}

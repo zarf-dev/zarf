@@ -17,11 +17,6 @@ import (
 	"oras.land/oras-go/v2/registry/remote/credentials"
 )
 
-// NewDockerAuthClient creates a client with Docker credentials and a shared token cache.
-func NewDockerAuthClient(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}) (*auth.Client, error) {
-	return NewRegistryAuthClient(ctx, insecureSkipTLSVerify, responseHeaderTimeout, preAuthHosts, nil)
-}
-
 // NewRegistryAuthClient creates a client that shares a token cache across registry
 // requests. A nil provider uses Docker credentials.
 func NewRegistryAuthClient(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}, provider ocicredentials.Provider) (*auth.Client, error) {

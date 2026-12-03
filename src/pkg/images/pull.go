@@ -153,7 +153,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			uniqueHosts[ref.Host()] = struct{}{}
 		}
 	}
-	client, err := ocitransport.NewDockerAuthClient(ctx, opts.InsecureSkipTLSVerify, opts.ResponseHeaderTimeout, uniqueHosts)
+	client, err := ocitransport.NewRegistryAuthClient(ctx, opts.InsecureSkipTLSVerify, opts.ResponseHeaderTimeout, uniqueHosts, nil)
 	if err != nil {
 		return nil, err
 	}

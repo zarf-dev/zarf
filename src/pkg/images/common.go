@@ -127,7 +127,7 @@ func addNameAnnotationsToDesc(desc ocispec.Descriptor, ref string) ocispec.Descr
 //
 // Deprecated: Use the image and registry operations that configure authentication internally.
 func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}) (_ *auth.Client, err error) {
-	return ocitransport.NewDockerAuthClient(ctx, insecureSkipTLSVerify, responseHeaderTimeout, preAuthHosts)
+	return ocitransport.NewRegistryAuthClient(ctx, insecureSkipTLSVerify, responseHeaderTimeout, preAuthHosts, nil)
 }
 
 // unwrapRetryTransport returns rt's underlying RoundTripper if rt is an oras-go
