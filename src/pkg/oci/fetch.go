@@ -21,6 +21,12 @@ type Fetcher interface {
 	Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error)
 }
 
+// Resolve returns the manifest or index descriptor at reference without selecting
+// a platform. A missing reference returns an error matching [ErrNotFound].
+func (o *OrasRemote) Resolve(ctx context.Context, reference string) (ocispec.Descriptor, error) {
+	return ocitransport.WrapRepository(o.repo).ResolveDescriptor(ctx, reference)
+}
+
 // ResolveRoot returns the root descriptor for the remote repository.
 // If an artifact exists without a matching platform, the error matches [ErrPlatformNotFound].
 func (o *OrasRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error) {
@@ -71,6 +77,22 @@ func (o *OrasRemote) src() oras.ReadOnlyTarget {
 func (o *OrasRemote) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
 	reader, err := o.src().Fetch(ctx, desc)
 	return reader, ocitransport.ClassifyError(err)
+}
+
+// Exists checks whether the content identified by desc is present in the registry.
+func (o *OrasRemote) Exists(ctx context.Context, desc ocispec.Descriptor) (bool, error) {
+	return o.repo.Exists(ctx, desc)
+}
+
+// Predecessors returns descriptors for manifests that directly reference desc in the registry.
+func (o *OrasRemote) Predecessors(ctx context.Context, desc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+	return o.repo.Predecessors(ctx, desc)
+}
+
+// Referrers calls fn for each page of manifests in the registry that directly
+// reference desc. An empty artifactType matches all artifact types.
+func (o *OrasRemote) Referrers(ctx context.Context, desc ocispec.Descriptor, artifactType string, fn func([]ocispec.Descriptor) error) error {
+	return o.repo.Referrers(ctx, desc, artifactType, fn)
 }
 
 // FetchLayer fetches (and digest-verifies) the layer with the given descriptor.
