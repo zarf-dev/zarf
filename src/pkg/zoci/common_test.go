@@ -74,7 +74,7 @@ func TestNewRemoteTransportNegotiation(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			require.Equal(t, tt.expectHTTP, remote.Repo().PlainHTTP) //nolint:staticcheck // Check the public legacy repository's negotiated scheme.
+			require.Equal(t, tt.expectHTTP, remote.Repo().PlainHTTP)
 		})
 	}
 }
@@ -101,7 +101,7 @@ func TestNewRemoteUsesCustomTransportForNegotiation(t *testing.T) {
 			},
 		})
 		require.NoError(t, err)
-		require.False(t, remote.Repo().PlainHTTP) //nolint:staticcheck // Check the public legacy repository's negotiated scheme.
+		require.False(t, remote.Repo().PlainHTTP)
 	})
 
 	t.Run("insecure TLS option", func(t *testing.T) {
@@ -118,7 +118,7 @@ func TestNewRemoteUsesCustomTransportForNegotiation(t *testing.T) {
 			},
 		})
 		require.NoError(t, err)
-		require.False(t, remote.Repo().PlainHTTP) //nolint:staticcheck // Check the public legacy repository's negotiated scheme.
+		require.False(t, remote.Repo().PlainHTTP)
 	})
 }
 

@@ -16,6 +16,7 @@ import (
 
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/internal/packager/requirements"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/lint"
@@ -81,7 +82,7 @@ func TestRemoteComponentConfigRejectsPlatformVariantMismatch(t *testing.T) {
 	_, err = oras.Copy(ctx, store, manifest.Digest.String(), repo, ref.Reference, oras.DefaultCopyOptions)
 	require.NoError(t, err)
 
-	_, err = (remoteReferenceCache{}).load(ctx, "oci://"+ref.String(), "arm64", zoci.RemoteClientOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
+	_, err = (remoteReferenceCache{}).load(ctx, "oci://"+ref.String(), "arm64", zoci.PackageRemoteOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
 	require.ErrorContains(t, err, "variant architecture does not match its OCI platform")
 }
 
@@ -114,7 +115,7 @@ func TestRemoteComponentConfigRejectsOnCreateActions(t *testing.T) {
 	_, err = oras.Copy(ctx, store, manifest.Digest.String(), repo, ref.Reference, oras.DefaultCopyOptions)
 	require.NoError(t, err)
 
-	_, err = (remoteReferenceCache{}).load(ctx, "oci://"+ref.String(), "amd64", zoci.RemoteClientOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
+	_, err = (remoteReferenceCache{}).load(ctx, "oci://"+ref.String(), "amd64", zoci.PackageRemoteOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
 	require.ErrorContains(t, err, "unsupported onCreate actions")
 }
 
@@ -389,7 +390,7 @@ func TestRemoteComponentConfigRejectsUnsafeResourceMountPaths(t *testing.T) {
 
 			ctx := testutil.TestContext(t)
 			ref := publishRemoteComponent(ctx, t, tt.name, tt.mountPath)
-			_, err := (remoteReferenceCache{}).load(ctx, "oci://"+ref.String(), "amd64", zoci.RemoteClientOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
+			_, err := (remoteReferenceCache{}).load(ctx, "oci://"+ref.String(), "amd64", zoci.PackageRemoteOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
 			require.ErrorContains(t, err, "invalid resource layer")
 		})
 	}
@@ -408,16 +409,16 @@ func TestRemoteImportResolutionPinsReferencesForOneInvocation(t *testing.T) {
 	imports := v1beta1.ComponentImport{Remote: []v1beta1.ComponentImportRemote{{URL: "oci://" + ref.String()}}}
 	cache := remoteReferenceCache{}
 
-	first, err := selectImportVariant(ctx, imports, t.TempDir(), "amd64", "", nil, zoci.RemoteClientOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}}, cache)
+	first, err := selectImportVariant(ctx, imports, t.TempDir(), "amd64", "", nil, zoci.PackageRemoteOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}}, cache)
 	require.NoError(t, err)
 
 	publishRemoteComponentToReference(ctx, t, ref, "resources/0/second.txt")
-	second, err := selectImportVariant(ctx, imports, t.TempDir(), "amd64", "", nil, zoci.RemoteClientOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}}, cache)
+	second, err := selectImportVariant(ctx, imports, t.TempDir(), "amd64", "", nil, zoci.PackageRemoteOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}}, cache)
 	require.NoError(t, err)
 	for _, imported := range []loadedComponentConfig{first, second} {
 		require.Len(t, imported.resources, 1)
 		resource := imported.resources[0]
-		contents, err := resource.remote.FetchLayer(ctx, resource.descriptor)
+		contents, err := ocitransport.ReadContent(ctx, resource.remote, resource.descriptor)
 		require.NoError(t, err)
 		require.Equal(t, "resources/0/first.txt", string(contents))
 	}
@@ -440,7 +441,7 @@ components:
 	require.NoError(t, os.WriteFile(filepath.Join(dir, layout.ZarfYAML), writePackage, 0o600))
 
 	pkg := loadV1Beta1Package(t, dir)
-	resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
+	resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
 	require.NoError(t, err)
 	require.Len(t, resolution.pkg.Components, 1)
 	require.Equal(t, []v1beta1.ComponentAction{{Cmd: "echo remote"}}, resolution.pkg.Components[0].Actions.OnDeploy.Before)
@@ -473,7 +474,7 @@ func TestResolveImportsV1Beta1(t *testing.T) {
 		dir := filepath.Join("testdata", "import-v1beta1", "single")
 		pkg := loadV1Beta1Package(t, dir)
 
-		resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		require.NoError(t, err)
 
 		require.Len(t, resolution.pkg.Components, 1)
@@ -500,7 +501,7 @@ func TestResolveImportsV1Beta1(t *testing.T) {
 		dir := filepath.Join("testdata", "import-v1beta1", "mixed")
 		pkg := loadV1Beta1Package(t, dir)
 
-		resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		require.NoError(t, err)
 
 		require.Len(t, resolution.pkg.Components, 3)
@@ -518,7 +519,7 @@ func TestResolveImportsV1Beta1(t *testing.T) {
 		dir := filepath.Join("testdata", "import-v1beta1", "nested")
 		pkg := loadV1Beta1Package(t, dir)
 
-		resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		require.NoError(t, err)
 
 		require.Len(t, resolution.pkg.Components, 1)
@@ -547,7 +548,7 @@ func TestResolveImportsV1Beta1(t *testing.T) {
 		dir := filepath.Join("testdata", "import-v1beta1", "cycle")
 		pkg := loadV1Beta1Package(t, dir)
 
-		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		require.ErrorContains(t, err, "cycle")
 	})
 
@@ -556,7 +557,7 @@ func TestResolveImportsV1Beta1(t *testing.T) {
 		dir := filepath.Join("testdata", "import-v1beta1", "variants")
 		pkg := loadV1Beta1Package(t, dir)
 
-		resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "apache", false, zoci.RemoteClientOptions{})
+		resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "apache", false, zoci.PackageRemoteOptions{})
 		require.NoError(t, err)
 
 		require.Len(t, resolution.pkg.Components, 1)
@@ -568,7 +569,7 @@ func TestResolveImportsV1Beta1(t *testing.T) {
 		dir := filepath.Join("testdata", "import-v1beta1", "variants")
 		pkg := loadV1Beta1Package(t, dir)
 
-		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		require.ErrorContains(t, err, "no imported component")
 	})
 
@@ -577,7 +578,7 @@ func TestResolveImportsV1Beta1(t *testing.T) {
 		dir := filepath.Join("testdata", "import-v1beta1", "single-incompatible")
 		pkg := loadV1Beta1Package(t, dir)
 
-		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "nginx", false, zoci.RemoteClientOptions{})
+		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "nginx", false, zoci.PackageRemoteOptions{})
 		require.ErrorContains(t, err, "no imported component")
 	})
 
@@ -586,7 +587,7 @@ func TestResolveImportsV1Beta1(t *testing.T) {
 		dir := filepath.Join("testdata", "import-v1beta1", "merge")
 		pkg := loadV1Beta1Package(t, dir)
 
-		resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		resolution, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		require.NoError(t, err)
 
 		comp := resolution.pkg.Components[0]
@@ -655,7 +656,7 @@ components:
         - path: does-not-exist.yaml
 `)
 		pkg := loadV1Beta1Package(t, dir)
-		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		require.ErrorContains(t, err, "does-not-exist.yaml")
 	})
 
@@ -674,7 +675,7 @@ components:
         - path: child
 `)
 		pkg := loadV1Beta1Package(t, dir)
-		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		require.Error(t, err)
 	})
 
@@ -697,7 +698,7 @@ components:
         - path: child.yaml
 `)
 		pkg := loadV1Beta1Package(t, dir)
-		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		require.ErrorContains(t, err, "kind")
 	})
 
@@ -722,7 +723,7 @@ components:
         - path: child.yaml
 `)
 		pkg := loadV1Beta1Package(t, dir)
-		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		requireLintErr(t, err, filepath.Join(dir, "child.yaml"))
 	})
 
@@ -748,7 +749,7 @@ components:
         - path: child.yaml
 `)
 		pkg := loadV1Beta1Package(t, dir)
-		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		requireLintErr(t, err, filepath.Join(dir, "child.yaml"))
 	})
 
@@ -779,7 +780,7 @@ components:
         - path: b.yaml
 `)
 		pkg := loadV1Beta1Package(t, dir)
-		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.RemoteClientOptions{})
+		_, err := resolveImportsV1Beta1(ctx, pkg, mustPackagePath(t, dir), "amd64", "", false, zoci.PackageRemoteOptions{})
 		require.ErrorContains(t, err, "multiple")
 	})
 }

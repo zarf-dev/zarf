@@ -142,7 +142,7 @@ func v1alpha1Resolution(ctx context.Context, pkg v1alpha1.ZarfPackage, pkgPath l
 		return resolution{}, err
 	}
 	var importedSchemas []string
-	pkg, importedSchemas, err = resolveImports(ctx, pkg, pkgPath.ManifestFile, pkg.Metadata.Architecture, opts.Flavor, nil, opts.SkipVersionCheck, zoci.RemoteClientOptions{
+	pkg, importedSchemas, err = resolveImports(ctx, pkg, pkgPath.ManifestFile, pkg.Metadata.Architecture, opts.Flavor, nil, opts.SkipVersionCheck, zoci.PackageRemoteOptions{
 		CachePath:     opts.CachePath,
 		RemoteOptions: opts.RemoteOptions,
 	})
@@ -186,7 +186,7 @@ func v1beta1Resolution(ctx context.Context, pkg v1beta1.Package, pkgPath layout.
 		return resolution{}, err
 	}
 
-	imported, err := resolveImportsV1Beta1(ctx, pkg, pkgPath, pkg.Metadata.Architecture, opts.Flavor, opts.SkipVersionCheck, zoci.RemoteClientOptions{
+	imported, err := resolveImportsV1Beta1(ctx, pkg, pkgPath, pkg.Metadata.Architecture, opts.Flavor, opts.SkipVersionCheck, zoci.PackageRemoteOptions{
 		CachePath:     cachePath,
 		RemoteOptions: opts.RemoteOptions,
 	})

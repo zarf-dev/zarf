@@ -4,6 +4,7 @@
 package ocitransport
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -18,28 +19,13 @@ import (
 	"oras.land/oras-go/v2/errdef"
 )
 
-// CopySelectedLayers copies the requested descendants of reference to target.
-func CopySelectedLayers(ctx context.Context, source oras.ReadOnlyTarget, reference string, target oras.Target, layers []ocispec.Descriptor, opts oras.CopyOptions) error {
-	digests := make(map[string]struct{}, len(layers))
-	for _, layer := range layers {
-		if layer.Digest != "" {
-			digests[layer.Digest.Encoded()] = struct{}{}
-		}
+// PushManifestByDigest uploads manifest or index bytes without applying a tag.
+func (r *Repository) PushManifestByDigest(ctx context.Context, mediaType string, data []byte) (ocispec.Descriptor, error) {
+	desc := content.NewDescriptorFromBytes(mediaType, data)
+	if err := r.repo.Push(ctx, desc, bytes.NewReader(data)); err != nil {
+		return ocispec.Descriptor{}, ClassifyError(err)
 	}
-	preCopy := opts.PreCopy
-	opts.PreCopy = func(ctx context.Context, desc ocispec.Descriptor) error {
-		if preCopy != nil {
-			if err := preCopy(ctx, desc); err != nil {
-				return err
-			}
-		}
-		if _, selected := digests[desc.Digest.Encoded()]; selected {
-			return nil
-		}
-		return oras.SkipNode
-	}
-	_, err := oras.Copy(ctx, source, reference, target, reference, opts)
-	return ClassifyError(err)
+	return desc, nil
 }
 
 // CopyBlob streams a blob into a content store that verifies the descriptor.
@@ -68,6 +54,11 @@ func (r *Repository) PushGraph(ctx context.Context, source content.ReadOnlyStora
 		target = tracked
 	}
 
+	return CopyGraph(ctx, source, target, root, concurrency, log)
+}
+
+// CopyGraph transfers a complete graph rooted at an OCI descriptor.
+func CopyGraph(ctx context.Context, source content.ReadOnlyStorage, target content.Storage, root ocispec.Descriptor, concurrency int, log *slog.Logger) error {
 	opts := DefaultCopyOptions(log)
 	opts.Concurrency = concurrency
 	return ClassifyError(oras.CopyGraph(ctx, source, target, root, opts.CopyGraphOptions))

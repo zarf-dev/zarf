@@ -16,6 +16,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // Remote continues to embed the legacy client for existing SDK callers.
@@ -23,6 +24,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
+	ocistore "oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
@@ -109,13 +111,17 @@ type RemoteClientOptions struct {
 	RegistryTLS *pki.GeneratedPKI
 }
 
-// Remote is a wrapper around the Oras remote repository with zarf specific functions
+// Remote is an OCI endpoint for Zarf packages backed by the legacy registry client.
+//
+// Deprecated: Use [PackageRemote].
 type Remote struct {
 	*oci.OrasRemote
 }
 
 // NewRemote returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
+//
+// Deprecated: Use [NewPackageRemote].
 func NewRemote(ctx context.Context, url string, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
 	modifiers := []oci.Modifier{
 		oci.WithLogger(logger.From(ctx)),
@@ -123,12 +129,12 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 		oci.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
 		oci.WithRegistryTLS(options.RegistryTLS),
 	}
-	provider := options.CredentialProvider
-	if provider == nil {
-		provider = ocitransport.AdaptCredentialFunc(options.CredentialFunc)
+	credential := options.CredentialFunc
+	if options.CredentialProvider != nil {
+		credential = ocitransport.ORASCredentialFunc(options.CredentialProvider)
 	}
-	if provider != nil {
-		modifiers = append(modifiers, oci.WithCredentialProvider(provider))
+	if credential != nil {
+		modifiers = append(modifiers, oci.WithCredentialFunc(credential))
 	}
 	if options.Transport != nil {
 		modifiers = append(modifiers, oci.WithTransport(options.Transport))
@@ -154,11 +160,12 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 		if options.Transport != nil {
 			probeOptions.Transport = transportForProbe(options.Transport, options.InsecureSkipTLSVerify)
 		}
-		plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, orasRemote.Reference().Registry, probeOptions)
+		plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, orasRemote.Repo().Reference.Registry, probeOptions)
 		if err != nil {
 			return nil, fmt.Errorf("could not resolve registry transport: %w", err)
 		}
-		oci.WithPlainHTTP(plainHTTP)(orasRemote)
+		modifier := oci.WithPlainHTTP(plainHTTP)
+		modifier(orasRemote)
 	}
 
 	return &Remote{orasRemote}, nil
@@ -181,8 +188,14 @@ func transportForProbe(transport *http.Transport, insecureSkipTLSVerify bool) *h
 }
 
 // GetOCICacheModifier configures an OCI blob cache within the Zarf cache directory.
+//
+// Deprecated: Use [PackageRemoteOptions.CachePath].
 func GetOCICacheModifier(cachePath string) (oci.Modifier, error) {
-	return oci.WithCacheDir(filepath.Join(cachePath, ImageCacheDirectory))
+	store, err := ocistore.NewStorage(filepath.Join(cachePath, ImageCacheDirectory))
+	if err != nil {
+		return nil, err
+	}
+	return oci.WithCache(store), nil
 }
 
 // PlatformForSkeleton sets the target architecture for the remote to skeleton
@@ -190,7 +203,7 @@ func GetOCICacheModifier(cachePath string) (oci.Modifier, error) {
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 func PlatformForSkeleton() ocispec.Platform {
 	return ocispec.Platform{
-		OS:           oci.MultiOS,
+		OS:           ocipackage.MultiOS,
 		Architecture: v1alpha1.SkeletonArch,
 	}
 }

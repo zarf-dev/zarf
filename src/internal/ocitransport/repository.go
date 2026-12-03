@@ -15,12 +15,14 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci/cache"
 	"github.com/zarf-dev/zarf/src/pkg/oci/v2/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
+	ocistore "oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
@@ -29,7 +31,8 @@ import (
 
 // Repository is a registry repository. Operations take artifact selectors separately.
 type Repository struct {
-	repo *remote.Repository
+	repo  *remote.Repository
+	cache oras.ReadOnlyTarget
 }
 
 // RepositoryOptions configures transport and authentication to a registry.
@@ -38,6 +41,8 @@ type RepositoryOptions struct {
 	RegistryTLS        *pki.GeneratedPKI
 	UserAgent          string
 	CredentialProvider credentials.Provider
+	Transport          *http.Transport
+	CacheDir           string
 }
 
 // NewRepository opens a repository with the configured credentials.
@@ -54,6 +59,13 @@ func NewRepository(ctx context.Context, host, name string, options RepositoryOpt
 	if err != nil {
 		return nil, err
 	}
+	var probeTransport http.RoundTripper
+	if options.Transport != nil {
+		base := options.Transport.Clone()
+		SetInsecureSkipVerify(base, options.InsecureSkipTLSVerify)
+		transport.Base = base
+		probeTransport = base
+	}
 	client.SetUserAgent(options.UserAgent)
 	if err := ConfigureCredentials(client, options.CredentialProvider, logger.From(ctx)); err != nil {
 		return nil, err
@@ -67,12 +79,21 @@ func NewRepository(ctx context.Context, host, name string, options RepositoryOpt
 	case options.PlainHTTP:
 		repo.PlainHTTP, err = ocischeme.From(ctx).UsePlainHTTP(ctx, host, ocischeme.ProbeOptions{
 			InsecureSkipTLSVerify: options.InsecureSkipTLSVerify,
+			Transport:             probeTransport,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("could not resolve registry transport: %w", err)
 		}
 	}
-	return &Repository{repo: repo}, nil
+	result := &Repository{repo: repo}
+	if options.CacheDir != "" {
+		store, err := ocistore.NewStorage(options.CacheDir)
+		if err != nil {
+			return nil, err
+		}
+		result.cache = cache.New(repo, store)
+	}
+	return result, nil
 }
 
 // WrapRepository uses the repository already configured by a legacy OCI client.
@@ -137,17 +158,18 @@ func (r *Repository) ResolveDescriptor(ctx context.Context, selector string) (oc
 // Resolve selects the manifest for platform if the selector resolves to an index.
 func (r *Repository) Resolve(ctx context.Context, selector string, platform *ocispec.Platform) (ocispec.Descriptor, error) {
 	desc, err := r.ResolveDescriptor(ctx, selector)
-	if err == nil && desc.MediaType != ocispec.MediaTypeImageIndex {
+	if err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	const dockerManifestList = "application/vnd.docker.distribution.manifest.list.v2+json"
+	if desc.MediaType != ocispec.MediaTypeImageIndex && desc.MediaType != dockerManifestList {
 		return desc, nil
 	}
 	if platform == nil {
-		if err != nil {
-			return r.ResolveDescriptor(ctx, selector)
-		}
 		return ocispec.Descriptor{}, fmt.Errorf("%q resolved to an image index, but no target platform was specified", selector)
 	}
 
-	desc, err = oras.Resolve(ctx, platformResolveTarget{r.repo}, selector, oras.ResolveOptions{TargetPlatform: platform})
+	desc, err = oras.Resolve(ctx, platformResolveTarget{r.repo}, desc.Digest.String(), oras.ResolveOptions{TargetPlatform: platform})
 	if errors.Is(err, errdef.ErrNotFound) && !errors.Is(err, ErrNotFound) {
 		// Repository misses are already classified by the target. ORAS uses its
 		// own not-found error when platform selection fails.
@@ -173,8 +195,18 @@ func (t platformResolveTarget) FetchReference(ctx context.Context, selector stri
 
 // Fetch opens the content identified by desc.
 func (r *Repository) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
-	reader, err := r.repo.Fetch(ctx, desc)
+	source := r.cache
+	if source == nil {
+		source = r.repo
+	}
+	reader, err := source.Fetch(ctx, desc)
 	return reader, ClassifyError(err)
+}
+
+// Exists checks for content in the remote repository.
+func (r *Repository) Exists(ctx context.Context, desc ocispec.Descriptor) (bool, error) {
+	exists, err := r.repo.Exists(ctx, desc)
+	return exists, ClassifyError(err)
 }
 
 // FetchManifest fetches and verifies manifest or index bytes by selector.

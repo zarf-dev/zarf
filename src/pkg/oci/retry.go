@@ -12,7 +12,6 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/retry"
 )
@@ -84,7 +83,6 @@ func (r *retryReader) Read(p []byte) (int, error) {
 		}
 		if r.err != nil {
 			if err := r.resume(); err != nil {
-				err = ocitransport.ClassifyError(err)
 				r.err, r.done = err, true
 				return 0, err
 			}

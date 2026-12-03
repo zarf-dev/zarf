@@ -98,7 +98,7 @@ func LoadPackage(ctx context.Context, source string, opts LoadOptions) (_ *layou
 			LayerSelection:       opts.LayerSelection,
 			OCIConcurrency:       opts.OCIConcurrency,
 			Connected:            opts.Connected,
-			RemoteClientOptions: zoci.RemoteClientOptions{
+			PackageRemoteOptions: zoci.PackageRemoteOptions{
 				CachePath:     opts.CachePath,
 				RemoteOptions: opts.RemoteOptions,
 				RegistryTLS:   opts.RegistryTLS,

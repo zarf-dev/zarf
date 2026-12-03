@@ -6,14 +6,12 @@ package zoci
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // Package copy shares manifest decoding with the legacy package reader.
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 )
 
 // CopyOptions controls retries and concurrency when copying a package.
@@ -31,7 +29,7 @@ type CopyOptions struct {
 func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOptions) error {
 	source := packageRemoteFromLegacy(src)
 	destination := packageRemoteFromLegacy(dst)
-	srcRoot, err := source.ResolveRoot(ctx)
+	srcRoot, err := src.ResolveRoot(ctx)
 	if err != nil {
 		return err
 	}
@@ -39,28 +37,28 @@ func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOpti
 	if tag == "" {
 		tag = source.ref.Selector()
 	}
-	return destination.copyFrom(ctx, source, srcRoot, tag, nil, CopyOptions{
+	return destination.copyFrom(ctx, source, srcRoot, tag, CopyOptions{
 		Retries:        opts.Retries,
 		OCIConcurrency: opts.OCIConcurrency,
-	})
+	}, dst.UpdateIndex)
 }
 
 // CopyFrom copies the source package to the destination's explicit tag.
 // A configured destination OS or architecture must match the package platform.
 func (r *PackageRemote) CopyFrom(ctx context.Context, src *PackageRemote, opts CopyOptions) error {
 	if r.ref.Tag == "" || r.ref.Digest != "" {
-		return fmt.Errorf("copy destination must specify a tag without a digest: %w", ociv2.ErrInvalidReference)
+		return fmt.Errorf("copy destination must specify a tag without a digest: %w", oci.ErrInvalidReference)
 	}
 
 	srcRoot, err := src.ResolveRoot(ctx)
 	if err != nil {
 		return err
 	}
-	manifest, err := oci.FetchAndUnmarshal[oci.Manifest](ctx, src.repository, json.Unmarshal, srcRoot)
+	manifest, err := src.FetchManifest(ctx, srcRoot)
 	if err != nil {
 		return fmt.Errorf("reading source package manifest: %w", err)
 	}
-	pkg, err := FetchPackageDefinition(ctx, &manifest, src.repository)
+	pkg, err := FetchPackageDefinition(ctx, manifest, src.repository)
 	if err != nil {
 		return fmt.Errorf("reading source package definition: %w", err)
 	}
@@ -77,10 +75,12 @@ func (r *PackageRemote) CopyFrom(ctx context.Context, src *PackageRemote, opts C
 		return fmt.Errorf("copy destination platform %s/%s does not match source package platform %s/%s",
 			r.platform.OS, r.platform.Architecture, platform.OS, platform.Architecture)
 	}
-	return r.copyFrom(ctx, src, srcRoot, r.ref.Tag, &platform, opts)
+	return r.copyFrom(ctx, src, srcRoot, r.ref.Tag, opts, func(ctx context.Context, tag string, desc ocispec.Descriptor) error {
+		return ocipackage.UpdateIndex(ctx, r.repository, tag, &platform, desc)
+	})
 }
 
-func (r *PackageRemote) copyFrom(ctx context.Context, src *PackageRemote, srcRoot ocispec.Descriptor, tag string, platform *ocispec.Platform, opts CopyOptions) error {
+func (r *PackageRemote) copyFrom(ctx context.Context, src *PackageRemote, srcRoot ocispec.Descriptor, tag string, opts CopyOptions, updateIndex func(context.Context, string, ocispec.Descriptor) error) error {
 	if opts.OCIConcurrency <= 0 {
 		opts.OCIConcurrency = DefaultConcurrency
 	}
@@ -92,7 +92,7 @@ func (r *PackageRemote) copyFrom(ctx context.Context, src *PackageRemote, srcRoo
 		if err != nil {
 			return err
 		}
-		return r.updateIndex(ctx, tag, platform, publishedDesc)
+		return updateIndex(ctx, tag, publishedDesc)
 	})
 	if err != nil {
 		return fmt.Errorf("copy failed after retries: %w", err)

@@ -22,9 +22,9 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry/remote"
+	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
@@ -32,19 +32,17 @@ func TestRetryReader(t *testing.T) {
 	data := []byte("each interrupted read advances its own cursor")
 	desc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, data)
 	for _, tt := range []struct {
-		name         string
-		retries      int
-		retryable    retry.Predicate
-		maxConns     int
-		disabled     bool
-		noRanges     bool
-		withdraw     bool
-		corrupt      bool
-		reopenStatus int
-		rangeStatus  int
-		wantErr      string
-		wantErrIs    error
-		wantRanges   []int
+		name        string
+		retries     int
+		retryable   retry.Predicate
+		maxConns    int
+		disabled    bool
+		noRanges    bool
+		withdraw    bool
+		corrupt     bool
+		rangeStatus int
+		wantErr     string
+		wantRanges  []int
 	}{
 		{name: "repeated interruptions", retries: 2, wantRanges: []int{3, 7}},
 		{name: "resumes without a spare connection", retries: 2, maxConns: 1, wantRanges: []int{3, 7}},
@@ -53,7 +51,6 @@ func TestRetryReader(t *testing.T) {
 		{name: "budget is not reset by progress", retries: 1, wantErr: "unexpected EOF", wantRanges: []int{3}},
 		{name: "no range support", retries: 2, noRanges: true, wantErr: "unexpected EOF"},
 		{name: "withdrawn range support", retries: 2, withdraw: true, wantErr: "unsupported"},
-		{name: "blob disappears before recovery", retries: 2, reopenStatus: http.StatusNotFound, wantErrIs: ociv2.ErrNotFound},
 		{name: "rejected range is terminal", retries: 2, rangeStatus: http.StatusForbidden, wantErr: "403", wantRanges: []int{3}},
 		{
 			name:    "failed HTTP recovery is not retried by the reader",
@@ -97,9 +94,6 @@ func TestRetryReader(t *testing.T) {
 					w.Header().Set("Content-Length", strconv.Itoa(len(data)))
 					if fullGets.Add(1) == 1 {
 						end = 3
-					} else if tt.reopenStatus != 0 {
-						w.WriteHeader(tt.reopenStatus)
-						return
 					}
 				}
 				payload := bytes.Clone(data[start:end])
@@ -123,19 +117,16 @@ func TestRetryReader(t *testing.T) {
 				policy = nil
 			}
 			remote, err := NewOrasRemote(strings.TrimPrefix(server.URL, "http://")+"/source", ocispec.Platform{},
-				WithPlainHTTP(true), WithCredentialProvider(anonymousCredentials), WithRetryPolicy(policy),
+				WithPlainHTTP(true), WithCredentialFunc(auth.StaticCredential("", auth.EmptyCredential)), WithRetryPolicy(policy),
 				WithTransport(&http.Transport{MaxConnsPerHost: tt.maxConns}))
 			require.NoError(t, err)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
 			_, err = content.FetchAll(ctx, remote, desc)
-			switch {
-			case tt.wantErrIs != nil:
-				require.ErrorIs(t, err, tt.wantErrIs)
-			case tt.wantErr != "":
-				require.ErrorContains(t, err, tt.wantErr)
-			default:
+			if tt.wantErr == "" {
 				require.NoError(t, err)
+			} else {
+				require.ErrorContains(t, err, tt.wantErr)
 			}
 			mu.Lock()
 			defer mu.Unlock()
@@ -167,7 +158,8 @@ func TestRetryIndependentReaders(t *testing.T) {
 		return &http.Response{StatusCode: status, ContentLength: int64(size), Header: http.Header{"Accept-Ranges": {"bytes"}}, Body: body, Request: r}, nil
 	})
 	remote, err := NewOrasRemote("registry.example.com/source", ocispec.Platform{},
-		WithRegistryClient(&http.Client{Transport: transport}), WithRetryPolicy(testRetryPolicy(1)))
+		WithCredentialFunc(auth.StaticCredential("", auth.EmptyCredential)), WithRetryPolicy(testRetryPolicy(1)),
+		func(o *OrasRemote) { o.progTransport.Base = transport })
 	require.NoError(t, err)
 	first, err := remote.Fetch(t.Context(), desc)
 	require.NoError(t, err)
@@ -181,21 +173,6 @@ func TestRetryIndependentReaders(t *testing.T) {
 		require.Equal(t, data, got)
 	}
 	require.Equal(t, []int{3, 6}, ranges)
-}
-
-func TestRegistryClientOwnsRequestRetries(t *testing.T) {
-	requests := 0
-	client := &http.Client{Transport: retryTestTransport(func(r *http.Request) (*http.Response, error) {
-		requests++
-		return &http.Response{StatusCode: http.StatusServiceUnavailable, Body: http.NoBody, Request: r}, nil
-	})}
-	remote, err := NewOrasRemote("registry.example.com/source", ocispec.Platform{},
-		WithRetryPolicy(testRetryPolicy(1)), WithRegistryClient(client))
-	require.NoError(t, err)
-	desc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, []byte("unavailable"))
-	_, err = remote.Fetch(t.Context(), desc)
-	require.ErrorContains(t, err, "503")
-	require.Equal(t, 1, requests)
 }
 
 func TestRetryNativeHTTPPolicy(t *testing.T) {
@@ -213,7 +190,7 @@ func TestRetryNativeHTTPPolicy(t *testing.T) {
 		policy := testRetryPolicy(1)
 		policy.Backoff, policy.MaxWait = retry.DefaultBackoff, time.Minute
 		remote, err := NewOrasRemote("registry.example.com/source", ocispec.Platform{},
-			WithCredentialProvider(anonymousCredentials), WithRetryPolicy(policy),
+			WithCredentialFunc(auth.StaticCredential("", auth.EmptyCredential)), WithRetryPolicy(policy),
 			func(o *OrasRemote) { o.progTransport.Base = transport })
 		require.NoError(t, err)
 		start := time.Now()
@@ -279,7 +256,7 @@ func TestRetryStreamingSinglePUT(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	src, err := NewOrasRemote(strings.TrimPrefix(source.URL, "http://")+"/source", ocispec.Platform{},
-		WithPlainHTTP(true), WithCredentialProvider(anonymousCredentials), WithRetryPolicy(testRetryPolicy(1)))
+		WithPlainHTTP(true), WithCredentialFunc(auth.StaticCredential("", auth.EmptyCredential)), WithRetryPolicy(testRetryPolicy(1)))
 	require.NoError(t, err)
 	dst, err := remote.NewRepository(strings.TrimPrefix(destination.URL, "http://") + "/destination")
 	require.NoError(t, err)
@@ -319,7 +296,7 @@ func TestRetryCancellation(t *testing.T) {
 				policy.MaxWait = time.Hour
 			}
 			remote, err := NewOrasRemote(strings.TrimPrefix(server.URL, "http://")+"/source", ocispec.Platform{},
-				WithPlainHTTP(true), WithCredentialProvider(anonymousCredentials), WithRetryPolicy(policy))
+				WithPlainHTTP(true), WithCredentialFunc(auth.StaticCredential("", auth.EmptyCredential)), WithRetryPolicy(policy))
 			require.NoError(t, err)
 			reader, err := remote.Fetch(ctx, content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, make([]byte, 20)))
 			require.NoError(t, err)

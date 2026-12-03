@@ -35,6 +35,7 @@ func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst re
 // returns the full registry reference.
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
+// FIXME: probably need alternative function here as well
 func PublishSkeleton(ctx context.Context, path string, dst registry.Reference, opts PublishSkeletonOptions) (registry.Reference, error) {
 	ref, err := publishSkeleton(ctx, path, referenceFromORAS(dst), opts)
 	return referenceToORAS(ref), err

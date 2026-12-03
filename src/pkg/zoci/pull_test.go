@@ -262,6 +262,45 @@ func TestAssembleLayers(t *testing.T) {
 	require.Contains(t, digests, pkg.image.layer.Digest.String(), "image layer blob present")
 }
 
+func TestPackageRemotePullsSelectedLayersAfterTagChanges(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	host := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+	ref := oci.Reference{Registry: host, Repository: "packages", Tag: "release"}
+	repo := testutil.NewRepo(t, ref.String())
+	config := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeEmptyJSON, []byte("{}"))
+	data := []byte("shared layer content")
+	first := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeImageLayer, data)
+	second := first
+	first.Annotations = map[string]string{ocispec.AnnotationTitle: "first.txt"}
+	second.Annotations = map[string]string{ocispec.AnnotationTitle: "docs/second.txt"}
+	excluded := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeImageLayer, []byte("excluded"))
+	excluded.Annotations = map[string]string{ocispec.AnnotationTitle: "excluded.txt"}
+	manifest := testutil.PushManifest(ctx, t, repo, config, []ocispec.Descriptor{first, second, excluded})
+	require.NoError(t, repo.Tag(ctx, manifest, ref.Tag))
+
+	remote, err := zoci.NewPackageRemote(ctx, ref, ocipackage.PlatformForArch("amd64"), zoci.PackageRemoteOptions{
+		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
+	})
+	require.NoError(t, err)
+	root, err := remote.ResolveRoot(ctx)
+	require.NoError(t, err)
+	resolved, err := remote.FetchManifest(ctx, root)
+	require.NoError(t, err)
+	require.Len(t, resolved.Layers, 3)
+
+	newManifest := testutil.PushManifest(ctx, t, repo, config, []ocispec.Descriptor{excluded})
+	require.NoError(t, repo.Tag(ctx, newManifest, ref.Tag))
+	dir := t.TempDir()
+	_, err = remote.PullPackage(ctx, dir, 2, resolved.Layers[:2]...)
+	require.NoError(t, err)
+	for _, name := range []string{"first.txt", "docs/second.txt"} {
+		actual, err := os.ReadFile(filepath.Join(dir, name))
+		require.NoError(t, err)
+		require.Equal(t, data, actual)
+	}
+	require.NoFileExists(t, filepath.Join(dir, "excluded.txt"))
+}
+
 func TestAllPublishedLayersArePulled(t *testing.T) {
 	ctx := testutil.TestContext(t)
 

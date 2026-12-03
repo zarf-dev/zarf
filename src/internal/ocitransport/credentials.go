@@ -30,7 +30,7 @@ func NewRegistryAuthClient(ctx context.Context, insecureSkipTLSVerify bool, resp
 		credential = credentials.Credential(store)
 		authConfigured = store.IsAuthConfigured()
 	} else {
-		credential = providerCredentialFunc(provider)
+		credential = ORASCredentialFunc(provider)
 	}
 	transport, err := NewRegistryTransport(insecureSkipTLSVerify, responseHeaderTimeout)
 	if err != nil {
@@ -66,7 +66,7 @@ func NewRegistryAuthClient(ctx context.Context, insecureSkipTLSVerify bool, resp
 // ConfigureCredentials installs the provider or the default Docker store.
 func ConfigureCredentials(client *auth.Client, provider ocicredentials.Provider, log *slog.Logger) error {
 	if provider != nil {
-		client.Credential = providerCredentialFunc(provider)
+		client.Credential = ORASCredentialFunc(provider)
 		return nil
 	}
 	store, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
@@ -80,26 +80,11 @@ func ConfigureCredentials(client *auth.Client, provider ocicredentials.Provider,
 	return nil
 }
 
-func providerCredentialFunc(provider ocicredentials.Provider) auth.CredentialFunc {
+// ORASCredentialFunc adapts a credential provider for legacy registry clients.
+func ORASCredentialFunc(provider ocicredentials.Provider) auth.CredentialFunc {
 	return func(ctx context.Context, host string) (auth.Credential, error) {
 		cred, err := provider(ctx, host)
 		return auth.Credential{
-			Username:     cred.Username,
-			Password:     cred.Password,
-			RefreshToken: cred.RefreshToken,
-			AccessToken:  cred.AccessToken,
-		}, err
-	}
-}
-
-// AdaptCredentialFunc converts a legacy ORAS credential callback into a provider.
-func AdaptCredentialFunc(fn auth.CredentialFunc) ocicredentials.Provider {
-	if fn == nil {
-		return nil
-	}
-	return func(ctx context.Context, host string) (ocicredentials.Credential, error) {
-		cred, err := fn(ctx, host)
-		return ocicredentials.Credential{
 			Username:     cred.Username,
 			Password:     cred.Password,
 			RefreshToken: cred.RefreshToken,

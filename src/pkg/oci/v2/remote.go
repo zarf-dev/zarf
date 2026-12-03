@@ -5,8 +5,9 @@ package oci
 
 import (
 	"context"
-	"errors"
+	"encoding/json"
 	"io"
+	"net/http"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
@@ -35,6 +36,11 @@ type RemoteOptions struct {
 	CredentialProvider credentials.Provider
 	// UserAgent sets the User-Agent sent with registry requests.
 	UserAgent string
+	// Transport supplies HTTP transport settings such as a proxy. Zarf clones it
+	// and applies the TLS verification option to the clone.
+	Transport *http.Transport
+	// CacheDir stores fetched content by digest. An empty path disables caching.
+	CacheDir string
 }
 
 // NewRemote configures a client for a registry host and repository name.
@@ -48,6 +54,8 @@ func NewRemote(ctx context.Context, registry, name string, opts RemoteOptions) (
 		RegistryTLS:        opts.RegistryTLS,
 		CredentialProvider: opts.CredentialProvider,
 		UserAgent:          opts.UserAgent,
+		Transport:          opts.Transport,
+		CacheDir:           opts.CacheDir,
 	})
 	if err != nil {
 		return nil, err
@@ -61,16 +69,52 @@ func (r *Remote) Resolve(ctx context.Context, selector string) (ocispec.Descript
 	return r.transport.ResolveDescriptor(ctx, selector)
 }
 
+// ResolvePlatform selects a manifest from the index at selector. A selector that
+// directly identifies a manifest returns that manifest. An index without a
+// match returns an error matching [ErrPlatformNotFound].
+func (r *Remote) ResolvePlatform(ctx context.Context, selector string, platform ocispec.Platform) (ocispec.Descriptor, error) {
+	return r.transport.Resolve(ctx, selector, &platform)
+}
+
 // FetchManifest returns the digest-verified bytes of a manifest or index at a
 // tag or digest. A missing reference returns an error matching [ErrNotFound].
 func (r *Remote) FetchManifest(ctx context.Context, selector string) ([]byte, error) {
 	return r.transport.FetchManifest(ctx, selector)
 }
 
+// Fetcher opens OCI content by descriptor.
+type Fetcher interface {
+	Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error)
+}
+
+// Fetch opens content by descriptor. Reading to EOF verifies its size and
+// digest. The caller must close the reader.
+func (r *Remote) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
+	return r.transport.FetchVerified(ctx, desc)
+}
+
+// Exists reports whether the remote repository contains the described content.
+func (r *Remote) Exists(ctx context.Context, desc ocispec.Descriptor) (bool, error) {
+	return r.transport.Exists(ctx, desc)
+}
+
 // ContentSource provides OCI content for an upload. Its methods may be called concurrently.
 type ContentSource interface {
-	Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error)
+	Fetcher
 	Exists(ctx context.Context, desc ocispec.Descriptor) (bool, error)
+}
+
+// ContentTarget stores content by descriptor. Its methods may be called concurrently.
+type ContentTarget interface {
+	ContentSource
+	Push(ctx context.Context, desc ocispec.Descriptor, body io.Reader) error
+}
+
+// PullGraph copies root and its dependencies to target. An existing descriptor
+// in target is assumed to have all its dependencies. A nonpositive concurrency
+// uses the default.
+func (r *Remote) PullGraph(ctx context.Context, target ContentTarget, root ocispec.Descriptor, concurrency int) error {
+	return ocitransport.CopyGraph(ctx, r, target, root, concurrency, logger.From(ctx))
 }
 
 // PushGraphOptions configures an upload with [Remote.PushGraph].
@@ -89,23 +133,15 @@ func (r *Remote) PushGraph(ctx context.Context, source ContentSource, root ocisp
 	return r.transport.PushGraph(ctx, source, root, opts.Concurrency, logger.From(ctx), opts.TotalBytes, opts.OnProgress)
 }
 
-// PushUpdatedIndex uploads an OCI image index by digest and returns its descriptor.
-// It uses baseTag to read the existing index and starts a new one if the tag is
-// missing. It returns an error if the tag points to another media type or the
-// index fails verification.
-// It replaces the first entry with the same architecture as manifest.Platform,
-// or appends manifest if there is no match. The manifest must already exist in
-// this repository and have a platform with a nonempty architecture.
-//
-// Use [Remote.Tag] when the new index is ready to publish under a tag.
-func (r *Remote) PushUpdatedIndex(ctx context.Context, baseTag string, manifest ocispec.Descriptor) (ocispec.Descriptor, error) {
-	if err := ocitransport.ValidateTag(baseTag); err != nil {
+// PushIndex uploads an OCI image index by digest and returns its descriptor.
+// Its referenced manifests must already exist in this repository. Use
+// [Remote.Tag] when the index is ready to publish under a tag.
+func (r *Remote) PushIndex(ctx context.Context, index ocispec.Index) (ocispec.Descriptor, error) {
+	data, err := json.Marshal(index)
+	if err != nil {
 		return ocispec.Descriptor{}, err
 	}
-	if manifest.Platform == nil || manifest.Platform.Architecture == "" {
-		return ocispec.Descriptor{}, errors.New("manifest platform architecture is required")
-	}
-	return r.transport.PushUpdatedIndex(ctx, baseTag, *manifest.Platform, manifest)
+	return r.transport.PushManifestByDigest(ctx, ocispec.MediaTypeImageIndex, data)
 }
 
 // Tag applies tag to an existing manifest or index in this repository.

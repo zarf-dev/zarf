@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/mholt/archives"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	pkgvalidate "github.com/zarf-dev/zarf/src/internal/packager/requirements"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
@@ -37,7 +38,7 @@ func getComponentToImportName(component v1alpha1.ZarfComponent) string {
 	return component.Name
 }
 
-func resolveImports(ctx context.Context, pkg v1alpha1.ZarfPackage, packagePath, arch, flavor string, importStack []string, skipVersionCheck bool, remoteOptions zoci.RemoteClientOptions) (v1alpha1.ZarfPackage, []string, error) {
+func resolveImports(ctx context.Context, pkg v1alpha1.ZarfPackage, packagePath, arch, flavor string, importStack []string, skipVersionCheck bool, remoteOptions zoci.PackageRemoteOptions) (v1alpha1.ZarfPackage, []string, error) {
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -117,22 +118,17 @@ func resolveImports(ctx context.Context, pkg v1alpha1.ZarfPackage, packagePath, 
 				return v1alpha1.ZarfPackage{}, nil, err
 			}
 		} else if component.Import.URL != "" {
-			remote, err := zoci.NewRemote(ctx, component.Import.URL, zoci.PlatformForSkeleton(), remoteOptions)
+			remote, err := openSkeletonRemote(ctx, component.Import.URL, remoteOptions)
 			if err != nil {
 				return v1alpha1.ZarfPackage{}, nil, err
 			}
-			_, err = remote.ResolveRoot(ctx)
+			fetchedPkg, err := remote.FetchPackageDefinition(ctx)
 			if err != nil {
 				if errors.Is(err, oci.ErrPlatformNotFound) {
 					return v1alpha1.ZarfPackage{}, nil, fmt.Errorf("package at %s exists but has not been published as a skeleton: %w", component.Import.URL, err)
 				}
 				return v1alpha1.ZarfPackage{}, nil, err
 			}
-			fetchedPkg, err := remote.FetchZarfYAML(ctx)
-			if err != nil {
-				return v1alpha1.ZarfPackage{}, nil, err
-			}
-
 			if len(fetchedPkg.Values.Files) > 0 || fetchedPkg.Values.Schema != "" {
 				return v1alpha1.ZarfPackage{}, nil, fmt.Errorf("imported skeleton %s declares values which are not yet supported", component.Import.URL)
 			}
@@ -280,7 +276,15 @@ func compatibleComponent(c v1alpha1.ZarfComponent, arch, flavor string) bool {
 }
 
 // TODO (phillebaba): Refactor package structure so that pullOCI can be used instead.
-func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, packagePath string, remoteOptions zoci.RemoteClientOptions) (string, error) {
+func openSkeletonRemote(ctx context.Context, url string, options zoci.PackageRemoteOptions) (*zoci.PackageRemote, error) {
+	ref, err := oci.ParseReference(url)
+	if err != nil {
+		return nil, err
+	}
+	return zoci.NewPackageRemote(ctx, ref, zoci.PlatformForSkeleton(), options)
+}
+
+func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, packagePath string, remoteOptions zoci.PackageRemoteOptions) (string, error) {
 	if component.Import.URL == "" {
 		return component.Import.Path, nil
 	}
@@ -297,11 +301,11 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 
 	// This fetch caches the extracted skeleton directly.
 	remoteOptions.CachePath = ""
-	remote, err := zoci.NewRemote(ctx, component.Import.URL, zoci.PlatformForSkeleton(), remoteOptions)
+	remote, err := openSkeletonRemote(ctx, component.Import.URL, remoteOptions)
 	if err != nil {
 		return "", err
 	}
-	_, err = remote.ResolveRoot(ctx)
+	root, err := remote.ResolveRoot(ctx)
 	if err != nil {
 		switch {
 		case errors.Is(err, oci.ErrPlatformNotFound):
@@ -312,11 +316,11 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 			return "", err
 		}
 	}
-	manifest, err := remote.FetchRoot(ctx)
+	manifest, err := remote.FetchManifest(ctx, root)
 	if err != nil {
 		return "", err
 	}
-	componentDesc := manifest.Locate(filepath.Join(layout.ComponentsDir, fmt.Sprintf("%s.tar", name)))
+	componentDesc := ocipackage.LocateLayer(manifest, filepath.Join(layout.ComponentsDir, fmt.Sprintf("%s.tar", name)))
 	var tarball, dir string
 	// If the descriptor for the component tarball was not found then all resources in the component are remote
 	// In this case, we represent the component with an empty directory

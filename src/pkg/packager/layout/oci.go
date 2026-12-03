@@ -297,12 +297,23 @@ func (p *PackageLayout) Fetch(_ context.Context, target ocispec.Descriptor) (io.
 	return nil, ocitransport.MissingContent()
 }
 
-// Manifest returns the package's computed OCI manifest for use in zoci functions
+// Manifest returns the package's computed OCI manifest for legacy SDK callers.
+//
+// Deprecated: Use [PackageLayout.OCIManifest].
 func (p *PackageLayout) Manifest() (*oci.Manifest, error) {
+	manifest, err := p.OCIManifest()
+	if err != nil {
+		return nil, err
+	}
+	return &oci.Manifest{Manifest: *manifest}, nil
+}
+
+// OCIManifest returns the package's computed OCI manifest.
+func (p *PackageLayout) OCIManifest() (*ocispec.Manifest, error) {
 	if p.cache == nil {
 		return nil, errors.New("package OCI manifest has not been computed")
 	}
-	var m oci.Manifest
+	var m ocispec.Manifest
 	if err := json.Unmarshal(p.cache.manifestJSON, &m); err != nil {
 		return nil, fmt.Errorf("parsing computed manifest: %w", err)
 	}

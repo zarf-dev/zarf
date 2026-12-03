@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/opencontainers/go-digest"
+	"github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
@@ -219,7 +220,7 @@ func pushComponentArtifact(ctx context.Context, store oci.ContentSource, manifes
 			if architecture != "" {
 				indexedManifest := manifest
 				indexedManifest.Platform = &ocispec.Platform{Architecture: architecture}
-				published, err = remote.PushUpdatedIndex(ctx, componentRef.Tag, indexedManifest)
+				published, err = pushComponentIndex(ctx, remote, existing, indexedManifest)
 				return err
 			}
 			return nil
@@ -231,6 +232,28 @@ func pushComponentArtifact(ctx context.Context, store oci.ContentSource, manifes
 
 	l.Info("completed component publish", "destination", destination, "duration", time.Since(start).Round(100*time.Millisecond))
 	return published, nil
+}
+
+func pushComponentIndex(ctx context.Context, remote *oci.Remote, previous, manifest ocispec.Descriptor) (ocispec.Descriptor, error) {
+	index := ocispec.Index{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ocispec.MediaTypeImageIndex,
+	}
+	if previous.Digest != "" {
+		var err error
+		index, err = ocitransport.FetchJSON[ocispec.Index](ctx, remote, previous)
+		if err != nil {
+			return ocispec.Descriptor{}, fmt.Errorf("reading existing component index: %w", err)
+		}
+	}
+	for i, entry := range index.Manifests {
+		if entry.Platform != nil && entry.Platform.Architecture == manifest.Platform.Architecture {
+			index.Manifests[i] = manifest
+			return remote.PushIndex(ctx, index)
+		}
+	}
+	index.Manifests = append(index.Manifests, manifest)
+	return remote.PushIndex(ctx, index)
 }
 
 // stageComponentResources includes local component resources while leaving remote resources to

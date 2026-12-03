@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 
 	"github.com/zarf-dev/zarf/src/api"
@@ -175,7 +176,7 @@ func materializeResources(ctx context.Context, packageRoot string, remoteResourc
 		if err := os.MkdirAll(filepath.Dir(destination), helpers.ReadWriteExecuteUser); err != nil {
 			return nil, err
 		}
-		contents, err := resource.remote.FetchLayer(ctx, resource.descriptor)
+		contents, err := ocitransport.ReadContent(ctx, resource.remote, resource.descriptor)
 		if err != nil {
 			return nil, err
 		}

@@ -16,6 +16,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
@@ -69,7 +70,11 @@ func PackageDigest(ctx context.Context, source string, opts PackageDigestOptions
 
 	case "oci":
 		platform := ocipackage.PlatformForArch(helpers.ResolveArch(opts.Architecture))
-		remote, err := zoci.NewRemote(ctx, source, platform, zoci.RemoteClientOptions{
+		ref, err := oci.ParseReference(source)
+		if err != nil {
+			return "", fmt.Errorf("invalid OCI package source: %w", err)
+		}
+		remote, err := zoci.NewPackageRemote(ctx, ref, platform, zoci.PackageRemoteOptions{
 			RemoteOptions: opts.RemoteOptions,
 			RegistryTLS:   opts.RegistryTLS,
 		})

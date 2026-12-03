@@ -31,44 +31,39 @@ func TestRemotePublishesIndex(t *testing.T) {
 	remote, err := oci.NewRemote(ctx, host, "components", oci.RemoteOptions{AllowPlainHTTP: true})
 	require.NoError(t, err)
 
-	amd64 := pushManifest(ctx, t, remote, "first", ocispec.Platform{Architecture: "amd64", Variant: "v1"})
-	index, err := remote.PushUpdatedIndex(ctx, "release", amd64)
+	linux := pushManifest(ctx, t, remote, "linux", ocispec.Platform{OS: "linux", Architecture: "amd64"})
+	windows := pushManifest(ctx, t, remote, "windows", ocispec.Platform{OS: "windows", Architecture: "amd64"})
+	index, err := remote.PushIndex(ctx, ocispec.Index{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		MediaType: ocispec.MediaTypeImageIndex,
+		Manifests: []ocispec.Descriptor{linux, windows},
+	})
 	require.NoError(t, err)
 	require.Equal(t, ocispec.MediaTypeImageIndex, index.MediaType)
-	requireIndex(ctx, t, remote, index, amd64)
+	requireIndex(ctx, t, remote, index, linux, windows)
 	_, err = remote.Resolve(ctx, "release")
 	require.ErrorIs(t, err, oci.ErrNotFound)
-	require.NoError(t, remote.Tag(ctx, index, "release"))
-
-	arm64 := pushManifest(ctx, t, remote, "arm64", ocispec.Platform{Architecture: "arm64"})
-	updated, err := remote.PushUpdatedIndex(ctx, "release", arm64)
-	require.NoError(t, err)
-	requireIndex(ctx, t, remote, updated, amd64, arm64)
-	previous, err := remote.Resolve(ctx, "release")
-	require.NoError(t, err)
-	require.Equal(t, index, previous)
-	require.NoError(t, remote.Tag(ctx, updated, "release"))
-
-	amd64Replacement := pushManifest(ctx, t, remote, "replacement", ocispec.Platform{Architecture: "amd64", Variant: "v2"})
-	index, err = remote.PushUpdatedIndex(ctx, "release", amd64Replacement)
-	require.NoError(t, err)
-	requireIndex(ctx, t, remote, index, amd64Replacement, arm64)
 	require.NoError(t, remote.Tag(ctx, index, "release"))
 	resolved, err := remote.Resolve(ctx, "release")
 	require.NoError(t, err)
 	require.Equal(t, index, resolved)
 
-	require.NoError(t, remote.Tag(ctx, amd64Replacement, "single"))
-	_, err = remote.PushUpdatedIndex(ctx, "single", arm64)
-	require.ErrorContains(t, err, "not an image index")
+	selected, err := remote.ResolvePlatform(ctx, "release", *windows.Platform)
+	require.NoError(t, err)
+	require.Equal(t, windows, selected)
+	_, err = remote.ResolvePlatform(ctx, "release", ocispec.Platform{OS: "linux", Architecture: "arm64"})
+	require.ErrorIs(t, err, oci.ErrPlatformNotFound)
+	_, err = remote.ResolvePlatform(ctx, "missing", *linux.Platform)
+	require.ErrorIs(t, err, oci.ErrNotFound)
+	require.NotErrorIs(t, err, oci.ErrPlatformNotFound)
 	for _, tag := range []string{"", index.Digest.String()} {
-		_, err := remote.PushUpdatedIndex(ctx, tag, arm64)
-		require.ErrorIs(t, err, oci.ErrInvalidReference)
 		require.ErrorIs(t, remote.Tag(ctx, index, tag), oci.ErrInvalidReference)
 	}
-	arm64.Platform = nil
-	_, err = remote.PushUpdatedIndex(ctx, "release", arm64)
-	require.ErrorContains(t, err, "platform architecture is required")
+	local := repositoryContent{}
+	require.NoError(t, remote.PullGraph(ctx, local, index, 1))
+	require.Equal(t, index.Digest, digest.FromBytes(local[index.Digest]))
+	require.Equal(t, []byte("linux"), local[digest.FromString("linux")])
+	require.Equal(t, []byte("windows"), local[digest.FromString("windows")])
 }
 
 func TestRemoteFetchManifestRejectsMismatchedContent(t *testing.T) {
@@ -86,6 +81,16 @@ func TestRemoteFetchManifestRejectsMismatchedContent(t *testing.T) {
 	require.NoError(t, err)
 	_, err = remote.FetchManifest(t.Context(), "release")
 	require.ErrorContains(t, err, "mismatched digest")
+
+	reader, err := remote.Fetch(t.Context(), ocispec.Descriptor{
+		MediaType: ocispec.MediaTypeImageIndex,
+		Digest:    expected,
+		Size:      int64(len(`{"schemaVersion":2,"manifests":[]}`)),
+	})
+	require.NoError(t, err)
+	_, err = io.ReadAll(reader)
+	require.ErrorContains(t, err, "mismatched digest")
+	require.NoError(t, reader.Close())
 }
 
 func pushManifest(ctx context.Context, t *testing.T, remote *oci.Remote, contents string, platform ocispec.Platform) ocispec.Descriptor {
@@ -151,4 +156,13 @@ func (s repositoryContent) Fetch(_ context.Context, desc ocispec.Descriptor) (io
 func (s repositoryContent) Exists(_ context.Context, desc ocispec.Descriptor) (bool, error) {
 	_, ok := s[desc.Digest]
 	return ok, nil
+}
+
+func (s repositoryContent) Push(_ context.Context, desc ocispec.Descriptor, body io.Reader) error {
+	data, err := io.ReadAll(body)
+	if err != nil {
+		return err
+	}
+	s[desc.Digest] = data
+	return nil
 }

@@ -10,6 +10,7 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -20,11 +21,17 @@ import (
 //
 // Deprecated: Use [NewPackageRemote] and [PackageRemote.PushPackage].
 func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (ocispec.Descriptor, error) {
-	return packageRemoteFromLegacy(r).PushPackage(ctx, pkgLayout, opts)
+	return packageRemoteFromLegacy(r).pushPackage(ctx, pkgLayout, opts, r.UpdateIndex)
 }
 
 // PushPackage publishes a Zarf package to the remote's selected tag.
 func (r *PackageRemote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (ocispec.Descriptor, error) {
+	return r.pushPackage(ctx, pkgLayout, opts, func(ctx context.Context, tag string, desc ocispec.Descriptor) error {
+		return ocipackage.UpdateIndex(ctx, r.repository, tag, &r.platform, desc)
+	})
+}
+
+func (r *PackageRemote) pushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions, updateIndex func(context.Context, string, ocispec.Descriptor) error) (ocispec.Descriptor, error) {
 	l := logger.From(ctx)
 
 	start := time.Now()
@@ -56,7 +63,7 @@ func (r *PackageRemote) PushPackage(ctx context.Context, pkgLayout *layout.Packa
 			return err
 		}
 
-		return r.updateIndex(ctx, r.ref.Selector(), &r.platform, manifestDesc)
+		return updateIndex(ctx, r.ref.Selector(), manifestDesc)
 	})
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("publish failed: %w", err)
