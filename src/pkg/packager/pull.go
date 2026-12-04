@@ -26,7 +26,8 @@ import (
 
 	"github.com/mholt/archives"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
@@ -118,7 +119,7 @@ type pullOCIOptions struct {
 	OCIConcurrency    int
 	VerifyBlobOptions *signing.VerifyBlobOptions
 	Connected         bool
-	zoci.RemoteClientOptions
+	zoci.RemoteClientOptionsV2
 	layout.VerificationStrategy
 }
 
@@ -127,8 +128,12 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 		opts.Source = fmt.Sprintf("%s@sha256:%s", opts.Source, opts.Shasum)
 	}
 
-	platform := oci.PlatformForArch(opts.Architecture)
-	remote, err := zoci.NewRemote(ctx, opts.Source, platform, opts.RemoteClientOptions)
+	platform := ociv2.PlatformForArch(opts.Architecture)
+	ref, err := ociref.Parse(opts.Source)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse OCI reference %q: %w", opts.Source, err)
+	}
+	remote, err := zoci.NewRemoteV2(ctx, ref, platform, opts.RemoteClientOptionsV2)
 	if err != nil {
 		return nil, err
 	}

@@ -1,0 +1,220 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021-Present The Zarf Authors
+
+package ociv2
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"log/slog"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/registry"
+	"github.com/zarf-dev/zarf/src/internal/format"
+)
+
+// Report defines a function to log progress
+type Report func(bytesRead, totalBytes int64)
+
+// WithCopyProgress runs a copy operation with a target that reports transfer progress.
+// Reporting stops before it returns. A nil report uses the target directly.
+func WithCopyProgress(ctx context.Context, target oras.Target, totalBytes int64, report Report, run func(oras.Target) error) error {
+	if report == nil {
+		return run(target)
+	}
+	tracked := NewTrackedTarget(target, totalBytes, report)
+	tracked.StartReporting(ctx)
+	defer tracked.StopReporting()
+	return run(tracked.CopyTarget())
+}
+
+// DefaultReport returns a default report function
+func DefaultReport(l *slog.Logger, msg string, name string) Report {
+	return func(bytesRead, totalBytes int64) {
+		if totalBytes <= 0 {
+			l.Warn("total bytes is a non-positive integer, can't report progress")
+			return
+		}
+		percentComplete := float64(bytesRead) / float64(totalBytes) * 100
+		remaining := float64(totalBytes) - float64(bytesRead)
+		l.Info(msg, "name", name, "complete", fmt.Sprintf("%.1f%%", percentComplete), "remaining", format.ByteFormat(remaining, 2))
+	}
+}
+
+// trackedReader wraps an io.Reader to track bytes read incrementally
+type trackedReader struct {
+	reader    io.Reader
+	bytesRead *atomic.Int64
+}
+
+// Read wraps the io.Reader interface to collect bytes read
+func (pr *trackedReader) Read(p []byte) (int, error) {
+	n, err := pr.reader.Read(p)
+	if n > 0 {
+		pr.bytesRead.Add(int64(n))
+	}
+	return n, err
+}
+
+// trackedWriterToReader wraps an io.Reader that implements io.WriterTo.
+type trackedWriterToReader struct {
+	*trackedReader
+	writerTo io.WriterTo
+}
+
+const defaultProgressInterval = 5 * time.Second
+
+// WriteTo wraps the io.WriteTo interface to collect bytes read
+func (pwr *trackedWriterToReader) WriteTo(w io.Writer) (int64, error) {
+	written, err := pwr.writerTo.WriteTo(w)
+	if written > 0 {
+		pwr.bytesRead.Add(written)
+	}
+	return written, err
+}
+
+// StartReporting starts the reporting goroutine
+func (tt *Tracker) StartReporting(ctx context.Context) {
+	tt.wg.Add(1)
+	go func() {
+		defer tt.wg.Done()
+		ticker := time.NewTicker(tt.reportInterval)
+		defer ticker.Stop()
+
+		for {
+			select {
+			case <-ticker.C:
+				tt.reporter(tt.bytesRead.Load(), tt.totalBytes)
+			case <-tt.stopReports:
+				return
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+}
+
+// StopReporting stops the reporting goroutine.
+func (tt *Tracker) StopReporting() {
+	tt.stopOnce.Do(func() {
+		if tt.stopReports != nil {
+			close(tt.stopReports)
+		}
+	})
+	tt.wg.Wait()
+}
+
+// Tracker reports progress against totalBytes as bytesRead gets updated
+type Tracker struct {
+	reporter       Report
+	reportInterval time.Duration
+	bytesRead      *atomic.Int64
+	totalBytes     int64
+
+	stopReports chan struct{}
+	stopOnce    sync.Once
+	wg          sync.WaitGroup
+}
+
+// TrackedTarget wraps an oras.Target to track progress
+type TrackedTarget struct {
+	oras.Target
+	*Tracker
+}
+
+// NewTrackedTarget creates a new TrackedTarget
+func NewTrackedTarget(target oras.Target, totalBytes int64, reporter Report) *TrackedTarget {
+	tracker := &Tracker{
+		reporter:       reporter,
+		reportInterval: defaultProgressInterval,
+		bytesRead:      &atomic.Int64{},
+		totalBytes:     totalBytes,
+		stopReports:    make(chan struct{}),
+	}
+	return &TrackedTarget{
+		Target:  target,
+		Tracker: tracker,
+	}
+}
+
+// CopyTarget returns a progress-tracked target for oras.Copy, preserving direct
+// reference uploads and blob mounts when the underlying target supports them.
+func (tt *TrackedTarget) CopyTarget() oras.Target {
+	pusher, canPushReference := tt.Target.(registry.ReferencePusher)
+	mounter, canMount := tt.Target.(registry.Mounter)
+	if canPushReference {
+		target := &trackedReferenceTarget{TrackedTarget: tt, pusher: pusher}
+		if canMount {
+			return &struct {
+				*trackedReferenceTarget
+				trackedMounter
+			}{target, trackedMounter{tt, mounter}}
+		}
+		return target
+	}
+	if canMount {
+		return &struct {
+			*TrackedTarget
+			trackedMounter
+		}{tt, trackedMounter{tt, mounter}}
+	}
+	return tt
+}
+
+// Push wraps the target push method with an appropriate tracked reader.
+func (tt *TrackedTarget) Push(ctx context.Context, desc ocispec.Descriptor, content io.Reader) error {
+	return tt.Target.Push(ctx, desc, tt.trackReader(content))
+}
+
+type trackedReferenceTarget struct {
+	*TrackedTarget
+	pusher registry.ReferencePusher
+}
+
+func (tt *trackedReferenceTarget) PushReference(ctx context.Context, desc ocispec.Descriptor, content io.Reader, reference string) error {
+	return tt.pusher.PushReference(ctx, desc, tt.trackReader(content), reference)
+}
+
+type trackedMounter struct {
+	target  *TrackedTarget
+	mounter registry.Mounter
+}
+
+func (t trackedMounter) Mount(ctx context.Context, desc ocispec.Descriptor, fromRepo string, getContent func() (io.ReadCloser, error)) error {
+	if getContent == nil {
+		return t.mounter.Mount(ctx, desc, fromRepo, nil)
+	}
+	return t.mounter.Mount(ctx, desc, fromRepo, func() (io.ReadCloser, error) {
+		reader, err := getContent()
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			io.Reader
+			io.Closer
+		}{t.target.trackReader(reader), reader}, nil
+	})
+}
+
+func (tt *TrackedTarget) trackReader(content io.Reader) io.Reader {
+	tReader := &trackedReader{
+		reader:    content,
+		bytesRead: tt.bytesRead,
+	}
+	var trackedReader io.Reader
+	trackedReader = tReader
+	// If content supports WriteTo, wrap it with progressWriterToReader
+	if wt, ok := content.(io.WriterTo); ok {
+		trackedReader = &trackedWriterToReader{
+			writerTo:      wt,
+			trackedReader: tReader,
+		}
+	}
+
+	return trackedReader
+}

@@ -15,7 +15,8 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
@@ -68,8 +69,12 @@ func PackageDigest(ctx context.Context, source string, opts PackageDigestOptions
 		return depPkg.Digest, nil
 
 	case "oci":
-		platform := oci.PlatformForArch(helpers.ResolveArch(opts.Architecture))
-		remote, err := zoci.NewRemote(ctx, source, platform, zoci.RemoteClientOptions{
+		platform := ociv2.PlatformForArch(helpers.ResolveArch(opts.Architecture))
+		ref, err := ociref.Parse(source)
+		if err != nil {
+			return "", fmt.Errorf("unable to connect to OCI registry: failed to parse OCI reference %q: %w", source, err)
+		}
+		remote, err := zoci.NewRemoteV2(ctx, ref, platform, zoci.RemoteClientOptionsV2{
 			RemoteOptions: opts.RemoteOptions,
 			RegistryTLS:   opts.RegistryTLS,
 		})

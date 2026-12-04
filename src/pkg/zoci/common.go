@@ -13,16 +13,15 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/config"
-	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
-	ociDirectory "oras.land/oras-go/v2/content/oci"
-	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
 // LayerSelection controls optional OCI package layers to retrieve.
@@ -88,13 +87,13 @@ type PublishOptions struct {
 	Tag string
 }
 
-// RemoteClientOptions configures Zarf's OCI remote client.
-type RemoteClientOptions struct {
+// RemoteClientOptionsV2 configures Zarf's OCI remote client.
+type RemoteClientOptionsV2 struct {
 	// CachePath stores OCI layers locally when non-empty.
 	CachePath string
 	// CredentialFunc supplies registry credentials.
 	// If nil, the Docker credential store is used instead.
-	CredentialFunc auth.CredentialFunc
+	CredentialFunc credentials.CredentialFunc
 	// Transport configures HTTP transport behavior such as proxies and mTLS.
 	// It is cloned before use and is never modified.
 	Transport *http.Transport
@@ -104,39 +103,34 @@ type RemoteClientOptions struct {
 	RegistryTLS *pki.GeneratedPKI
 }
 
-// Remote is a wrapper around the Oras remote repository with zarf specific functions
-type Remote struct {
-	*oci.OrasRemote
+// RemoteV2 provides Zarf package operations on an ORAS v3 remote.
+type RemoteV2 struct {
+	*ociv2.OrasRemote
 }
 
-// NewRemote returns an ORAS remote repository configured with Zarf's
+// NewRemoteV2 returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
-func NewRemote(ctx context.Context, url string, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
-	modifiers := []oci.Modifier{
-		oci.WithLogger(logger.From(ctx)),
-		oci.WithUserAgent("zarf/" + config.CLIVersion),
-		oci.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
-		oci.WithRegistryTLS(options.RegistryTLS),
+func NewRemoteV2(ctx context.Context, ref ociref.Reference, platform ocispec.Platform, options RemoteClientOptionsV2) (*RemoteV2, error) {
+	modifiers := []ociv2.Modifier{
+		ociv2.WithUserAgent("zarf/" + config.CLIVersion),
+		ociv2.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
+		ociv2.WithRegistryTLS(options.RegistryTLS),
 	}
 	if options.CredentialFunc != nil {
-		modifiers = append(modifiers, oci.WithCredentialFunc(options.CredentialFunc))
+		modifiers = append(modifiers, ociv2.WithCredentialFunc(options.CredentialFunc))
 	}
 	if options.Transport != nil {
-		modifiers = append(modifiers, oci.WithTransport(options.Transport))
+		modifiers = append(modifiers, ociv2.WithTransport(options.Transport))
 	}
 	if options.CachePath != "" {
-		cacheModifier, err := GetOCICacheModifier(options.CachePath)
-		if err != nil {
-			return nil, err
-		}
-		modifiers = append(modifiers, cacheModifier)
+		modifiers = append(modifiers, ociv2.WithCacheDir(filepath.Join(options.CachePath, ImageCacheDirectory)))
 	}
 
-	orasRemote, err := oci.NewOrasRemote(url, platform, modifiers...)
+	orasRemote, err := ociv2.NewOrasRemote(ctx, ref, platform, modifiers...)
 	if err != nil {
 		return nil, err
 	}
-	remote := &Remote{orasRemote}
+	remote := &RemoteV2{orasRemote}
 
 	// Negotiate only for registries without explicit TLS settings and after normalizing the registry name.
 	if options.PlainHTTP && options.RegistryTLS == nil {
@@ -146,18 +140,18 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 		if options.Transport != nil {
 			probeOptions.Transport = transportForProbe(options.Transport, options.InsecureSkipTLSVerify)
 		}
-		plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, remote.Repo().Reference.Registry, probeOptions)
+		plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, remote.Reference().Host(), probeOptions)
 		if err != nil {
 			return nil, fmt.Errorf("could not resolve registry transport: %w", err)
 		}
-		remote.Repo().PlainHTTP = plainHTTP
+		remote.Repo().Registry.PlainHTTP = plainHTTP
 	}
 
 	return remote, nil
 }
 
 // transportForProbe returns a copy of transport with the same TLS verification
-// setting that oci.WithInsecureSkipVerify applies to the remote client.
+// setting that ociv2.WithInsecureSkipVerify applies to the remote client.
 func transportForProbe(transport *http.Transport, insecureSkipTLSVerify bool) *http.Transport {
 	if transport == nil {
 		return nil
@@ -172,21 +166,12 @@ func transportForProbe(transport *http.Transport, insecureSkipTLSVerify bool) *h
 	return probeTransport
 }
 
-// GetOCICacheModifier takes in a Zarf cachePath and uses it to return an oci.WithCache modifier
-func GetOCICacheModifier(cachePath string) (oci.Modifier, error) {
-	ociCache, err := ociDirectory.NewStorage(filepath.Join(cachePath, ImageCacheDirectory))
-	if err != nil {
-		return nil, err
-	}
-	return oci.WithCache(ociCache), nil
-}
-
 // PlatformForSkeleton sets the target architecture for the remote to skeleton
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 func PlatformForSkeleton() ocispec.Platform {
 	return ocispec.Platform{
-		OS:           oci.MultiOS,
+		OS:           ociv2.MultiOS,
 		Architecture: v1alpha1.SkeletonArch,
 	}
 }

@@ -18,12 +18,11 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/types"
 
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
-
-	"oras.land/oras-go/v2/registry"
 )
 
 const defaultPublishRetries = 1
@@ -44,10 +43,10 @@ type PublishFromOCIOptions struct {
 	DestinationRegistryTLS *pki.GeneratedPKI
 }
 
-// PublishFromOCI takes a source and destination registry reference and a PublishFromOCIOpts and copies the package from the source to the destination.
+// PublishFromReference takes a source and destination registry reference and a PublishFromOCIOpts and copies the package from the source to the destination.
 // src and dst are references to the full package ref, e.g. my-registry.com/my-namespace/my-package:0.0.1
 // therefore any tag manipulation happens from the calling logic
-func PublishFromOCI(ctx context.Context, src registry.Reference, dst registry.Reference, opts PublishFromOCIOptions) (err error) {
+func PublishFromReference(ctx context.Context, src ociref.Reference, dst ociref.Reference, opts PublishFromOCIOptions) (err error) {
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -79,17 +78,17 @@ func PublishFromOCI(ctx context.Context, src registry.Reference, dst registry.Re
 	}
 
 	arch := helpers.ResolveArch(opts.Architecture)
-	p := oci.PlatformForArch(arch)
+	p := ociv2.PlatformForArch(arch)
 
 	// Set up remote repo clients.
-	srcRemote, err := zoci.NewRemote(ctx, src.String(), p, zoci.RemoteClientOptions{
+	srcRemote, err := zoci.NewRemoteV2(ctx, src, p, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.SourceRegistryTLS,
 	})
 	if err != nil {
 		return fmt.Errorf("could not instantiate source remote: %w", err)
 	}
-	dstRemote, err := zoci.NewRemote(ctx, dst.String(), p, zoci.RemoteClientOptions{
+	dstRemote, err := zoci.NewRemoteV2(ctx, dst, p, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
 	})
@@ -102,12 +101,12 @@ func PublishFromOCI(ctx context.Context, src registry.Reference, dst registry.Re
 		Retries:        opts.Retries,
 	}
 
-	if src.Reference != dst.Reference {
-		publishOptions.Tag = dst.Reference
+	if src.GetReference() != dst.GetReference() {
+		publishOptions.Tag = dst.GetReference()
 	}
 
 	// Execute copy
-	err = zoci.CopyPackage(ctx, srcRemote, dstRemote, publishOptions)
+	err = zoci.CopyPackageV2(ctx, srcRemote, dstRemote, publishOptions)
 	if err != nil {
 		return fmt.Errorf("could not copy package: %w", err)
 	}
@@ -129,15 +128,15 @@ type PublishPackageOptions struct {
 	Tag string
 }
 
-// PublishPackage takes a package layout and pushes the package to the given registry.
+// PublishPackageToReference takes a package layout and pushes the package to the given registry.
 // dst is the path to the registry namespace, e.g. my-registry.com/my-namespace. The full package ref is created using the package name and returned
-func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst registry.Reference, opts PublishPackageOptions) (registry.Reference, error) {
+func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLayout, dst ociref.Reference, opts PublishPackageOptions) (ociref.Reference, error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
 	if opts.Retries <= 0 {
 		if opts.Retries < 0 {
-			return registry.Reference{}, fmt.Errorf("retries cannot be negative")
+			return ociref.Reference{}, fmt.Errorf("retries cannot be negative")
 		}
 		l.Debug("retries set to default", "retries", defaultPublishRetries)
 		opts.Retries = defaultPublishRetries
@@ -146,10 +145,10 @@ func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst re
 	// Validate inputs
 	l.Debug("validating PublishOpts")
 	if err := dst.ValidateRegistry(); err != nil {
-		return registry.Reference{}, fmt.Errorf("invalid registry: %w", err)
+		return ociref.Reference{}, fmt.Errorf("invalid registry: %w", err)
 	}
 	if pkgLayout == nil {
-		return registry.Reference{}, fmt.Errorf("package layout must be specified")
+		return ociref.Reference{}, fmt.Errorf("package layout must be specified")
 	}
 
 	internalv1alpha1.WarnIfDeprecated(ctx, pkgLayout.Definition())
@@ -158,16 +157,16 @@ func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst re
 		Tag: opts.Tag,
 	}
 	// Build Reference for remote from registry location and pkg
-	pkgRef, err := zoci.ReferenceFromMetadataWithOptions(dst.String(), pkgLayout.Definition(), referenceOptions)
+	pkgRef, err := zoci.PackageReferenceWithOptions(dst.String(), pkgLayout.Definition(), referenceOptions)
 	if err != nil {
-		return registry.Reference{}, err
+		return ociref.Reference{}, err
 	}
 
-	if err := pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
+	if err := pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.RegistryTLS,
 	}); err != nil {
-		return registry.Reference{}, err
+		return ociref.Reference{}, err
 	}
 
 	return pkgRef, nil
@@ -197,17 +196,17 @@ type PublishSkeletonOptions struct {
 	Tag string
 }
 
-// PublishSkeleton takes a Path to the package definition and uploads a skeleton package to the given a registry.
-// dst is the path to the registry namespace, e.g. my-registry.com/my-namespace. The full package ref is created using the package name and returned
+// PublishSkeletonTo publishes a v1alpha1 skeleton to a registry
+// namespace and returns the reference built from the package metadata.
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
-func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, opts PublishSkeletonOptions) (_ registry.Reference, err error) {
+func PublishSkeletonTo(ctx context.Context, path string, ref ociref.Reference, opts PublishSkeletonOptions) (_ ociref.Reference, err error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
 	if opts.Retries <= 0 {
 		if opts.Retries < 0 {
-			return registry.Reference{}, fmt.Errorf("retries cannot be negative")
+			return ociref.Reference{}, fmt.Errorf("retries cannot be negative")
 		}
 		l.Debug("retries set to default", "retries", defaultPublishRetries)
 		opts.Retries = defaultPublishRetries
@@ -215,17 +214,17 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 
 	cachePath, err := utils.ResolveCachePath(opts.CachePath)
 	if err != nil {
-		return registry.Reference{}, err
+		return ociref.Reference{}, err
 	}
 	opts.CachePath = cachePath
 
 	// Validate inputs
 	l.Debug("validating PublishOpts")
 	if err := ref.ValidateRegistry(); err != nil {
-		return registry.Reference{}, fmt.Errorf("invalid registry: %w", err)
+		return ociref.Reference{}, fmt.Errorf("invalid registry: %w", err)
 	}
 	if path == "" {
-		return registry.Reference{}, fmt.Errorf("path must be specified")
+		return ociref.Reference{}, fmt.Errorf("path must be specified")
 	}
 
 	// Load package layout
@@ -240,7 +239,7 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 		},
 	})
 	if err != nil {
-		return registry.Reference{}, err
+		return ociref.Reference{}, err
 	}
 	defer func() {
 		err = errors.Join(err, loaded.Close())
@@ -249,7 +248,7 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 	internalv1alpha1.WarnAuthorIfDeprecated(ctx, pkg)
 	for _, comp := range pkg.Components {
 		if comp.ImageArchives != nil {
-			return registry.Reference{}, fmt.Errorf("cannot publish skeleton package with image archives")
+			return ociref.Reference{}, fmt.Errorf("cannot publish skeleton package with image archives")
 		}
 	}
 	// Create skeleton buildpath
@@ -259,33 +258,33 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 	}
 	pkgLayout, err := assemble.AssembleSkeleton(ctx, loaded, createOpts)
 	if err != nil {
-		return registry.Reference{}, fmt.Errorf("unable to create skeleton: %w", err)
+		return ociref.Reference{}, fmt.Errorf("unable to create skeleton: %w", err)
 	}
 	referenceOptions := zoci.ReferenceFromMetadataOptions{
 		Tag: opts.Tag,
 	}
 	// Build Reference for remote from registry location and pkg
-	pkgRef, err := zoci.ReferenceFromMetadataWithOptions(ref.String(), pkgLayout.Definition(), referenceOptions)
+	pkgRef, err := zoci.PackageReferenceWithOptions(ref.String(), pkgLayout.Definition(), referenceOptions)
 	if err != nil {
-		return registry.Reference{}, err
+		return ociref.Reference{}, err
 	}
-	err = pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
+	err = pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
 	})
 	if err != nil {
-		return registry.Reference{}, err
+		return ociref.Reference{}, err
 	}
 	return pkgRef, nil
 }
 
 // pushToRemote pushes a package to the given reference
-func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref registry.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptions) error {
+func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref ociref.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptionsV2) error {
 	arch := layout.Definition().Metadata.Architecture
 	// Set platform
-	platform := oci.PlatformForArch(arch)
+	platform := ociv2.PlatformForArch(arch)
 
-	remote, err := zoci.NewRemote(ctx, ref.String(), platform, remoteOpts)
+	remote, err := zoci.NewRemoteV2(ctx, ref, platform, remoteOpts)
 	if err != nil {
 		return fmt.Errorf("could not instantiate remote: %w", err)
 	}

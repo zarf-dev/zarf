@@ -19,15 +19,16 @@ import (
 
 	godigest "github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/content"
+	"github.com/oras-project/oras-go/v3/content/memory"
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
+	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/images"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
-	"oras.land/oras-go/v2"
-	"oras.land/oras-go/v2/content"
-	"oras.land/oras-go/v2/content/memory"
-	"oras.land/oras-go/v2/errdef"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 )
 
 const (
@@ -303,7 +304,7 @@ func (p *PackageLayout) TotalSize() int64 {
 // layer blob identified by the descriptor's digest.
 func (p *PackageLayout) Fetch(_ context.Context, target ocispec.Descriptor) (io.ReadCloser, error) {
 	if p.cache == nil {
-		return nil, errdef.ErrNotFound
+		return nil, ocicompat.WithLegacyErrors(errdef.ErrNotFound)
 	}
 	switch target.Digest {
 	case p.cache.desc.Digest:
@@ -314,15 +315,15 @@ func (p *PackageLayout) Fetch(_ context.Context, target ocispec.Descriptor) (io.
 	if filePath, ok := p.cache.blobs[target.Digest]; ok {
 		return os.Open(filePath)
 	}
-	return nil, errdef.ErrNotFound
+	return nil, ocicompat.WithLegacyErrors(errdef.ErrNotFound)
 }
 
-// Manifest returns the package's computed OCI manifest for use in zoci functions
-func (p *PackageLayout) Manifest() (*oci.Manifest, error) {
+// OCIManifest returns the package's computed OCI manifest for use in zoci functions
+func (p *PackageLayout) OCIManifest() (*ociv2.Manifest, error) {
 	if p.cache == nil {
 		return nil, errors.New("package OCI manifest has not been computed")
 	}
-	var m oci.Manifest
+	var m ociv2.Manifest
 	if err := json.Unmarshal(p.cache.manifestJSON, &m); err != nil {
 		return nil, fmt.Errorf("parsing computed manifest: %w", err)
 	}
@@ -345,12 +346,12 @@ func (p *PackageLayout) Exists(_ context.Context, target ocispec.Descriptor) (bo
 // package name as a reference.
 func (p *PackageLayout) Resolve(_ context.Context, reference string) (ocispec.Descriptor, error) {
 	if p.cache == nil {
-		return ocispec.Descriptor{}, errdef.ErrNotFound
+		return ocispec.Descriptor{}, ocicompat.WithLegacyErrors(errdef.ErrNotFound)
 	}
 	if reference == p.digest || reference == p.Definition().Metadata.Name {
 		return p.cache.desc, nil
 	}
-	return ocispec.Descriptor{}, errdef.ErrNotFound
+	return ocispec.Descriptor{}, ocicompat.WithLegacyErrors(errdef.ErrNotFound)
 }
 
 // HasImageIndex reports whether the package layout has a multi-platform image.

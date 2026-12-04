@@ -5,9 +5,11 @@
 package zoci_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -15,10 +17,14 @@ import (
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/images"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
@@ -26,14 +32,11 @@ import (
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
 	_ "modernc.org/sqlite"
-	"oras.land/oras-go/v2"
-	"oras.land/oras-go/v2/registry"
-	"oras.land/oras-go/v2/registry/remote"
 )
 
-func createRegistry(ctx context.Context, t *testing.T) registry.Reference {
+func createRegistry(ctx context.Context, t *testing.T) ociref.Reference {
 	t.Helper()
-	return registry.Reference{
+	return ociref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "my-namespace",
 	}
@@ -41,7 +44,7 @@ func createRegistry(ctx context.Context, t *testing.T) registry.Reference {
 
 // publishAndConnect creates a package from srcPath, publishes it to a fresh registry,
 // and returns a connected Remote along with the loaded PackageLayout.
-func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci.Remote, *layout.PackageLayout) {
+func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci.RemoteV2, *layout.PackageLayout) {
 	t.Helper()
 	registryRef := createRegistry(ctx, t)
 	tmpdir := t.TempDir()
@@ -55,15 +58,15 @@ func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci
 	pkgLayout, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	packageRef, err := packager.PublishPackage(ctx, pkgLayout, registryRef, packager.PublishPackageOptions{
+	packageRef, err := packager.PublishPackageToReference(ctx, pkgLayout, registryRef, packager.PublishPackageOptions{
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
-	platform := oci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
-	remote, err := zoci.NewRemote(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
+	platform := ociv2.PlatformForArch(pkgLayout.Definition().Build.Architecture)
+	remote, err := zoci.NewRemoteV2(ctx, packageRef, platform, zoci.RemoteClientOptionsV2{
 		CachePath:     tmpdir,
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
@@ -147,21 +150,21 @@ type virtualPackage struct {
 
 // publishPackage loads a package from packagePath, publishes it to upstream/zarf-packages,
 // and returns a connected Remote plus the package's components.
-func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream string) (*zoci.Remote, []api.Component) {
+func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream string) (*zoci.RemoteV2, []api.Component) {
 	t.Helper()
 	pkgLayout, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
-	dstRef := registry.Reference{Registry: upstream, Repository: "zarf-packages"}
-	packageRef, err := packager.PublishPackage(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
+	dstRef := ociref.Reference{Registry: upstream, Repository: "zarf-packages"}
+	packageRef, err := packager.PublishPackageToReference(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,
 	})
 	require.NoError(t, err)
 
-	platform := oci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
-	r, err := zoci.NewRemote(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
+	platform := ociv2.PlatformForArch(pkgLayout.Definition().Build.Architecture)
+	r, err := zoci.NewRemoteV2(ctx, packageRef, platform, zoci.RemoteClientOptionsV2{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)
@@ -318,9 +321,18 @@ components:
 		_, ok := pulledDigests[published.Digest.String()]
 		require.True(t, ok, "published layer %q (%s) is not pulled by AssembleLayers", published.Annotations[ocispec.AnnotationTitle], published.Digest)
 	}
+
+	var logs bytes.Buffer
+	pullCtx := logger.WithContext(ctx, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	destination := t.TempDir()
+	_, err = remote.PullPackage(pullCtx, destination, 2, pulled...)
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(destination, layout.ZarfYAML))
+	require.Contains(t, logs.String(), "operation successful")
+	require.Contains(t, logs.String(), "finished pulling package layers")
 }
 
-func buildAndPublishPackage(ctx context.Context, t *testing.T, imageRef, upstream string) *zoci.Remote {
+func buildAndPublishPackage(ctx context.Context, t *testing.T, imageRef, upstream string) *zoci.RemoteV2 {
 	t.Helper()
 	packagePath := createVirtualPackage(ctx, t, imageRef)
 	r, _ := publishPackage(ctx, t, packagePath, upstream)

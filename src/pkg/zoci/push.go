@@ -10,15 +10,15 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/zarf-dev/zarf/src/pkg/images"
+	"github.com/oras-project/oras-go/v3"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"oras.land/oras-go/v2"
 )
 
 // PushPackage publishes the zarf package to the remote repository.
-func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (_ ocispec.Descriptor, err error) {
+func (r *RemoteV2) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (_ ocispec.Descriptor, err error) {
 	l := logger.From(ctx)
 
 	start := time.Now()
@@ -39,35 +39,42 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 	}
 
 	totalSize := pkgLayout.TotalSize()
-	l.Info("pushing package to registry", "destination", r.Repo().Reference.String(),
+	l.Info("pushing package to registry", "destination", r.Reference().String(),
 		"architecture", pkgLayout.Definition().Build.Architecture,
 		"size", utils.ByteFormat(float64(totalSize), 2),
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
+	report := ociv2.DefaultReport(l, "package publish in progress", r.Reference().String())
 	err = Retry(ctx, opts.Retries, func() error {
-		trackedRemote := images.NewTrackedTarget(
-			r.Repo(),
-			totalSize,
-			images.DefaultReport(r.Log(), "package publish in progress", r.Repo().Reference.String()),
-		)
-		trackedRemote.StartReporting(ctx)
-		defer trackedRemote.StopReporting()
-
-		// Copy the manifest and its dependencies without tagging
-		// UpdateIndex publishes the index under the destination tag
-		if err := oras.CopyGraph(ctx, pkgLayout, trackedRemote, manifestDesc, copyOpts.CopyGraphOptions); err != nil {
+		// Copy the manifest and its dependencies by digest.
+		if err := ociv2.WithCopyProgress(ctx, r.Repo(), totalSize, report, func(target oras.Target) error {
+			return oras.CopyGraph(ctx, pkgLayout, target, manifestDesc, copyOpts.CopyGraphOptions)
+		}); err != nil {
 			return err
 		}
 
-		return r.OrasRemote.UpdateIndex(ctx, r.Repo().Reference.Reference, manifestDesc)
+		return r.publishPackageIndex(ctx, r.Reference().GetReference(), manifestDesc)
 	},
 	)
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("publish failed: %w", err)
 	}
 
-	l.Info("completed package publish", "destination", r.Repo().Reference.String(),
+	l.Info("completed package publish", "destination", r.Reference().String(),
 		"duration", time.Since(start).Round(100*time.Millisecond))
 
 	return manifestDesc, nil
+}
+
+func (r *RemoteV2) publishPackageIndex(ctx context.Context, tag string, manifest ocispec.Descriptor) error {
+	// Keep package index digests stable across local publishing and registry copies.
+	index, err := r.StageIndex(ctx, tag, ocispec.Descriptor{
+		MediaType: ocispec.MediaTypeImageManifest,
+		Digest:    manifest.Digest,
+		Size:      manifest.Size,
+	})
+	if err != nil {
+		return err
+	}
+	return r.Tag(ctx, index, tag)
 }

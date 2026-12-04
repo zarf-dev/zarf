@@ -11,7 +11,7 @@ import (
 
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
-	"oras.land/oras-go/v2/registry"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 )
 
 // NormalizeOCISource adds the OCI scheme to valid registry references.
@@ -23,15 +23,10 @@ func NormalizeOCISource(source string) string {
 		return source
 	}
 
-	if _, err := registry.ParseReference(source); err == nil {
+	if _, err := ociref.Parse(source); err == nil {
 		return helpers.OCIURLPrefix + source
 	}
 	return source
-}
-
-// ReferenceFromMetadata returns a reference for the given metadata.
-func ReferenceFromMetadata(registryLocation string, pkg api.Package) (registry.Reference, error) {
-	return ReferenceFromMetadataWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
 }
 
 // ReferenceFromMetadataOptions provides extensible options
@@ -40,11 +35,11 @@ type ReferenceFromMetadataOptions struct {
 	Tag string
 }
 
-// ReferenceFromMetadataWithOptions returns a reference for the given metadata with optional overrides
-func ReferenceFromMetadataWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (registry.Reference, error) {
+// PackageReferenceWithOptions returns a reference for the given metadata with optional overrides
+func PackageReferenceWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (ociref.Reference, error) {
 	// Explicit requirement for version in order to publish
 	if len(pkg.Metadata.Version) == 0 {
-		return registry.Reference{}, errors.New("version is required for publishing")
+		return ociref.Reference{}, errors.New("version is required for publishing")
 	}
 	if !strings.HasSuffix(registryLocation, "/") {
 		registryLocation = registryLocation + "/"
@@ -64,9 +59,9 @@ func ReferenceFromMetadataWithOptions(registryLocation string, pkg api.Package, 
 
 	raw := fmt.Sprintf("%s%s:%s", registryLocation, pkg.Metadata.Name, tag)
 
-	ref, err := registry.ParseReference(raw)
+	ref, err := ociref.Parse(raw)
 	if err != nil {
-		return registry.Reference{}, fmt.Errorf("failed to parse %s: %w", raw, err)
+		return ociref.Reference{}, fmt.Errorf("failed to parse %s: %w", raw, err)
 	}
 	return ref, nil
 }

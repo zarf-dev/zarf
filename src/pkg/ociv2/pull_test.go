@@ -1,0 +1,189 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021-Present The Zarf Authors
+
+package ociv2
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"net"
+	"net/http"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/content"
+	"github.com/oras-project/oras-go/v3/content/memory"
+	orasremote "github.com/oras-project/oras-go/v3/registry/remote"
+	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	"github.com/zarf-dev/zarf/src/test/testutil"
+)
+
+func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.TestContext(t)
+	ref := ociref.Reference{
+		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
+		Repository: "packages",
+		Tag:        "example",
+	}
+	cache := memory.New()
+	remote, err := NewOrasRemote(ctx, ref, ocispec.Platform{}, WithPlainHTTP(true),
+		WithCache(cache), WithRetryPolicy(testRetryPolicy(1)))
+	require.NoError(t, err)
+
+	source := memory.New()
+	config := content.NewDescriptorFromBytes("application/vnd.zarf.package.config.v1+json", []byte("config"))
+	requested := content.NewDescriptorFromBytes("application/vnd.zarf.package.layer.v1+tar", []byte("requested"))
+	excluded := content.NewDescriptorFromBytes("application/vnd.zarf.package.layer.v1+tar", []byte("excluded"))
+	require.NoError(t, source.Push(ctx, config, bytes.NewReader([]byte("config"))))
+	require.NoError(t, source.Push(ctx, requested, bytes.NewReader([]byte("requested"))))
+	require.NoError(t, source.Push(ctx, excluded, bytes.NewReader([]byte("excluded"))))
+	manifest, err := oras.PackManifest(ctx, source, oras.PackManifestVersion1_1, "", oras.PackManifestOptions{
+		Layers:           []ocispec.Descriptor{requested, excluded},
+		ConfigDescriptor: &config,
+	})
+	require.NoError(t, err)
+	require.NoError(t, source.Tag(ctx, manifest, ref.Tag))
+	_, err = oras.Copy(ctx, source, ref.Tag, remote.Repo(), ref.Tag, remote.GetDefaultCopyOpts())
+	require.NoError(t, err)
+
+	target := memory.New()
+	copyOpts := remote.GetDefaultCopyOpts()
+	copyOpts.Concurrency = 2
+	copied := make(chan ocispec.Descriptor, 4)
+	copyOpts.PostCopy = func(_ context.Context, desc ocispec.Descriptor) error {
+		copied <- desc
+		return nil
+	}
+	require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{requested}, target, copyOpts, nil))
+	require.Len(t, copied, 1)
+	require.Equal(t, requested.Digest, (<-copied).Digest)
+	exists, err := target.Exists(ctx, requested)
+	require.NoError(t, err)
+	require.True(t, exists)
+	exists, err = target.Exists(ctx, excluded)
+	require.NoError(t, err)
+	require.False(t, exists)
+	cached, err := content.FetchAll(ctx, cache, requested)
+	require.NoError(t, err)
+	require.Equal(t, []byte("requested"), cached)
+
+	t.Run("mounts only requested layers with progress enabled", func(t *testing.T) {
+		destination, err := orasremote.NewRepository(ref.Registry + "/destination")
+		require.NoError(t, err)
+		destination.Registry.PlainHTTP = true
+		opts := remote.GetDefaultCopyOpts()
+		opts.MountFrom = func(context.Context, ocispec.Descriptor) ([]string, error) {
+			return []string{ref.Repository}, nil
+		}
+		mounted := make(chan ocispec.Descriptor, 4)
+		opts.OnMounted = func(_ context.Context, desc ocispec.Descriptor) error {
+			mounted <- desc
+			return nil
+		}
+		require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{requested}, destination, opts, func(int64, int64) {}))
+		require.Len(t, mounted, 1)
+		require.Equal(t, requested.Digest, (<-mounted).Digest)
+		exists, err := destination.Exists(ctx, requested)
+		require.NoError(t, err)
+		require.True(t, exists)
+		exists, err = destination.Exists(ctx, excluded)
+		require.NoError(t, err)
+		require.False(t, exists)
+	})
+}
+
+func TestCopyLayersReportsProgress(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+
+		source := memory.New()
+		data := []byte("layer content")
+		layer := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, data)
+		require.NoError(t, source.Push(ctx, layer, bytes.NewReader(data)))
+		manifest, err := oras.PackManifest(ctx, source, oras.PackManifestVersion1_1, "application/vnd.zarf.test", oras.PackManifestOptions{
+			Layers: []ocispec.Descriptor{layer},
+		})
+		require.NoError(t, err)
+		body, err := content.FetchAll(ctx, source, manifest)
+		require.NoError(t, err)
+
+		remote, err := NewOrasRemote(ctx, ociref.Reference{Registry: "example.com", Repository: "packages", Tag: "latest"},
+			ocispec.Platform{}, WithCache(source))
+		require.NoError(t, err)
+		remote.Repo().Registry.Client = staticResponseClient{body: body, desc: manifest}
+
+		progress := make(chan [2]int64, 1)
+		target := &progressCopyTarget{Target: memory.New(), progress: progress}
+		report := func(transferred, total int64) {
+			select {
+			case progress <- [2]int64{transferred, total}:
+			default:
+			}
+		}
+		require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{layer}, target, remote.GetDefaultCopyOpts(), report))
+		require.Equal(t, [2]int64{layer.Size, layer.Size}, target.report)
+	})
+}
+
+type progressCopyTarget struct {
+	oras.Target
+	progress <-chan [2]int64
+	report   [2]int64
+}
+
+func (t *progressCopyTarget) Push(ctx context.Context, desc ocispec.Descriptor, reader io.Reader) error {
+	if err := t.Target.Push(ctx, desc, reader); err != nil {
+		return err
+	}
+	select {
+	case t.report = <-t.progress:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.TestContext(t)
+	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+	repo := testutil.NewRepo(t, address+"/packages")
+	layer := []byte("package layer")
+	layerDesc := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeImageLayer, layer)
+	manifest := testutil.PushSinglePlatformImageWithLayer(ctx, t, repo, "amd64", layerDesc)
+	ref := ociref.Reference{Registry: address, Repository: "packages", Tag: "untagged", Digest: manifest.Digest.String()}
+
+	cacheDir := t.TempDir()
+	remote, err := NewOrasRemote(ctx, ref, PlatformForArch("amd64"), WithCacheDir(cacheDir), WithPlainHTTP(true))
+	require.NoError(t, err)
+	root, err := remote.ResolveRoot(ctx)
+	require.NoError(t, err)
+	require.Equal(t, manifest.Digest, root.Digest)
+	got, err := remote.FetchLayer(ctx, layerDesc)
+	require.NoError(t, err)
+	require.Equal(t, layer, got)
+
+	// Use an unreachable registry to verify that the second remote reads the
+	// layer from the same cache directory.
+	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("registry unavailable")
+	}}
+	offline, err := NewOrasRemote(ctx, ref, PlatformForArch("amd64"),
+		WithCacheDir(cacheDir), WithPlainHTTP(true), WithTransport(transport))
+	require.NoError(t, err)
+	got, err = offline.FetchLayer(ctx, layerDesc)
+	require.NoError(t, err)
+	require.Equal(t, layer, got)
+}

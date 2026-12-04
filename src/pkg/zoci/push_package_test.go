@@ -16,7 +16,8 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -35,8 +36,8 @@ func TestPushPackage(t *testing.T) {
 	require.NoError(t, err)
 
 	pkgDefinition := pkgLayout.Definition()
-	platform := oci.PlatformForArch(pkgDefinition.Build.Architecture)
-	remote, err := zoci.NewRemote(ctx, pkg.registryAddr+"/"+pkgDefinition.Metadata.Name+":"+pkgDefinition.Metadata.Version, platform, zoci.RemoteClientOptions{
+	platform := ociv2.PlatformForArch(pkgDefinition.Build.Architecture)
+	remote, err := zoci.NewRemoteV2(ctx, ociref.Reference{Registry: pkg.registryAddr, Repository: pkgDefinition.Metadata.Name, Tag: pkgDefinition.Metadata.Version}, platform, zoci.RemoteClientOptionsV2{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)
@@ -64,7 +65,7 @@ func TestPushPackage(t *testing.T) {
 func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 	ctx := testutil.TestContext(t)
 	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)
-	repo := testutil.NewRepo(t, address+"/multi-component:0.0.1")
+	repo := testutil.NewRepo(t, address+"/multi-component")
 	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: address})
 
 	// Return a 404 on the first read of a manifest after it is uploaded by
@@ -87,8 +88,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		proxy.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
-	destination := repo.Reference
-	destination.Registry = strings.TrimPrefix(server.URL, "http://")
+	destination := ociref.Reference{Registry: strings.TrimPrefix(server.URL, "http://"), Repository: "multi-component", Tag: "0.0.1"}
 
 	expected := map[string]string{}
 	for _, arch := range []string{"amd64", "arm64"} {
@@ -103,7 +103,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
 		expected[arch] = pkgLayout.Digest()
 
-		remote, err := zoci.NewRemote(ctx, destination.String(), oci.PlatformForArch(arch), zoci.RemoteClientOptions{
+		remote, err := zoci.NewRemoteV2(ctx, destination, ociv2.PlatformForArch(arch), zoci.RemoteClientOptionsV2{
 			RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 		})
 		require.NoError(t, err)
@@ -111,16 +111,16 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		desc, err := remote.PushPackage(ctx, pkgLayout, zoci.PublishOptions{Retries: 1})
 		require.NoError(t, err, "publishing %s must tolerate an unreadable newly uploaded manifest", arch)
 		require.Equal(t, pkgLayout.Digest(), desc.Digest.String())
-		manifest, err := oci.FetchUnmarshal[oci.Manifest](ctx, repo, json.Unmarshal, desc)
+		manifest, err := ociv2.FetchUnmarshal[ociv2.Manifest](ctx, repo, json.Unmarshal, desc)
 		require.NoError(t, err)
-		localManifest, err := pkgLayout.Manifest()
+		localManifest, err := pkgLayout.OCIManifest()
 		require.NoError(t, err)
 		require.Equal(t, *localManifest, manifest)
 	}
 
-	desc, err := repo.Resolve(ctx, repo.Reference.Reference)
+	desc, err := repo.Resolve(ctx, destination.Tag)
 	require.NoError(t, err)
-	index, err := oci.FetchUnmarshal[ocispec.Index](ctx, repo, json.Unmarshal, desc)
+	index, err := ociv2.FetchUnmarshal[ocispec.Index](ctx, repo, json.Unmarshal, desc)
 	require.NoError(t, err)
 	require.Len(t, index.Manifests, len(expected))
 	actual := map[string]string{}
