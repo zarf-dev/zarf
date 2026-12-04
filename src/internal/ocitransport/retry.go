@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-package oci
+package ocitransport
 
 import (
 	"context"
@@ -12,17 +12,24 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry/remote"
-	"oras.land/oras-go/v2/registry/remote/retry"
 )
+
+// WithReadRetry enables read recovery for range-capable blobs when policy is set.
+func WithReadRetry(repo *remote.Repository, policy func(int, error) (time.Duration, error)) oras.ReadOnlyTarget {
+	if policy == nil {
+		return repo
+	}
+	return &retrySource{Repository: repo, policy: policy}
+}
 
 type retrySource struct {
 	*remote.Repository
-	policy retry.Policy
+	policy func(int, error) (time.Duration, error)
 }
 
-// Fetch delegates HTTP retries to ORAS and the configured policy.
-// It adds no outer request retry loop.
+// Fetch wraps the response body for recovery after an interrupted read.
 func (s *retrySource) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
 	ctx, cancel := context.WithCancel(ctx)
 	body, err := s.Repository.Fetch(ctx, desc)
@@ -46,7 +53,7 @@ type retryReader struct {
 	cancel context.CancelFunc
 	source *remote.Repository
 	desc   ocispec.Descriptor
-	policy retry.Policy
+	policy func(int, error) (time.Duration, error)
 
 	mu      sync.Mutex
 	body    io.ReadCloser
@@ -104,7 +111,7 @@ func (r *retryReader) Read(p []byte) (int, error) {
 }
 
 func (r *retryReader) resume() error {
-	delay, err := r.policy.Retry(r.attempt, nil, r.err)
+	delay, err := r.policy(r.attempt, r.err)
 	if err != nil {
 		return err
 	}

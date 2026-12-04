@@ -32,6 +32,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/internal/dns"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/archive"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	orasCache "github.com/zarf-dev/zarf/src/pkg/oci/cache"
@@ -152,7 +153,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			uniqueHosts[ref.Host()] = struct{}{}
 		}
 	}
-	client, err := NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, opts.ResponseHeaderTimeout, uniqueHosts)
+	client, err := ocitransport.NewRegistryAuthClient(ctx, opts.InsecureSkipTLSVerify, opts.ResponseHeaderTimeout, uniqueHosts, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -457,7 +458,8 @@ func orasSave(ctx context.Context, imageInfo imagePullInfo, index, count int, op
 	var desc ocispec.Descriptor
 	err = retry.Do(
 		func() error {
-			trackedDst := NewTrackedTarget(dst, imageInfo.byteSize, DefaultReport(l, "image pull in progress", imageInfo.registryOverrideRef))
+			report := ocitransport.DefaultReport(l, "image pull in progress", imageInfo.registryOverrideRef)
+			trackedDst := ocitransport.NewTrackedTarget(dst, imageInfo.byteSize, report)
 			trackedDst.StartReporting(ctx)
 			defer trackedDst.StopReporting()
 			var copyErr error

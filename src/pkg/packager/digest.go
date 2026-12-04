@@ -11,11 +11,12 @@ import (
 
 	"github.com/zarf-dev/zarf/src/config"
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 	"github.com/zarf-dev/zarf/src/internal/split"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
@@ -68,8 +69,12 @@ func PackageDigest(ctx context.Context, source string, opts PackageDigestOptions
 		return depPkg.Digest, nil
 
 	case "oci":
-		platform := oci.PlatformForArch(helpers.ResolveArch(opts.Architecture))
-		remote, err := zoci.NewRemote(ctx, source, platform, zoci.RemoteClientOptions{
+		platform := ocipackage.PlatformForArch(helpers.ResolveArch(opts.Architecture))
+		ref, err := oci.ParseReference(source)
+		if err != nil {
+			return "", fmt.Errorf("invalid OCI package source: %w", err)
+		}
+		remote, err := zoci.NewPackageRemote(ctx, ref, platform, zoci.PackageRemoteOptions{
 			RemoteOptions: opts.RemoteOptions,
 			RegistryTLS:   opts.RegistryTLS,
 		})

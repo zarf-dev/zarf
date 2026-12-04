@@ -15,8 +15,8 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/zarf-dev/zarf/src/config/lang"
 	"github.com/zarf-dev/zarf/src/internal/dns"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
-	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	orasRegistry "oras.land/oras-go/v2/registry"
@@ -104,7 +104,7 @@ func registryHost(repoRef string) (string, error) {
 func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureSkipTLSVerify bool) (registryConnection, error) {
 	l := logger.From(ctx)
 
-	client, err := images.NewAuthClientFromDocker(ctx, insecureSkipTLSVerify, registryListResponseHeaderTimeout, nil)
+	client, err := ocitransport.NewRegistryAuthClient(ctx, insecureSkipTLSVerify, registryListResponseHeaderTimeout, nil, nil)
 	if err != nil {
 		return registryConnection{}, err
 	}

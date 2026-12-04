@@ -12,7 +12,6 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/memory"
@@ -121,7 +120,7 @@ func TestAttachmentResourceLayers(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			root := &oci.Manifest{Manifest: ocispec.Manifest{Layers: tt.layers}}
+			root := &ocispec.Manifest{Layers: tt.layers}
 			layers, err := attachmentResourceLayers(root, tt.attachments, tt.keys)
 			if tt.errorContains != "" {
 				require.ErrorContains(t, err, tt.errorContains)
@@ -197,7 +196,7 @@ components:
 	require.NoError(t, store.Push(ctx, zarfYAMLDesc, bytes.NewReader(zarfYAML)))
 	require.NoError(t, store.Push(ctx, checksumDesc, bytes.NewReader(checksums)))
 
-	root := &oci.Manifest{Manifest: ocispec.Manifest{
+	root := &ocispec.Manifest{
 		Layers: []ocispec.Descriptor{
 			zarfYAMLDesc,
 			checksumDesc,
@@ -207,13 +206,13 @@ components:
 			imageReferenceARM64Resource,
 			unselectedResource,
 		},
-	}}
+	}
 	selection := LayerSelection{SBOMs: &SBOMSelection{Keys: []string{"metrics"}}}
-	layers, err := AssembleLayers(ctx, root, store, selection)
+	layers, err := SelectLayers(ctx, root, store, selection)
 	require.NoError(t, err)
 	require.Equal(t, []ocispec.Descriptor{zarfYAMLDesc, checksumDesc, componentResource, imageResource}, layers)
 
-	imageLayers, err := AssembleLayers(ctx, root, store, LayerSelection{
+	imageLayers, err := SelectLayers(ctx, root, store, LayerSelection{
 		SBOMs: &SBOMSelection{Keys: []string{imageReference}},
 	})
 	require.NoError(t, err)
@@ -228,7 +227,7 @@ components:
 		ocispec.AnnotationTitle: unselectedResourcePath,
 	}
 	root.Layers[6] = unselectedResource
-	_, err = AssembleLayers(ctx, root, store, selection)
+	_, err = SelectLayers(ctx, root, store, selection)
 	require.ErrorContains(t, err, `SBOM resource "`+unselectedResourcePath+`" has an invalid OCI kind`)
 
 	root.Layers[6] = content.NewDescriptorFromBytes(layout.SBOMMediaTypeSyftJSON, []byte("logs sbom"))
@@ -236,13 +235,13 @@ components:
 		ocispec.AnnotationTitle:       unselectedResourcePath,
 		layout.ResourceKindAnnotation: layout.ResourceKindSBOM,
 	}
-	_, err = AssembleLayers(ctx, root, store, LayerSelection{
+	_, err = SelectLayers(ctx, root, store, LayerSelection{
 		SBOMs: &SBOMSelection{Keys: []string{"missing"}},
 	})
 	require.ErrorContains(t, err, `SBOM key "missing" not found in package`)
 }
 
-func TestAssembleLayersSelectsLegacyResourceArchives(t *testing.T) {
+func TestSelectLayersIncludesLegacyResourceArchives(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -261,21 +260,21 @@ documentation:
 
 	store := memory.New()
 	require.NoError(t, store.Push(ctx, zarfYAMLDesc, bytes.NewReader(zarfYAML)))
-	root := &oci.Manifest{Manifest: ocispec.Manifest{
+	root := &ocispec.Manifest{
 		Layers: []ocispec.Descriptor{zarfYAMLDesc, documentationDesc, sbomDesc},
-	}}
+	}
 
-	attachmentLayers, err := AssembleLayers(ctx, root, store, LayerSelection{
+	attachmentLayers, err := SelectLayers(ctx, root, store, LayerSelection{
 		Attachments: &AttachmentSelection{},
 	})
 	require.NoError(t, err)
 	require.Equal(t, []ocispec.Descriptor{zarfYAMLDesc, documentationDesc}, attachmentLayers)
 
-	sbomLayers, err := AssembleLayers(ctx, root, store, LayerSelection{SBOMs: &SBOMSelection{}})
+	sbomLayers, err := SelectLayers(ctx, root, store, LayerSelection{SBOMs: &SBOMSelection{}})
 	require.NoError(t, err)
 	require.Equal(t, []ocispec.Descriptor{zarfYAMLDesc, sbomDesc}, sbomLayers)
 
-	_, err = AssembleLayers(ctx, root, store, LayerSelection{
+	_, err = SelectLayers(ctx, root, store, LayerSelection{
 		SBOMs: &SBOMSelection{Keys: []string{"metrics"}},
 	})
 	require.EqualError(t, err, "SBOM selection by key requires package API version v1beta1+")

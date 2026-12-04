@@ -8,8 +8,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/oci/cache"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
@@ -68,8 +70,10 @@ func (o *OrasRemote) FetchManifest(ctx context.Context, desc ocispec.Descriptor)
 // layer cache when one is configured.
 func (o *OrasRemote) src() oras.ReadOnlyTarget {
 	var source oras.ReadOnlyTarget = o.repo
-	if o.retryPolicy != nil {
-		source = &retrySource{Repository: o.repo, policy: o.retryPolicy}
+	if policy := o.retryPolicy; policy != nil {
+		source = ocitransport.WithReadRetry(o.repo, func(attempt int, err error) (time.Duration, error) {
+			return policy.Retry(attempt, nil, err)
+		})
 	}
 	if o.cache != nil {
 		return cache.New(source, o.cache)

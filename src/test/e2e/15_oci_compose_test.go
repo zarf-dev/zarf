@@ -17,9 +17,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
@@ -206,12 +206,12 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 	ctx := testutil.TestContext(t)
 	ctx = logger.WithContext(ctx, test.GetLogger(t))
 
-	src, err := zoci.NewRemote(ctx, ref, oci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
+	src, err := zoci.NewRemote(ctx, ref, ocipackage.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{ //nolint:staticcheck // Exercise the legacy SDK copy path.
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)
 
-	dst, err := zoci.NewRemote(ctx, dstRef, oci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
+	dst, err := zoci.NewRemote(ctx, dstRef, ocipackage.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{ //nolint:staticcheck // Exercise the legacy SDK copy path.
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)
@@ -235,14 +235,15 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 		Retries:        5,
 	}
 
-	err = zoci.CopyPackage(ctx, src, dst, publishOptions)
+	err = zoci.CopyPackage(ctx, src, dst, publishOptions) //nolint:staticcheck // Exercise the legacy SDK copy path during the deprecation window.
 	suite.NoError(err)
 
 	srcRoot, err := src.FetchRoot(ctx)
 	suite.NoError(err)
 
+	repo := testutil.NewRepo(t, dstRef)
 	for _, layer := range srcRoot.Layers {
-		ok, err := dst.Repo().Exists(ctx, layer)
+		ok, err := repo.Exists(ctx, layer)
 		suite.True(ok)
 		suite.NoError(err)
 	}

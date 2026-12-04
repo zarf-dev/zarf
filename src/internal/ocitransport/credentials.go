@@ -1,0 +1,94 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021-Present The Zarf Authors
+
+package ocitransport
+
+import (
+	"context"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"time"
+
+	"github.com/zarf-dev/zarf/src/pkg/logger"
+	ocicredentials "github.com/zarf-dev/zarf/src/pkg/oci/v2/credentials"
+	"oras.land/oras-go/v2/registry/remote"
+	"oras.land/oras-go/v2/registry/remote/auth"
+	"oras.land/oras-go/v2/registry/remote/credentials"
+)
+
+// NewRegistryAuthClient creates a client that shares a token cache across registry
+// requests. A nil provider uses Docker credentials.
+func NewRegistryAuthClient(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}, provider ocicredentials.Provider) (*auth.Client, error) {
+	var credential auth.CredentialFunc
+	authConfigured := true
+	if provider == nil {
+		store, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
+		if err != nil {
+			return nil, fmt.Errorf("failed to get credentials: %w", err)
+		}
+		credential = credentials.Credential(store)
+		authConfigured = store.IsAuthConfigured()
+	} else {
+		credential = ORASCredentialFunc(provider)
+	}
+	transport, err := NewRegistryTransport(insecureSkipTLSVerify, responseHeaderTimeout)
+	if err != nil {
+		return nil, err
+	}
+	client := &auth.Client{
+		Client:     &http.Client{Transport: transport},
+		Cache:      auth.NewCache(),
+		Credential: credential,
+	}
+
+	if provider == nil {
+		logger.From(ctx).Debug("gathering credentials from default Docker config file", "credentialsConfigured", authConfigured)
+	}
+	if authConfigured {
+		// Authenticate serially so helpers that open a browser can warm the
+		// token cache before concurrent registry requests start.
+		for host := range preAuthHosts {
+			if host == "" {
+				continue
+			}
+			registry, err := remote.NewRegistry(host)
+			if err != nil {
+				return nil, fmt.Errorf("failed to create registry: %w", err)
+			}
+			registry.Client = client
+			_ = registry.Ping(ctx) //nolint:errcheck // Pre-authentication is best effort; the registry operation reports connection failures.
+		}
+	}
+	return client, nil
+}
+
+// ConfigureCredentials installs the provider or the default Docker store.
+func ConfigureCredentials(client *auth.Client, provider ocicredentials.Provider, log *slog.Logger) error {
+	if provider != nil {
+		client.Credential = ORASCredentialFunc(provider)
+		return nil
+	}
+	store, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to get credentials: %w", err)
+	}
+	client.Credential = credentials.Credential(store)
+	if log != nil {
+		log.Debug("gathering credentials from default Docker config file", "credentialsConfigured", store.IsAuthConfigured())
+	}
+	return nil
+}
+
+// ORASCredentialFunc adapts a credential provider for legacy registry clients.
+func ORASCredentialFunc(provider ocicredentials.Provider) auth.CredentialFunc {
+	return func(ctx context.Context, host string) (auth.Credential, error) {
+		cred, err := provider(ctx, host)
+		return auth.Credential{
+			Username:     cred.Username,
+			Password:     cred.Password,
+			RefreshToken: cred.RefreshToken,
+			AccessToken:  cred.AccessToken,
+		}, err
+	}
+}

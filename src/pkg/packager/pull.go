@@ -19,6 +19,7 @@ import (
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
@@ -26,7 +27,7 @@ import (
 
 	"github.com/mholt/archives"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
 
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
@@ -118,7 +119,7 @@ type pullOCIOptions struct {
 	OCIConcurrency    int
 	VerifyBlobOptions *signing.VerifyBlobOptions
 	Connected         bool
-	zoci.RemoteClientOptions
+	zoci.PackageRemoteOptions
 	layout.VerificationStrategy
 }
 
@@ -127,8 +128,12 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 		opts.Source = fmt.Sprintf("%s@sha256:%s", opts.Source, opts.Shasum)
 	}
 
-	platform := oci.PlatformForArch(opts.Architecture)
-	remote, err := zoci.NewRemote(ctx, opts.Source, platform, opts.RemoteClientOptions)
+	platform := ocipackage.PlatformForArch(opts.Architecture)
+	ref, err := oci.ParseReference(opts.Source)
+	if err != nil {
+		return nil, err
+	}
+	remote, err := zoci.NewPackageRemote(ctx, ref, platform, opts.PackageRemoteOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -136,8 +141,11 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 	if err != nil {
 		return nil, fmt.Errorf("could not find package %s with architecture %s: %w", opts.Source, platform.Architecture, err)
 	}
-	isPartial := false
-	pkg, err := remote.FetchZarfYAML(ctx)
+	root, err := remote.FetchManifest(ctx, desc)
+	if err != nil {
+		return nil, err
+	}
+	pkg, err := zoci.FetchPackageDefinition(ctx, root, remote)
 	if err != nil {
 		return nil, err
 	}
@@ -163,18 +171,12 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 			selection.RequestedComponents = []api.Component{}
 		}
 	}
-	layersToPull, err := remote.AssembleLayers(ctx, selection)
+	layersToPull, err := zoci.SelectLayers(ctx, root, remote, selection)
 	if err != nil {
 		return nil, err
 	}
 
-	root, err := remote.FetchRoot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(root.Layers) != len(layersToPull) {
-		isPartial = true
-	}
+	isPartial := len(root.Layers) != len(layersToPull)
 	dirPath, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
 	if err != nil {
 		return nil, err

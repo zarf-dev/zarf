@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	_ "github.com/distribution/distribution/v3/registry/storage/driver/inmemory" // used for docker test registry
@@ -127,6 +128,33 @@ func TestPublishPackageMTLS(t *testing.T) {
 		"--source-tls-key", destinationKey)
 	require.NoError(t, err, stdout, stderr)
 	require.Contains(t, stdout, "name: simple-package")
+}
+
+func TestPublishPackageFromTaggedDigest(t *testing.T) {
+	address := testutil.SetupInMemoryRegistryDynamic(testutil.TestContext(t), t)
+	sourceNamespace := "oci://" + address + "/source"
+	destinationNamespace := "oci://" + address + "/destination"
+	cache := t.TempDir()
+
+	stdout, stderr, err := e2e.Zarf(t, "package", "create", "src/test/packages/11-simple-package",
+		"--output", sourceNamespace, "--cache", cache, "--plain-http", "--skip-sbom", "--confirm")
+	require.NoError(t, err, stdout, stderr)
+
+	stdout, stderr, err = e2e.Zarf(t, "package", "inspect", "digest", sourceNamespace+"/simple-package:0.0.1",
+		"--cache", cache, "--plain-http")
+	require.NoError(t, err, stdout, stderr)
+	digest := strings.TrimSpace(stdout)
+
+	// Resolve the package by digest and publish it under the tag in the source reference.
+	const release = "/simple-package:release"
+	stdout, stderr, err = e2e.Zarf(t, "package", "publish", sourceNamespace+release+"@"+digest, destinationNamespace,
+		"--cache", cache, "--plain-http")
+	require.NoError(t, err, stdout, stderr)
+
+	stdout, stderr, err = e2e.Zarf(t, "package", "inspect", "digest", destinationNamespace+release,
+		"--cache", cache, "--plain-http")
+	require.NoError(t, err, stdout, stderr)
+	require.Equal(t, digest, strings.TrimSpace(stdout))
 }
 
 func writeRegistryTLSFiles(t *testing.T, material pki.GeneratedPKI) (caFile, certFile, keyFile string) {
