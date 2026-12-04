@@ -80,14 +80,14 @@ func PublishFromOCI(ctx context.Context, src ociv2.Reference, dst ociv2.Referenc
 	p := ociv2.PlatformForArch(arch)
 
 	// Set up remote repo clients.
-	srcRemote, err := zoci.NewRemote(ctx, src.String(), p, zoci.RemoteClientOptions{
+	srcRemote, err := zoci.NewRemote(ctx, src, p, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.SourceRegistryTLS,
 	})
 	if err != nil {
 		return fmt.Errorf("could not instantiate source remote: %w", err)
 	}
-	dstRemote, err := zoci.NewRemote(ctx, dst.String(), p, zoci.RemoteClientOptions{
+	dstRemote, err := zoci.NewRemote(ctx, dst, p, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
 	})
@@ -283,7 +283,7 @@ func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref ociv2.R
 	// Set platform
 	platform := ociv2.PlatformForArch(arch)
 
-	remote, err := zoci.NewRemote(ctx, ref.String(), platform, remoteOpts)
+	remote, err := zoci.NewRemote(ctx, ref, platform, remoteOpts)
 	if err != nil {
 		return fmt.Errorf("could not instantiate remote: %w", err)
 	}

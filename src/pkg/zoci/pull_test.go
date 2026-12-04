@@ -62,7 +62,7 @@ func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
 	platform := ociv2.PlatformForArch(pkgLayout.Definition().Build.Architecture)
-	remote, err := zoci.NewRemote(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
+	remote, err := zoci.NewRemote(ctx, packageRef, platform, zoci.RemoteClientOptions{
 		CachePath:     tmpdir,
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
@@ -160,7 +160,7 @@ func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream str
 	require.NoError(t, err)
 
 	platform := ociv2.PlatformForArch(pkgLayout.Definition().Build.Architecture)
-	r, err := zoci.NewRemote(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
+	r, err := zoci.NewRemote(ctx, packageRef, platform, zoci.RemoteClientOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)

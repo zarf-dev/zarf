@@ -1980,7 +1980,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 // It reads the definition back from the registry so it matches what was published without resolving imports again.
 func printSkeletonImportExample(ctx context.Context, pkgRef ociv2.Reference, remoteOpts zoci.RemoteClientOptions) error {
 	l := logger.From(ctx)
-	remote, err := zoci.NewRemote(ctx, pkgRef.String(), zoci.PlatformForSkeleton(), remoteOpts)
+	remote, err := zoci.NewRemote(ctx, pkgRef, zoci.PlatformForSkeleton(), remoteOpts)
 	if err != nil {
 		return fmt.Errorf("unable to create remote for %s: %w", pkgRef, err)
 	}

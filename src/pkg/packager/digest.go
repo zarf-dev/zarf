@@ -69,7 +69,11 @@ func PackageDigest(ctx context.Context, source string, opts PackageDigestOptions
 
 	case "oci":
 		platform := ociv2.PlatformForArch(helpers.ResolveArch(opts.Architecture))
-		remote, err := zoci.NewRemote(ctx, source, platform, zoci.RemoteClientOptions{
+		ref, err := ociv2.ParseReference(source)
+		if err != nil {
+			return "", fmt.Errorf("unable to connect to OCI registry: failed to parse OCI reference %q: %w", source, err)
+		}
+		remote, err := zoci.NewRemote(ctx, ref, platform, zoci.RemoteClientOptions{
 			RemoteOptions: opts.RemoteOptions,
 			RegistryTLS:   opts.RegistryTLS,
 		})
