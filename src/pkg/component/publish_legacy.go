@@ -12,7 +12,7 @@ import (
 
 // Publish publishes a component to a registry namespace.
 //
-// Deprecated: As of Zarf v1.2.0, use [PublishTo] with ociref.Reference.
+// Deprecated: Use [PublishTo] with ociref.Reference.
 func Publish(ctx context.Context, componentPath string, destination registry.Reference, opts PublishOptions) (registry.Reference, error) {
 	ref, err := PublishTo(ctx, componentPath, ocicompat.FromLegacy(destination), opts)
 	return ocicompat.ToLegacy(ref), ocicompat.WithLegacyErrors(err)
