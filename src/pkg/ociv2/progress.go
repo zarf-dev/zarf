@@ -21,6 +21,18 @@ import (
 // Report defines a function to log progress
 type Report func(bytesRead, totalBytes int64)
 
+// WithCopyProgress runs a copy operation with a target that reports transfer progress.
+// Reporting stops before it returns. A nil report uses the target directly.
+func WithCopyProgress(ctx context.Context, target oras.Target, totalBytes int64, report Report, run func(oras.Target) error) error {
+	if report == nil {
+		return run(target)
+	}
+	tracked := NewTrackedTarget(target, totalBytes, report)
+	tracked.StartReporting(ctx)
+	defer tracked.StopReporting()
+	return run(tracked.CopyTarget())
+}
+
 // DefaultReport returns a default report function
 func DefaultReport(l *slog.Logger, msg string, name string) Report {
 	return func(bytesRead, totalBytes int64) {

@@ -11,6 +11,7 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	orasv3 "github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content/file"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/config"
@@ -144,18 +145,13 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 		"size", utils.ByteFormat(float64(totalSize), 2),
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
+	report := ociv2.DefaultReport(r.Log(), "package publish in progress", r.Repo().Reference.String())
 	err = Retry(ctx, opts.Retries, func() error {
-		trackedRemote := ociv2.NewTrackedTarget(
-			r.Repo(),
-			totalSize,
-			ociv2.DefaultReport(r.Log(), "package publish in progress", r.Repo().Reference.String()),
-		)
-		trackedRemote.StartReporting(ctx)
-		defer trackedRemote.StopReporting()
-
 		// Copy the manifest and its dependencies without tagging
 		// UpdateIndex publishes the index under the destination tag
-		if err := oras.CopyGraph(ctx, pkgLayout, trackedRemote, manifestDesc, copyOpts.CopyGraphOptions); err != nil {
+		if err := ociv2.WithCopyProgress(ctx, r.Repo(), totalSize, report, func(target orasv3.Target) error {
+			return oras.CopyGraph(ctx, pkgLayout, target, manifestDesc, copyOpts.CopyGraphOptions)
+		}); err != nil {
 			return err
 		}
 
@@ -239,10 +235,10 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 		}
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
-		tracked := ociv2.NewTrackedTarget(dst, ociv2.SumDescsSize(layersToPull), ociv2.DefaultReport(r.Log(), "package pull in progress", ref))
-		tracked.StartReporting(ctx)
-		defer tracked.StopReporting()
-		return r.CopyToTarget(ctx, layersToPull, tracked.CopyTarget(), copyOpts)
+		report := ociv2.DefaultReport(r.Log(), "package pull in progress", ref)
+		return ociv2.WithCopyProgress(ctx, dst, ociv2.SumDescsSize(layersToPull), report, func(target orasv3.Target) error {
+			return r.CopyToTarget(ctx, layersToPull, target, copyOpts)
+		})
 	})
 }
 

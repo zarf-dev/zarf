@@ -270,10 +270,11 @@ func copyImage(ctx context.Context, src *oci.Store, remote oras.Target, srcName 
 	copyOpts := oras.DefaultCopyOptions
 	copyOpts.Concurrency = concurrency
 
-	trackedRemote := ociv2.NewTrackedTarget(remote, size, ociv2.DefaultReport(logger.From(ctx), "image push in progress", srcName))
-	trackedRemote.StartReporting(ctx)
-	defer trackedRemote.StopReporting()
-	_, err = oras.Copy(ctx, src, srcName, trackedRemote.CopyTarget(), dstName, copyOpts)
+	report := ociv2.DefaultReport(logger.From(ctx), "image push in progress", srcName)
+	err = ociv2.WithCopyProgress(ctx, remote, size, report, func(target oras.Target) error {
+		_, err := oras.Copy(ctx, src, srcName, target, dstName, copyOpts)
+		return err
+	})
 	if err != nil {
 		return fmt.Errorf("failed to push image %s: %w", srcName, err)
 	}
