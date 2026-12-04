@@ -196,11 +196,11 @@ type PublishSkeletonOptions struct {
 	Tag string
 }
 
-// PublishSkeletonToReference publishes a v1alpha1 skeleton to a registry
+// PublishSkeletonTo publishes a v1alpha1 skeleton to a registry
 // namespace and returns the reference built from the package metadata.
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
-func PublishSkeletonToReference(ctx context.Context, path string, ref ociref.Reference, opts PublishSkeletonOptions) (_ ociref.Reference, err error) {
+func PublishSkeletonTo(ctx context.Context, path string, ref ociref.Reference, opts PublishSkeletonOptions) (_ ociref.Reference, err error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
