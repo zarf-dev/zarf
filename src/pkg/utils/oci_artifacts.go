@@ -14,10 +14,10 @@ import (
 	"github.com/oras-project/oras-go/v3/errdef"
 	orasRemote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/oras-project/oras-go/v3/registry/remote/auth"
-	"github.com/oras-project/oras-go/v3/registry/remote/properties"
 	ociremote "github.com/sigstore/cosign/v3/pkg/oci/remote"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/types"
 )
 
@@ -92,7 +92,7 @@ func imageDigestRef(ctx context.Context, reference string, parsedRef name.Refere
 		return digestRef, nil
 	}
 
-	ref, err := properties.NewReference(reference)
+	ref, err := ociv2.ParseReference(reference)
 	if err != nil {
 		return name.Digest{}, err
 	}
@@ -117,7 +117,7 @@ func imageDigestRef(ctx context.Context, reference string, parsedRef name.Refere
 }
 
 func existsInRemote(ctx context.Context, reference string, client *auth.Client, plainHTTP bool) (bool, error) {
-	ref, err := properties.NewReference(reference)
+	ref, err := ociv2.ParseReference(reference)
 	if err != nil {
 		return false, err
 	}

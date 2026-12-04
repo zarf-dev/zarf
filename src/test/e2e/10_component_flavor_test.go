@@ -11,7 +11,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"oras.land/oras-go/v2/registry"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"sigs.k8s.io/yaml"
 
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
@@ -81,7 +81,7 @@ func TestPublishFlavor(t *testing.T) {
 	t.Log("E2E: Publish skeleton flavor package")
 	t.Parallel()
 
-	var reg registry.Reference
+	var reg ociv2.Reference
 	reg.Registry = testutil.SetupInMemoryRegistry(testutil.TestContext(t), t, 31888)
 
 	ref := reg.String()

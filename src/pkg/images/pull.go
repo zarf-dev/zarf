@@ -24,10 +24,10 @@ import (
 	"github.com/moby/moby/client/pkg/versions"
 	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content/oci"
-	"github.com/oras-project/oras-go/v3/registry/remote/properties"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"golang.org/x/sync/errgroup"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -145,7 +145,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 	uniqueHosts := map[string]struct{}{}
 	for _, v := range imagesWithOverride {
 		if v.request.Source != api.ImageSourceDaemon {
-			ref, err := properties.NewReference(v.overridden.Reference)
+			ref, err := ociv2.ParseReference(v.overridden.Reference)
 			if err != nil {
 				return nil, fmt.Errorf("invalid image reference %q: %w", v.overridden.Reference, err)
 			}
@@ -180,7 +180,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			continue
 		}
 		eg.Go(func() error {
-			ref, err := properties.NewReference(image.overridden.Reference)
+			ref, err := ociv2.ParseReference(image.overridden.Reference)
 			if err != nil {
 				return err
 			}
@@ -430,7 +430,7 @@ func saveImageFromDockerDaemon(ctx context.Context, cli *client.Client, dst *oci
 func orasSave(ctx context.Context, imageInfo imagePullInfo, index, count int, opts PullOptions, dst *oci.Store, client *auth.Client) error {
 	l := logger.From(ctx)
 	var pullSrc oras.ReadOnlyTarget
-	ref, err := properties.NewReference(imageInfo.registryOverrideRef)
+	ref, err := ociv2.ParseReference(imageInfo.registryOverrideRef)
 	if err != nil {
 		return fmt.Errorf("failed to parse image reference %s: %w", imageInfo.registryOverrideRef, err)
 	}

@@ -16,7 +16,6 @@ import (
 	orasRemote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/oras-project/oras-go/v3/registry/remote/auth"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
-	"github.com/oras-project/oras-go/v3/registry/remote/properties"
 	"github.com/spf13/cobra"
 	"github.com/zarf-dev/zarf/src/config/lang"
 	"github.com/zarf-dev/zarf/src/internal/dns"
@@ -24,6 +23,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 )
 
 // registryListResponseHeaderTimeout matches the default used by images.PushOptions/PullOptions.
@@ -135,7 +135,7 @@ func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureS
 		conn.ref = strings.Replace(repoRef, givenAddress, tunnelAddress, 1)
 	}
 
-	ref, err := properties.NewReference(conn.ref)
+	ref, err := ociv2.ParseReference(conn.ref)
 	if err != nil {
 		return registryConnection{}, fmt.Errorf("parsing repo %q: %w", conn.ref, err)
 	}
@@ -164,7 +164,7 @@ func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureS
 }
 
 func listRegistryTags(ctx context.Context, out io.Writer, conn registryConnection, plainHTTP, insecureSkipTLSVerify, fullRef, omitDigestTags bool) error {
-	ref, err := properties.NewReference(conn.ref)
+	ref, err := ociv2.ParseReference(conn.ref)
 	if err != nil {
 		return fmt.Errorf("parsing repo %q: %w", conn.ref, err)
 	}
