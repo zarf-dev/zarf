@@ -18,6 +18,7 @@ import (
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
@@ -64,7 +65,7 @@ func TestNewRemoteTransportNegotiation(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			ref, err := ociv2.ParseReference(server.URL + "/test:latest")
+			ref, err := ociref.Parse(server.URL + "/test:latest")
 			require.NoError(t, err)
 			remote, err := NewRemoteV2(context.Background(), ref, ociv2.PlatformForArch("amd64"), RemoteClientOptionsV2{
 				RemoteOptions: tt.remoteOpts,
@@ -95,7 +96,7 @@ func TestNewRemoteUsesCustomTransportForNegotiation(t *testing.T) {
 		transport, ok := server.Client().Transport.(*http.Transport)
 		require.True(t, ok)
 
-		ref, err := ociv2.ParseReference(server.URL + "/test:latest")
+		ref, err := ociref.Parse(server.URL + "/test:latest")
 		require.NoError(t, err)
 		remote, err := NewRemoteV2(context.Background(), ref, ociv2.PlatformForArch("amd64"), RemoteClientOptionsV2{
 			Transport: transport,
@@ -113,7 +114,7 @@ func TestNewRemoteUsesCustomTransportForNegotiation(t *testing.T) {
 		require.True(t, ok)
 		transport := defaultTransport.Clone()
 
-		ref, err := ociv2.ParseReference(server.URL + "/test:latest")
+		ref, err := ociref.Parse(server.URL + "/test:latest")
 		require.NoError(t, err)
 		remote, err := NewRemoteV2(context.Background(), ref, ociv2.PlatformForArch("amd64"), RemoteClientOptionsV2{
 			Transport: transport,
@@ -143,7 +144,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 			assert.NoError(t, err)
 		}))
 		t.Cleanup(registry.Close)
-		ref, err := ociv2.ParseReference(registry.URL + "/test:latest")
+		ref, err := ociref.Parse(registry.URL + "/test:latest")
 		require.NoError(t, err)
 		remote, err := NewRemoteV2(t.Context(), ref, ociv2.PlatformForArch("amd64"), RemoteClientOptionsV2{
 			RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
@@ -156,7 +157,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 	})
 
 	t.Run("registry TLS rejects HTTPS proxies", func(t *testing.T) {
-		ref, err := ociv2.ParseReference("registry.example/test:latest")
+		ref, err := ociref.Parse("registry.example/test:latest")
 		require.NoError(t, err)
 		remote, err := NewRemoteV2(t.Context(), ref, ociv2.PlatformForArch("amd64"), RemoteClientOptionsV2{
 			Transport:      &http.Transport{Proxy: http.ProxyURL(&url.URL{Scheme: "https", Host: "127.0.0.1:1"})},
@@ -215,7 +216,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 				baseRoots.AddCert(storage.Certificate())
 			}
 			base := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: baseRoots, MinVersion: tls.VersionTLS12}}
-			ref, err := ociv2.ParseReference(registry.URL + "/test:latest")
+			ref, err := ociref.Parse(registry.URL + "/test:latest")
 			require.NoError(t, err)
 			remote, err := NewRemoteV2(t.Context(), ref, ociv2.PlatformForArch("amd64"), RemoteClientOptionsV2{
 				Transport:      base,

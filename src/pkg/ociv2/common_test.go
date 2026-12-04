@@ -7,8 +7,8 @@ import (
 	"errors"
 	"testing"
 
-	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 )
 
@@ -16,7 +16,7 @@ func TestNewOrasRemoteReturnsModifierError(t *testing.T) {
 	t.Parallel()
 
 	setupErr := errors.New("registry configuration failed")
-	remote, err := ociv2.NewOrasRemote(ociv2.Reference{Registry: "registry.example.com", Repository: "packages/demo"}, ociv2.PlatformForArch("amd64"),
+	remote, err := ociv2.NewOrasRemote(ociref.Reference{Registry: "registry.example.com", Repository: "packages/demo"}, ociv2.PlatformForArch("amd64"),
 		func(*ociv2.OrasRemote) error { return setupErr })
 	require.ErrorIs(t, err, setupErr)
 	require.Nil(t, remote)
@@ -25,8 +25,8 @@ func TestNewOrasRemoteReturnsModifierError(t *testing.T) {
 func TestNewOrasRemoteRejectsInvalidReference(t *testing.T) {
 	t.Parallel()
 
-	ref := ociv2.Reference{Registry: "registry.example.com", Repository: "packages/demo", Tag: "invalid/tag"}
+	ref := ociref.Reference{Registry: "registry.example.com", Repository: "packages/demo", Tag: "invalid/tag"}
 	remote, err := ociv2.NewOrasRemote(ref, ociv2.PlatformForArch("amd64"))
-	require.ErrorIs(t, err, errdef.ErrInvalidReference)
+	require.ErrorIs(t, err, ociref.ErrInvalidReference)
 	require.Nil(t, remote)
 }

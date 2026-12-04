@@ -16,6 +16,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 )
 
@@ -50,7 +51,7 @@ func TestNewRemoteCredentialFunc(t *testing.T) {
 	transport, ok := server.Client().Transport.(*http.Transport)
 	require.True(t, ok)
 
-	remote, err := NewRemoteV2(context.Background(), ociv2.Reference{Registry: host, Repository: "test", Tag: "latest"}, ociv2.PlatformForArch("amd64"), RemoteClientOptionsV2{
+	remote, err := NewRemoteV2(context.Background(), ociref.Reference{Registry: host, Repository: "test", Tag: "latest"}, ociv2.PlatformForArch("amd64"), RemoteClientOptionsV2{
 		CredentialFunc: credentials.StaticCredentialFunc(host, credential),
 		Transport:      transport,
 	})

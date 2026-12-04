@@ -16,8 +16,8 @@ import (
 	"github.com/oras-project/oras-go/v3/registry/remote/auth"
 	ociremote "github.com/sigstore/cosign/v3/pkg/oci/remote"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/types"
 )
 
@@ -27,7 +27,7 @@ func GetCosignArtifactsV3(ctx context.Context, image string, client *auth.Client
 		return nil, fmt.Errorf("auth client is required")
 	}
 	return getCosignArtifacts(ctx, image, remoteOptions, errdef.ErrNotFound, func(ctx context.Context, reference string, plainHTTP bool) (ocispec.Descriptor, error) {
-		ref, err := ociv2.ParseReference(reference)
+		ref, err := ociref.Parse(reference)
 		if err != nil {
 			return ocispec.Descriptor{}, err
 		}

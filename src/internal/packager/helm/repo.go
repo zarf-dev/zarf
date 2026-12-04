@@ -31,7 +31,7 @@ import (
 	repov1 "helm.sh/helm/v4/pkg/repo/v1"
 
 	retry "github.com/avast/retry-go/v4"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/config/lang"
@@ -49,7 +49,7 @@ func negotiateChartPlainHTTP(ctx context.Context, ociURL string, remoteOptions t
 	if !remoteOptions.PlainHTTP {
 		return false, nil
 	}
-	ref, err := ociv2.ParseReference(strings.TrimPrefix(ociURL, helpers.OCIURLPrefix))
+	ref, err := ociref.Parse(strings.TrimPrefix(ociURL, helpers.OCIURLPrefix))
 	if err != nil {
 		return false, fmt.Errorf("unable to parse chart url %q: %w", ociURL, err)
 	}
