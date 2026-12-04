@@ -16,8 +16,8 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 )
 
-// FetchZarfYAML fetches and parses the zarf.yaml layer of an already-fetched root manifest.
-func FetchZarfYAML(ctx context.Context, root *ociv2.Manifest, fetcher content.Fetcher) (api.Package, error) {
+// FetchPackageDefinition fetches and parses the zarf.yaml layer of an already-fetched root manifest.
+func FetchPackageDefinition(ctx context.Context, root *ociv2.Manifest, fetcher content.Fetcher) (api.Package, error) {
 	descriptor := root.Locate(layout.ZarfYAML)
 	if ociv2.IsEmptyDescriptor(descriptor) {
 		return api.Package{}, fmt.Errorf("unable to find %s in the manifest", layout.ZarfYAML)
@@ -34,16 +34,16 @@ func FetchZarfYAML(ctx context.Context, root *ociv2.Manifest, fetcher content.Fe
 }
 
 // FetchZarfYAML fetches the zarf.yaml file from the remote repository.
-func (r *Remote) FetchZarfYAML(ctx context.Context) (api.Package, error) {
+func (r *RemoteV2) FetchZarfYAML(ctx context.Context) (api.Package, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
 		return api.Package{}, err
 	}
-	return FetchZarfYAML(ctx, root, r)
+	return FetchPackageDefinition(ctx, root, r)
 }
 
 // FetchImagesIndex fetches the images/index.json file from the remote repository.
-func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
+func (r *RemoteV2) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 	manifest, err := r.FetchRoot(ctx)
 	if err != nil {
 		return nil, err

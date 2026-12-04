@@ -118,7 +118,7 @@ type pullOCIOptions struct {
 	OCIConcurrency    int
 	VerifyBlobOptions *signing.VerifyBlobOptions
 	Connected         bool
-	zoci.RemoteClientOptions
+	zoci.RemoteClientOptionsV2
 	layout.VerificationStrategy
 }
 
@@ -132,7 +132,7 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse OCI reference %q: %w", opts.Source, err)
 	}
-	remote, err := zoci.NewRemote(ctx, ref, platform, opts.RemoteClientOptions)
+	remote, err := zoci.NewRemoteV2(ctx, ref, platform, opts.RemoteClientOptionsV2)
 	if err != nil {
 		return nil, err
 	}

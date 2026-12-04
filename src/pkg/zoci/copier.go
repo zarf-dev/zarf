@@ -12,8 +12,8 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 )
 
-// CopyPackage copies a zarf package from one OCI registry to another using ORAS with retry.
-func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOptions) (err error) {
+// CopyPackageV2 copies a zarf package from one OCI registry to another using ORAS with retry.
+func CopyPackageV2(ctx context.Context, src *RemoteV2, dst *RemoteV2, opts PublishOptions) (err error) {
 	if opts.OCIConcurrency <= 0 {
 		opts.OCIConcurrency = DefaultConcurrency
 	}

@@ -138,11 +138,11 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 	var packageLocation string
 	if helpers.IsOCIURL(output) {
 		pkg := pkgLayout.Definition()
-		ref, err := zoci.ReferenceFromMetadata(output, pkg)
+		ref, err := zoci.PackageReference(output, pkg)
 		if err != nil {
 			return "", err
 		}
-		remote, err := zoci.NewRemote(ctx, ref, ociv2.PlatformForArch(pkg.Build.Architecture), zoci.RemoteClientOptions{
+		remote, err := zoci.NewRemoteV2(ctx, ref, ociv2.PlatformForArch(pkg.Build.Architecture), zoci.RemoteClientOptionsV2{
 			RemoteOptions: opts.RemoteOptions,
 			RegistryTLS:   opts.DestinationRegistryTLS,
 		})

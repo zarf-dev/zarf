@@ -42,10 +42,10 @@ type PublishFromOCIOptions struct {
 	DestinationRegistryTLS *pki.GeneratedPKI
 }
 
-// PublishFromOCI takes a source and destination registry reference and a PublishFromOCIOpts and copies the package from the source to the destination.
+// PublishFromReference takes a source and destination registry reference and a PublishFromOCIOpts and copies the package from the source to the destination.
 // src and dst are references to the full package ref, e.g. my-registry.com/my-namespace/my-package:0.0.1
 // therefore any tag manipulation happens from the calling logic
-func PublishFromOCI(ctx context.Context, src ociv2.Reference, dst ociv2.Reference, opts PublishFromOCIOptions) (err error) {
+func PublishFromReference(ctx context.Context, src ociv2.Reference, dst ociv2.Reference, opts PublishFromOCIOptions) (err error) {
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -80,14 +80,14 @@ func PublishFromOCI(ctx context.Context, src ociv2.Reference, dst ociv2.Referenc
 	p := ociv2.PlatformForArch(arch)
 
 	// Set up remote repo clients.
-	srcRemote, err := zoci.NewRemote(ctx, src, p, zoci.RemoteClientOptions{
+	srcRemote, err := zoci.NewRemoteV2(ctx, src, p, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.SourceRegistryTLS,
 	})
 	if err != nil {
 		return fmt.Errorf("could not instantiate source remote: %w", err)
 	}
-	dstRemote, err := zoci.NewRemote(ctx, dst, p, zoci.RemoteClientOptions{
+	dstRemote, err := zoci.NewRemoteV2(ctx, dst, p, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
 	})
@@ -105,7 +105,7 @@ func PublishFromOCI(ctx context.Context, src ociv2.Reference, dst ociv2.Referenc
 	}
 
 	// Execute copy
-	err = zoci.CopyPackage(ctx, srcRemote, dstRemote, publishOptions)
+	err = zoci.CopyPackageV2(ctx, srcRemote, dstRemote, publishOptions)
 	if err != nil {
 		return fmt.Errorf("could not copy package: %w", err)
 	}
@@ -127,9 +127,9 @@ type PublishPackageOptions struct {
 	Tag string
 }
 
-// PublishPackage takes a package layout and pushes the package to the given registry.
+// PublishPackageToReference takes a package layout and pushes the package to the given registry.
 // dst is the path to the registry namespace, e.g. my-registry.com/my-namespace. The full package ref is created using the package name and returned
-func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst ociv2.Reference, opts PublishPackageOptions) (ociv2.Reference, error) {
+func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLayout, dst ociv2.Reference, opts PublishPackageOptions) (ociv2.Reference, error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
@@ -156,12 +156,12 @@ func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst oc
 		Tag: opts.Tag,
 	}
 	// Build Reference for remote from registry location and pkg
-	pkgRef, err := zoci.ReferenceFromMetadataWithOptions(dst.String(), pkgLayout.Definition(), referenceOptions)
+	pkgRef, err := zoci.PackageReferenceWithOptions(dst.String(), pkgLayout.Definition(), referenceOptions)
 	if err != nil {
 		return ociv2.Reference{}, err
 	}
 
-	if err := pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
+	if err := pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.RegistryTLS,
 	}); err != nil {
@@ -195,11 +195,11 @@ type PublishSkeletonOptions struct {
 	Tag string
 }
 
-// PublishSkeleton takes a Path to the package definition and uploads a skeleton package to the given a registry.
+// PublishSkeletonToReference takes a Path to the package definition and uploads a skeleton package to the given a registry.
 // dst is the path to the registry namespace, e.g. my-registry.com/my-namespace. The full package ref is created using the package name and returned
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
-func PublishSkeleton(ctx context.Context, path string, ref ociv2.Reference, opts PublishSkeletonOptions) (_ ociv2.Reference, err error) {
+func PublishSkeletonToReference(ctx context.Context, path string, ref ociv2.Reference, opts PublishSkeletonOptions) (_ ociv2.Reference, err error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
@@ -263,11 +263,11 @@ func PublishSkeleton(ctx context.Context, path string, ref ociv2.Reference, opts
 		Tag: opts.Tag,
 	}
 	// Build Reference for remote from registry location and pkg
-	pkgRef, err := zoci.ReferenceFromMetadataWithOptions(ref.String(), pkgLayout.Definition(), referenceOptions)
+	pkgRef, err := zoci.PackageReferenceWithOptions(ref.String(), pkgLayout.Definition(), referenceOptions)
 	if err != nil {
 		return ociv2.Reference{}, err
 	}
-	err = pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
+	err = pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
 	})
@@ -278,12 +278,12 @@ func PublishSkeleton(ctx context.Context, path string, ref ociv2.Reference, opts
 }
 
 // pushToRemote pushes a package to the given reference
-func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref ociv2.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptions) error {
+func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref ociv2.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptionsV2) error {
 	arch := layout.Definition().Metadata.Architecture
 	// Set platform
 	platform := ociv2.PlatformForArch(arch)
 
-	remote, err := zoci.NewRemote(ctx, ref, platform, remoteOpts)
+	remote, err := zoci.NewRemoteV2(ctx, ref, platform, remoteOpts)
 	if err != nil {
 		return fmt.Errorf("could not instantiate remote: %w", err)
 	}

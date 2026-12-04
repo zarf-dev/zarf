@@ -152,7 +152,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			uniqueHosts[ref.Registry] = struct{}{}
 		}
 	}
-	client, err := NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, opts.ResponseHeaderTimeout, uniqueHosts)
+	client, err := NewAuthClientFromDockerV3(ctx, opts.InsecureSkipTLSVerify, opts.ResponseHeaderTimeout, uniqueHosts)
 	if err != nil {
 		return nil, err
 	}

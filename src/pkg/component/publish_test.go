@@ -92,7 +92,7 @@ func TestPublishComponentAndAssembleRepeatedRemoteImportResources(t *testing.T) 
 	componentPath := filepath.Join(componentDir, "component.yaml")
 	require.NoError(t, os.WriteFile(componentPath, componentYAML, 0o600))
 
-	published, err := Publish(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	published, err := PublishToReference(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
 	packageDir := t.TempDir()
@@ -200,7 +200,7 @@ func TestPublishComponentChartRevisionOverrides(t *testing.T) {
 	}
 	path := filepath.Join(dir, "component.yaml")
 	writeConfig(path, parent)
-	published, err := Publish(ctx, path, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	published, err := PublishToReference(ctx, path, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 	config, _ := getPublishedComponent(ctx, t, published)
 	base.Component.Charts[0].HelmRepository.Version = "2.0.0"
@@ -210,13 +210,13 @@ func TestPublishComponentChartRevisionOverrides(t *testing.T) {
 
 	parent.Component.Charts[0].HelmRepository.URL = "https://example.com/other-charts"
 	writeConfig(path, parent)
-	_, err = Publish(ctx, path, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	_, err = PublishToReference(ctx, path, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.ErrorContains(t, err, "cannot override helmRepository.url")
 
 	parent.Component.Charts[0].HelmRepository.URL = ""
 	parent.Component.Charts[0].OCI = &v1beta1.OCISource{URL: "oci://example.com/chart", Ref: v1beta1.OCIRef{Tag: "v2"}}
 	writeConfig(path, parent)
-	_, err = Publish(ctx, path, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	_, err = PublishToReference(ctx, path, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.ErrorContains(t, err, `chart "helm" must include exactly one source`)
 }
 
@@ -224,7 +224,7 @@ func TestPublishComponent(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	published, err := Publish(ctx, filepath.Join("testdata", "publish-component-v1beta1", "component.yaml"), createRegistry(ctx, t), PublishOptions{
+	published, err := PublishToReference(ctx, filepath.Join("testdata", "publish-component-v1beta1", "component.yaml"), createRegistry(ctx, t), PublishOptions{
 		SignManifestOptions: nil,
 		RemoteOptions:       defaultTestRemoteOptions(),
 	})
@@ -284,7 +284,7 @@ func TestPublishComponentRequiresChartNamespace(t *testing.T) {
 	ctx := t.Context()
 	_, err = load.ComponentDefinition(ctx, componentPath, load.ComponentOptions{})
 	require.ErrorContains(t, err, `chart "local-chart" must include a namespace`)
-	_, err = Publish(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	_, err = PublishToReference(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.ErrorContains(t, err, `chart "local-chart" must include a namespace`)
 }
 
@@ -295,7 +295,7 @@ func TestPublishComponentSignsManifest(t *testing.T) {
 	signOpts := signing.DefaultSignManifestOptions()
 	signOpts.Key = filepath.Join("..", "signing", "testdata", "cosign.key")
 	signOpts.Password = "test"
-	published, err := Publish(ctx, filepath.Join("testdata", "publish-component-v1beta1", "component.yaml"), createRegistry(ctx, t), PublishOptions{
+	published, err := PublishToReference(ctx, filepath.Join("testdata", "publish-component-v1beta1", "component.yaml"), createRegistry(ctx, t), PublishOptions{
 		SignManifestOptions: &signOpts,
 		RemoteOptions:       defaultTestRemoteOptions(),
 	})
@@ -315,7 +315,7 @@ func TestPublishComponentDoesNotTagOnSigningFailure(t *testing.T) {
 	signOpts := signing.DefaultSignManifestOptions()
 	signOpts.Key = filepath.Join(t.TempDir(), "missing.key")
 
-	_, err := Publish(ctx, componentPath, destination, PublishOptions{
+	_, err := PublishToReference(ctx, componentPath, destination, PublishOptions{
 		SignManifestOptions: &signOpts,
 		RemoteOptions:       defaultTestRemoteOptions(),
 	})
@@ -325,7 +325,7 @@ func TestPublishComponentDoesNotTagOnSigningFailure(t *testing.T) {
 	require.NoError(t, err)
 	componentRef, err := componentReference(destination, config)
 	require.NoError(t, err)
-	remote, err := zoci.NewRemote(ctx, componentRef, ocispec.Platform{}, zoci.RemoteClientOptions{
+	remote, err := zoci.NewRemoteV2(ctx, componentRef, ocispec.Platform{}, zoci.RemoteClientOptionsV2{
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
 	require.NoError(t, err)
@@ -337,7 +337,7 @@ func TestPublishComponentFlavor(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	published, err := Publish(ctx, filepath.Join("testdata", "publish-component-v1beta1", "component-flavor.yaml"), createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	published, err := PublishToReference(ctx, filepath.Join("testdata", "publish-component-v1beta1", "component-flavor.yaml"), createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 	require.Equal(t, "0.0.1-test", published.Tag)
 
@@ -348,7 +348,7 @@ func TestPublishComponentFlavor(t *testing.T) {
 func TestPublishComponentRejectsNegativeRetries(t *testing.T) {
 	t.Parallel()
 
-	_, err := Publish(context.Background(), filepath.Join("testdata", "publish-component-v1beta1", "component.yaml"), createRegistry(context.Background(), t), PublishOptions{
+	_, err := PublishToReference(context.Background(), filepath.Join("testdata", "publish-component-v1beta1", "component.yaml"), createRegistry(context.Background(), t), PublishOptions{
 		Retries:       -1,
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
@@ -373,7 +373,7 @@ component:
     - source: remote-file.txt
       destination: /tmp/remote-file.txt
 `), 0o600))
-	remote, err := Publish(ctx, remoteComponentPath, destination, PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	remote, err := PublishToReference(ctx, remoteComponentPath, destination, PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
 	childDir := filepath.Join(root, "child")
@@ -400,7 +400,7 @@ component:
       - path: child/component.yaml
 `), 0o600))
 
-	published, err := Publish(ctx, componentPath, destination, PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	published, err := PublishToReference(ctx, componentPath, destination, PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
 	component, manifest := getPublishedComponent(ctx, t, published)
@@ -432,7 +432,7 @@ component:
 `, archivePath))
 	require.NoError(t, os.WriteFile(componentPath, componentYAML, 0o600))
 
-	published, err := Publish(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	published, err := PublishToReference(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
 	component, manifest := getPublishedComponent(ctx, t, published)
@@ -504,7 +504,7 @@ component:
       - path: child/component.yaml
 `), 0o600))
 
-	published, err := Publish(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	published, err := PublishToReference(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
 	component, manifest := getPublishedComponent(ctx, t, published)
@@ -589,7 +589,7 @@ component:
       - path: child/component.yaml
 `)
 
-	published, err := Publish(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	published, err := PublishToReference(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
 	packageDir := t.TempDir()
@@ -653,7 +653,7 @@ component:
       - path: arm64.yaml
 `), 0o600))
 
-	published, err := Publish(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	published, err := PublishToReference(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
 	component, _ := getPublishedComponentForArchitecture(ctx, t, published, "arm64")
@@ -690,7 +690,7 @@ component:
       destination: /tmp/variant.txt
 `, flavor, architecture, architecture)
 		require.NoError(t, os.WriteFile(componentPath, []byte(componentYAML), 0o600))
-		published, err := Publish(ctx, componentPath, destination, PublishOptions{
+		published, err := PublishToReference(ctx, componentPath, destination, PublishOptions{
 			SignManifestOptions: &signOpts,
 			RemoteOptions:       defaultTestRemoteOptions(),
 		})
@@ -763,9 +763,9 @@ metadata:
 
 	generic := writeComponent(t, "generic.yaml", "")
 	arm64 := writeComponent(t, "arm64.yaml", "arm64")
-	_, err := Publish(ctx, generic, destination, PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	_, err := PublishToReference(ctx, generic, destination, PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
-	_, err = Publish(ctx, arm64, destination, PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	_, err = PublishToReference(ctx, arm64, destination, PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.ErrorContains(t, err, "architecture-generic artifact")
 }
 
@@ -815,7 +815,7 @@ func TestPublishComponentNormalizesExternalResources(t *testing.T) {
 	componentPath := filepath.Join(componentDir, "component.yaml")
 	require.NoError(t, os.WriteFile(componentPath, componentYAML, 0o600))
 
-	published, err := Publish(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	published, err := PublishToReference(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
 	publishedComponent, manifest := getPublishedComponent(ctx, t, published)
@@ -861,7 +861,7 @@ component:
 `)
 	require.NoError(t, os.WriteFile(componentPath, componentYAML, 0o600))
 
-	_, err := Publish(context.Background(), componentPath, createRegistry(context.Background(), t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	_, err := PublishToReference(context.Background(), componentPath, createRegistry(context.Background(), t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.EqualError(t, err, "onCreate actions are not supported for published remote components")
 }
 
@@ -885,7 +885,7 @@ component:
 	require.NoError(t, os.WriteFile(componentPath, componentYAML, 0o600))
 
 	ctx := context.Background()
-	_, err := Publish(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	_, err := PublishToReference(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.ErrorContains(t, err, `manifest "app" uses kustomize.allowAnyDirectory`)
 }
 

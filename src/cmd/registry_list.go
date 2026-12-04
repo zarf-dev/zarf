@@ -97,7 +97,7 @@ type registryConnection struct {
 func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureSkipTLSVerify bool) (registryConnection, error) {
 	l := logger.From(ctx)
 
-	client, err := images.NewAuthClientFromDocker(ctx, insecureSkipTLSVerify, registryListResponseHeaderTimeout, nil)
+	client, err := images.NewAuthClientFromDockerV3(ctx, insecureSkipTLSVerify, registryListResponseHeaderTimeout, nil)
 	if err != nil {
 		return registryConnection{}, err
 	}

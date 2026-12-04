@@ -18,7 +18,7 @@ import (
 )
 
 // PushPackage publishes the zarf package to the remote repository.
-func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (_ ocispec.Descriptor, err error) {
+func (r *RemoteV2) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (_ ocispec.Descriptor, err error) {
 	l := logger.From(ctx)
 
 	start := time.Now()
@@ -71,7 +71,7 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 	return manifestDesc, nil
 }
 
-func (r *Remote) publishPackageIndex(ctx context.Context, tag string, manifest ocispec.Descriptor) error {
+func (r *RemoteV2) publishPackageIndex(ctx context.Context, tag string, manifest ocispec.Descriptor) error {
 	// Keep package index digests stable across local publishing and registry copies.
 	index, err := r.StageIndex(ctx, tag, ocispec.Descriptor{
 		MediaType: ocispec.MediaTypeImageManifest,

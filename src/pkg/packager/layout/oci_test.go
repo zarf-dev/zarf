@@ -130,7 +130,7 @@ attachments:
 
 	p := &PackageLayout{dirPath: dir}
 	require.NoError(t, p.computeManifest(context.Background()))
-	manifest, err := p.Manifest()
+	manifest, err := p.OCIManifest()
 	require.NoError(t, err)
 
 	descriptors := map[string]ocispec.Descriptor{}
@@ -192,7 +192,7 @@ func TestComputeManifest_UsesDefinitionAPIVersionForConfig(t *testing.T) {
 	p := &PackageLayout{dirPath: dir}
 	require.NoError(t, p.computeManifest(context.Background()))
 
-	manifest, err := p.Manifest()
+	manifest, err := p.OCIManifest()
 	require.NoError(t, err)
 	config, err := p.Fetch(context.Background(), manifest.Config)
 	require.NoError(t, err)

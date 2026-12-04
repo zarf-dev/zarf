@@ -86,7 +86,7 @@ components:
 				require.NoError(t, err)
 				dst := src
 				dst.Tag = "copy-" + tt.want
-				require.NoError(t, PublishFromOCI(ctx, src, dst, PublishFromOCIOptions{Architecture: tt.option, RemoteOptions: defaultTestRemoteOptions()}))
+				require.NoError(t, PublishFromReference(ctx, src, dst, PublishFromOCIOptions{Architecture: tt.option, RemoteOptions: defaultTestRemoteOptions()}))
 				copied, err := LoadPackage(ctx, "oci://"+dst.String(), LoadOptions{Architecture: tt.want, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, copied.Cleanup()) })
