@@ -29,7 +29,7 @@ func TestCopyToTargetCopiesOnlyRequestedLayers(t *testing.T) {
 		Tag:        "example",
 	}
 	cache := memory.New()
-	remote, err := NewOrasRemote(ref.String(), ocispec.Platform{}, WithPlainHTTP(true),
+	remote, err := NewOrasRemote(ref, ocispec.Platform{}, WithPlainHTTP(true),
 		WithCache(cache), WithRetryPolicy(testRetryPolicy(1)))
 	require.NoError(t, err)
 
@@ -71,7 +71,7 @@ func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
 	layer := []byte("package layer")
 	layerDesc := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeImageLayer, layer)
 	manifest := testutil.PushSinglePlatformImageWithLayer(ctx, t, repo, "amd64", layerDesc)
-	ref := address + "/packages:untagged@" + manifest.Digest.String()
+	ref := Reference{Registry: address, Repository: "packages", Tag: "untagged", Digest: manifest.Digest.String()}
 
 	cacheDir := t.TempDir()
 	remote, err := NewOrasRemote(ref, PlatformForArch("amd64"), WithCacheDir(cacheDir), WithPlainHTTP(true))

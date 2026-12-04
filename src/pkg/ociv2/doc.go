@@ -5,6 +5,8 @@
 //
 // Use [NewOrasRemote] to configure registry access, [WithCacheDir] to cache blobs
 // on disk, and [WithRetryPolicy] to enable resumable blob reads.
+// Use [ParseReference] to turn a raw string into a [Reference] before constructing
+// a remote. The remote uses the configured platform to resolve manifests from an index.
 //
 // When migrating from the oci package, use [OrasRemote.Reference] for the
 // artifact's tag or digest and [OrasRemote.Repo] for ORAS repository operations.

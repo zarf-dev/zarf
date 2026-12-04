@@ -29,11 +29,11 @@ func TestStageIndexAndTag(t *testing.T) {
 		Repository: "components",
 		Tag:        "example",
 	}
-	amd64, err := NewOrasRemote(ref.String(), ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
+	amd64, err := NewOrasRemote(ref, ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
 	require.NoError(t, err)
 	armRef := ref
 	armRef.Tag = "other"
-	arm64, err := NewOrasRemote(armRef.String(), ocispec.Platform{Architecture: "arm64"}, WithPlainHTTP(true))
+	arm64, err := NewOrasRemote(armRef, ocispec.Platform{Architecture: "arm64"}, WithPlainHTTP(true))
 	require.NoError(t, err)
 
 	amd64First := pushManifest(ctx, t, amd64, "amd64-first")
@@ -95,7 +95,7 @@ func TestStageIndexRejectsMismatchedDescriptor(t *testing.T) {
 	expected := []byte(`{"schemaVersion":2,"manifests":[]}`)
 	received := []byte(`{"schemaVersion":3,"manifests":[]}`)
 	descriptor := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, expected)
-	remote, err := NewOrasRemote("example.com/components:original", ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
+	remote, err := NewOrasRemote(Reference{Registry: "example.com", Repository: "components", Tag: "original"}, ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
 	require.NoError(t, err)
 	remote.Repo().Registry.Client = staticResponseClient{body: received, digest: descriptor.Digest.String()}
 

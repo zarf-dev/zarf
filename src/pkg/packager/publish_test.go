@@ -207,7 +207,7 @@ func TestPublishSkeleton(t *testing.T) {
 			// This verifies that publish deletes the manifest that is auto created by oras
 			require.NoFileExists(t, expectedPkg.Metadata.Name)
 
-			rmt, err := zoci.NewRemote(ctx, ref.String(), zoci.PlatformForSkeleton(), zoci.RemoteClientOptions{
+			rmt, err := zoci.NewRemote(ctx, ref, zoci.PlatformForSkeleton(), zoci.RemoteClientOptions{
 				RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 			})
 			require.NoError(t, err)
@@ -371,7 +371,7 @@ func TestPublishPackageDeterministic(t *testing.T) {
 
 			// Attempt to get the digest
 			platform := ociv2.PlatformForArch(layoutExpected.Definition().Build.Architecture)
-			remote, err := zoci.NewRemote(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
+			remote, err := zoci.NewRemote(ctx, packageRef, platform, zoci.RemoteClientOptions{
 				RemoteOptions: tc.opts.RemoteOptions,
 			})
 			require.NoError(t, err)
