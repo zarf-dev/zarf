@@ -5,15 +5,24 @@
 package syft
 
 import (
+	"runtime/debug"
+
 	"github.com/anchore/clio"
 	syftCLI "github.com/anchore/syft/cmd/syft/cli"
 	"github.com/spf13/cobra"
+
+	"github.com/zarf-dev/zarf/src/cmd/internal/buildversion"
 )
 
-// NewCommand returns a Syft root that reports the supplied build version.
-func NewCommand(buildVersion string) *cobra.Command {
-	return syftCLI.Command(clio.Identification{
+// NewCommand returns a Syft root.
+func NewCommand() *cobra.Command {
+	info, _ := debug.ReadBuildInfo()
+	return syftCLI.Command(identification(info))
+}
+
+func identification(info *debug.BuildInfo) clio.Identification {
+	return clio.Identification{
 		Name:    "syft",
-		Version: buildVersion,
-	})
+		Version: buildversion.FromInfo(info, "github.com/anchore/syft"),
+	}
 }

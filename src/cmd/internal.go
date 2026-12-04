@@ -89,46 +89,20 @@ func (o *internalGenCliDocsOptions) run(_ *cobra.Command, _ []string) error {
 	// Don't include the datestamp in the output
 	o.rootCmd.DisableAutoGenTag = true
 
-	resetStringFlags := func(cmd *cobra.Command) {
-		cmd.Flags().VisitAll(func(flag *pflag.Flag) {
-			if flag.Value.Type() == "string" {
-				flag.DefValue = ""
-			}
-		})
-	}
-
 	for _, cmd := range o.rootCmd.Commands() {
-		if cmd.Use == "tools" {
-			for _, toolCmd := range cmd.Commands() {
-				// If the command is a vendored command, add a dummy flag to hide root flags from the docs
-				if checkVendorOnlyFromPath(toolCmd) {
-					addHiddenDummyFlag(toolCmd, "log-level")
-					addHiddenDummyFlag(toolCmd, "log-format")
-					addHiddenDummyFlag(toolCmd, "architecture")
-					addHiddenDummyFlag(toolCmd, "no-log-file")
-					addHiddenDummyFlag(toolCmd, "cache")
-					addHiddenDummyFlag(toolCmd, "tmpdir")
-					addHiddenDummyFlag(toolCmd, "no-color")
-				}
-
-				// Publish one overview per embedded CLI. Its native help covers subcommands.
-				switch toolCmd.Name() {
-				case "helm", "kubectl", "monitor", "sbom", "yq":
-					toolCmd.RemoveCommand(toolCmd.Commands()...)
-				}
-
-				// Omit machine-specific string defaults from generated tool docs.
-				if toolCmd.Use == "helm" || toolCmd.Use == "sbom" || toolCmd.Use == "kubectl" {
-					toolCmd.PersistentFlags().VisitAll(func(flag *pflag.Flag) {
-						if flag.Value.Type() == "string" {
-							flag.DefValue = ""
-						}
-					})
-					resetStringFlags(toolCmd)
-				}
-
-				if toolCmd.Use == "monitor" {
-					resetStringFlags(toolCmd)
+		if cmd.Name() != "tools" {
+			continue
+		}
+		for _, tool := range cmd.Commands() {
+			if tool.Annotations[embeddedToolRoute] == "true" {
+				tool.Long = fmt.Sprintf("Run `%s --help` for the embedded tool's options and subcommands.", tool.CommandPath())
+				o.rootCmd.PersistentFlags().VisitAll(func(flag *pflag.Flag) {
+					addHiddenDummyFlag(tool, flag.Name)
+				})
+			} else if checkVendorOnlyFromPath(tool) {
+				// Registry still includes Crane commands with their own flags.
+				for _, flag := range []string{"log-level", "log-format", "architecture", "no-log-file", "cache", "tmpdir", "no-color"} {
+					addHiddenDummyFlag(tool, flag)
 				}
 			}
 		}

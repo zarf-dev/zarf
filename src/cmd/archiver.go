@@ -6,24 +6,23 @@ package cmd
 
 import (
 	"github.com/spf13/cobra"
+	"github.com/zarf-dev/zarf/src/cmd/internal/buildversion"
 	"github.com/zarf-dev/zarf/src/config/lang"
 	"github.com/zarf-dev/zarf/src/pkg/archive"
 )
 
-// ldflags github.com/zarf-dev/zarf/src/cmd.archivesVersion=x.x.x
-var archivesVersion string
-
 func newArchiverCommand() *cobra.Command {
+	version := buildversion.Module("github.com/mholt/archives")
 	cmd := &cobra.Command{
 		Use:     "archiver",
 		Aliases: []string{"a"},
 		Short:   lang.CmdToolsArchiverShort,
-		Version: archivesVersion,
+		Version: version,
 	}
 
 	cmd.AddCommand(newArchiverCompressCommand())
 	cmd.AddCommand(newArchiverDecompressCommand())
-	cmd.AddCommand(newToolsVersionCmd("mholt/archives", archivesVersion))
+	cmd.AddCommand(newToolsVersionCmd("mholt/archives", version))
 
 	return cmd
 }

@@ -15,14 +15,13 @@ import (
 )
 
 // NewCommand returns a kubectl root. Plugin lookup uses this tree and the
-// supplied arguments. The supplied build version is reported by --version.
-func NewCommand(buildVersion string, args []string, streams genericiooptions.IOStreams) *cobra.Command {
+// supplied arguments.
+func NewCommand(args []string, streams genericiooptions.IOStreams) *cobra.Command {
 	root := kubecmd.NewDefaultKubectlCommandWithArgs(kubecmd.KubectlOptions{
 		Arguments:     append([]string{"kubectl"}, args...),
 		IOStreams:     streams,
 		PluginHandler: kubecmd.NewDefaultPluginHandler(plugin.ValidPluginFilenamePrefixes),
 	})
-	root.Version = buildVersion
 	root.SetArgs(append([]string{}, args...))
 	root.SetIn(streams.In)
 	root.SetOut(streams.Out)

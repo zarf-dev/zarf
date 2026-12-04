@@ -5,64 +5,80 @@ package cmd
 
 import (
 	"strings"
+	"sync"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"k8s.io/cli-runtime/pkg/genericiooptions"
-	kubeversion "k8s.io/component-base/version"
 
+	"github.com/zarf-dev/zarf/src/cmd/tools/helm"
+	"github.com/zarf-dev/zarf/src/cmd/tools/k9s"
 	"github.com/zarf-dev/zarf/src/cmd/tools/kubectl"
 	"github.com/zarf-dev/zarf/src/cmd/tools/syft"
+	"github.com/zarf-dev/zarf/src/cmd/tools/yq"
 	"github.com/zarf-dev/zarf/src/config/lang"
 )
 
-// ldflags github.com/zarf-dev/zarf/src/cmd.syftVersion=x.x.x
-var syftVersion string
-
 const embeddedToolRoute = "zarf.dev/embedded-tool-route"
+
+// Upstream tools can share process-wide Cobra hooks and options.
+var embeddedToolMu sync.Mutex
+
+func newHelmCommand() *cobra.Command {
+	return newEmbeddedToolCommand("helm", "The Helm package manager for Kubernetes.", nil,
+		func(args []string, streams genericiooptions.IOStreams) (*cobra.Command, error) {
+			return helm.NewCommand(args, streams.Out)
+		})
+}
+
+func newK9sCommand() *cobra.Command {
+	return newEmbeddedToolCommand("monitor", lang.CmdToolsMonitorShort, []string{"m", "k9s"},
+		func(_ []string, _ genericiooptions.IOStreams) (*cobra.Command, error) {
+			return k9s.NewCommand()
+		})
+}
 
 func newKubectlCommand() *cobra.Command {
 	return newEmbeddedToolCommand("kubectl", "kubectl controls the Kubernetes cluster manager", []string{"k"},
-		func(args []string, streams genericiooptions.IOStreams) *cobra.Command {
-			return kubectl.NewCommand(kubeversion.Get().GitVersion, args, streams)
+		func(args []string, streams genericiooptions.IOStreams) (*cobra.Command, error) {
+			return kubectl.NewCommand(args, streams), nil
 		})
 }
 
 func newSbomCommand() *cobra.Command {
 	return newEmbeddedToolCommand("sbom", lang.CmdToolsSbomShort, []string{"s", "syft"},
-		func(_ []string, _ genericiooptions.IOStreams) *cobra.Command {
-			return syft.NewCommand(syftVersion)
+		func(_ []string, _ genericiooptions.IOStreams) (*cobra.Command, error) {
+			return syft.NewCommand(), nil
 		})
 }
 
-// newEmbeddedToolCommand creates a new Cobra command for an embedded tool.
-// this allows the embedded tool to be executed as if it were a standalone command, while still being integrated into the Zarf CLI.
-func newEmbeddedToolCommand(name, short string, aliases []string, newRoot func([]string, genericiooptions.IOStreams) *cobra.Command) *cobra.Command {
+func newYQCommand() *cobra.Command {
+	return newEmbeddedToolCommand("yq", "yq is a lightweight and portable command-line data file processor.", nil,
+		func(_ []string, _ genericiooptions.IOStreams) (*cobra.Command, error) {
+			return yq.NewCommand(), nil
+		})
+}
+
+func newEmbeddedToolCommand(name, short string, aliases []string, newRoot func([]string, genericiooptions.IOStreams) (*cobra.Command, error)) *cobra.Command {
 	return &cobra.Command{
 		Use:         name,
 		Short:       short,
 		Aliases:     aliases,
 		Annotations: map[string]string{embeddedToolRoute: "true"},
-		// After Zarf resolves the route, forward the remaining arguments intact
-		// so the tool's own parser decides which flags it accepts.
+		// The wrapper passes the tool's arguments to its native parser.
 		DisableFlagParsing: true,
-		// Report only global flags the user supplied and Cobra parsed.
-		PersistentPreRun: func(route *cobra.Command, _ []string) {
-			var ignored []string
-			route.Root().PersistentFlags().VisitAll(func(flag *pflag.Flag) {
-				if flag.Changed {
-					ignored = append(ignored, "--"+flag.Name)
-				}
-			})
-			if len(ignored) > 0 {
-				route.PrintErrf("Warning: Zarf global flags are deprecated and ignored for embedded tools. Remove these flags: %s\n", strings.Join(ignored, ", "))
-			}
-		},
+		PersistentPreRun:   warnEmbeddedToolFlags,
 		RunE: func(route *cobra.Command, args []string) error {
+			embeddedToolMu.Lock()
+			defer embeddedToolMu.Unlock()
+
 			streams := genericiooptions.IOStreams{In: route.InOrStdin(), Out: route.OutOrStdout(), ErrOut: route.ErrOrStderr()}
-			// Keep the real root unattached so its commands see only their own
-			// ancestors, siblings, and flags when they inspect the command tree.
-			root := newRoot(args, streams)
+			// Keep the native root detached. Plugin lookup and tool introspection
+			// then see only the tool's own commands and flags.
+			root, err := newRoot(args, streams)
+			if err != nil {
+				return err
+			}
 			if root.Annotations == nil {
 				root.Annotations = make(map[string]string)
 			}
@@ -81,30 +97,55 @@ func newEmbeddedToolCommand(name, short string, aliases []string, newRoot func([
 	}
 }
 
-// Parse only the prefix before "tools". The wrapper must receive every argument
-// after that boundary so it can leave them to the selected tool.
-func parseEmbeddedToolPrefix(root *cobra.Command, args []string) error {
-	if len(args) == 0 || !strings.HasPrefix(args[0], "-") {
-		return nil
+func warnEmbeddedToolFlags(route *cobra.Command, _ []string) {
+	var ignored []string
+	route.Root().PersistentFlags().VisitAll(func(flag *pflag.Flag) {
+		if flag.Changed {
+			ignored = append(ignored, "--"+flag.Name)
+		}
+	})
+	if len(ignored) > 0 {
+		route.PrintErrf("Warning: Zarf global flags are deprecated and ignored for embedded tools. Remove these flags: %s\n", strings.Join(ignored, ", "))
 	}
-	tool, _, err := root.Find(args)
-	if err != nil || tool.Annotations[embeddedToolRoute] != "true" {
-		return nil
-	}
+}
 
+// findEmbeddedTool keeps the native argument suffix intact, dropping any
+// Zarf globals before the tools group from the tool's arguments.
+func findEmbeddedTool(root *cobra.Command, args []string) (tool *cobra.Command, nativeArgs []string, prefixEnd int) {
+	tool, nativeArgs, err := root.Find(args)
+	if err != nil || tool.Annotations[embeddedToolRoute] != "true" {
+		return nil, nil, 0
+	}
+	if len(args) == 0 || !strings.HasPrefix(args[0], "-") {
+		return tool, nativeArgs, 0
+	}
 	group := tool.Parent()
 	for i, arg := range args {
 		if arg != group.Name() && !group.HasAlias(arg) {
 			continue
 		}
-		// Cobra distinguishes the group name from a flag value with the same text.
+		// A flag value may have the same spelling as the group.
 		if found, _, err := root.Find(args[:i+1]); err == nil && found == group {
-			if err := root.ParseFlags(args[:i]); err != nil {
-				return err
+			_, nativeArgs, err := root.Find(args[i:])
+			if err == nil {
+				return tool, nativeArgs, i
 			}
-			root.SetArgs(args[i:])
-			break
 		}
 	}
+	return nil, nil, 0
+}
+
+func parseEmbeddedToolPrefix(root *cobra.Command, args []string) error {
+	if len(args) == 0 || !strings.HasPrefix(args[0], "-") {
+		return nil
+	}
+	_, _, prefixEnd := findEmbeddedTool(root, args)
+	if prefixEnd == 0 {
+		return nil
+	}
+	if err := root.ParseFlags(args[:prefixEnd]); err != nil {
+		return err
+	}
+	root.SetArgs(args[prefixEnd:])
 	return nil
 }

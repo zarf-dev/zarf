@@ -5,6 +5,8 @@ package kubectl_test
 
 import (
 	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -13,10 +15,16 @@ import (
 	"github.com/zarf-dev/zarf/src/cmd/tools/kubectl"
 )
 
-func TestNewCommandVersion(t *testing.T) {
+func TestNewCommandReadsExplicitKubeconfig(t *testing.T) {
+	kubeconfig := filepath.Join(t.TempDir(), "kubeconfig")
+	require.NoError(t, os.WriteFile(kubeconfig, []byte("apiVersion: v1\nkind: Config\ncurrent-context: embedded\n"), 0o600))
+
 	var out bytes.Buffer
-	cmd := kubectl.NewCommand("v9.8.7-example", []string{"--version"}, genericiooptions.IOStreams{Out: &out})
+	cmd := kubectl.NewCommand(
+		[]string{"config", "current-context", "--kubeconfig", kubeconfig},
+		genericiooptions.IOStreams{Out: &out},
+	)
 
 	require.NoError(t, cmd.ExecuteContext(t.Context()))
-	require.Equal(t, "kubectl version v9.8.7-example\n", out.String())
+	require.Equal(t, "embedded\n", out.String())
 }

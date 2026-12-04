@@ -4,11 +4,14 @@
 package test
 
 import (
+	"debug/buildinfo"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -22,6 +25,73 @@ func TestEmbeddedToolRoots(t *testing.T) {
 		stdout, stderr, err := e2e.Zarf(t, "tools", "sbom", "config")
 		require.NoError(t, err, "%s", stderr)
 		require.Contains(t, stdout, "parallelism:")
+	})
+
+	t.Run("Syft reports its compiled module version", func(t *testing.T) {
+		t.Parallel()
+		info, err := buildinfo.ReadFile(e2e.ZarfBinPath)
+		require.NoError(t, err)
+
+		for _, dep := range info.Deps {
+			if dep.Path != "github.com/anchore/syft" {
+				continue
+			}
+			if dep.Replace != nil {
+				dep = dep.Replace
+			}
+
+			stdout, stderr, err := e2e.Zarf(t, "tools", "syft", "version", "-o", "json")
+			require.NoError(t, err, "%s", stderr)
+			var reported struct {
+				Version string `json:"version"`
+			}
+			require.NoError(t, json.Unmarshal([]byte(stdout), &reported))
+			require.Equal(t, dep.Version, reported.Version)
+			return
+		}
+		t.Fatal("Zarf binary does not contain Syft module metadata")
+	})
+
+	t.Run("registry and archiver report their compiled module versions", func(t *testing.T) {
+		t.Parallel()
+		info, err := buildinfo.ReadFile(e2e.ZarfBinPath)
+		require.NoError(t, err)
+		versions := make(map[string]string, len(info.Deps))
+		for _, dep := range info.Deps {
+			modulePath := dep.Path
+			if dep.Replace != nil {
+				dep = dep.Replace
+			}
+			versions[modulePath] = dep.Version
+		}
+
+		for _, tc := range []struct {
+			tool   string
+			module string
+			prefix string
+		}{
+			{"registry", "github.com/google/go-containerregistry", ""},
+			{"archiver", "github.com/mholt/archives", "mholt/archives "},
+		} {
+			t.Run(tc.tool, func(t *testing.T) {
+				version, exists := versions[tc.module]
+				require.True(t, exists, "binary has no metadata for %s", tc.module)
+				if version == "" {
+					t.Skipf("module %s has no recorded version", tc.module)
+				}
+				stdout, stderr, err := e2e.Zarf(t, "tools", tc.tool, "version")
+				require.NoError(t, err, "%s", stderr)
+				output := stdout
+				if tc.tool == "archiver" {
+					output = stderr // The version subcommand writes through Cobra's error stream.
+				}
+				lines := strings.Split(output, "\n")
+				for i, line := range lines {
+					lines[i] = strings.Join(strings.Fields(line), " ")
+				}
+				require.Contains(t, lines, tc.prefix+version)
+			})
+		}
 	})
 
 	t.Run("kubectl help shows native flags", func(t *testing.T) {
@@ -90,6 +160,60 @@ func TestEmbeddedToolRoots(t *testing.T) {
 			require.Equal(t, "app=demo", selector)
 		default:
 			t.Fatal("kubectl did not request the pod list")
+		}
+	})
+
+	t.Run("other embedded tools run with native arguments", func(t *testing.T) {
+		t.Parallel()
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"tools", "helm", "version", "--short"}, "v4."},
+			{[]string{"tools", "helm", "list", "-l", "app=demo", "--help"}, "--selector"},
+			{[]string{"tools", "monitor", "version", "--short"}, "Version"},
+			{[]string{"tools", "k9s", "--help"}, "--namespace"},
+			{[]string{"tools", "yq", "-n", ".answer = 42"}, "answer: 42"},
+		} {
+			stdout, stderr, err := e2e.Zarf(t, append([]string{"--no-color"}, tc.args...)...)
+			require.NoError(t, err, "%v: %s", tc.args, stderr)
+			require.Contains(t, stdout, tc.want)
+			require.Contains(t, stderr, "Remove these flags: --no-color")
+		}
+	})
+
+	t.Run("top-level help reaches the native tool", func(t *testing.T) {
+		t.Parallel()
+		stdout, stderr, err := e2e.Zarf(t, "help", "tools", "kubectl", "version")
+		require.NoError(t, err, "%s", stderr)
+		require.Contains(t, stdout, "Print the client and server version information")
+		require.Contains(t, stdout, "--client")
+	})
+
+	t.Run("completion reaches the native tool", func(t *testing.T) {
+		t.Parallel()
+		for _, request := range []string{"__complete", "__completeNoDesc"} {
+			stdout, stderr, err := e2e.Zarf(t, request, "tools", "kubectl", "version", "--cl")
+			require.NoError(t, err, "%s", stderr)
+			require.Contains(t, stdout, "--client")
+			require.Contains(t, stdout, ":4")
+		}
+		stdout, stderr, err := e2e.Zarf(t, "__completeNoDesc", "help", "tools", "kubectl", "ver")
+		require.NoError(t, err, "%s", stderr)
+		require.Contains(t, stdout, "version\n")
+		for _, tc := range []struct {
+			args []string
+			want string
+		}{
+			{[]string{"tools", "helm", "list", "--sel"}, "--selector\n"},
+			{[]string{"tools", "monitor", "v"}, "version\n"},
+			{[]string{"tools", "sbom", "conv"}, "convert\n"},
+			{[]string{"tools", "yq", "--input-f"}, "--input-format\n"},
+		} {
+			stdout, stderr, err := e2e.Zarf(t, append([]string{"__completeNoDesc"}, tc.args...)...)
+			require.NoError(t, err, "%v: %s", tc.args, stderr)
+			require.Contains(t, stdout, tc.want)
+			require.NotContains(t, stdout, "--no-color")
 		}
 	})
 

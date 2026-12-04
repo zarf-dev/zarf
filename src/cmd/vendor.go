@@ -14,17 +14,9 @@ import (
 	"github.com/zarf-dev/zarf/src/config"
 )
 
-var vendorCmds = append([]string{"kubectl", "k", "syft", "sbom", "s"}, legacyVendorCmds...)
-
-var legacyVendorCmds = []string{
-	"k9s",
-	"monitor",
-	"m",
-	"registry",
-	"r",
-	"helm",
-	"h",
-	"yq",
+var vendorCmds = []string{
+	"kubectl", "k", "syft", "sbom", "s", "k9s", "monitor", "m",
+	"helm", "h", "yq", "registry", "r",
 }
 
 // checkVendorOnlyFromArgs checks if the command being run is a vendor-only command
@@ -40,16 +32,11 @@ func checkVendorOnlyFromPath(cmd *cobra.Command) bool {
 	return IsVendorCmd(args, vendorCmds)
 }
 
-// legacyVendorCmdInArgs reports whether the invocation targets an attached vendored tool, allowing for root
-// flags before the subcommand as in `zarf --log-level info tools helm list`. Unlike
-// IsVendorCmd that form still needs the root flags registered, so this is only used to avoid
-// colliding with the flags the vendored command defines for itself.
-// shortcut: a literal "tools" argument elsewhere (say a directory named tools) also matches,
-// costing only the -l/-a shorthands; upgrade to real flag parsing if that ever bites.
-func legacyVendorCmdInArgs(args []string) bool {
+// Registry is a Zarf command tree with native Crane shorthands.
+func registryCmdInArgs(args []string) bool {
 	for i, arg := range args {
 		if arg == "tools" || arg == "t" {
-			return i+1 < len(args) && slices.Contains(legacyVendorCmds, args[i+1])
+			return i+1 < len(args) && (args[i+1] == "registry" || args[i+1] == "r")
 		}
 	}
 	return false
