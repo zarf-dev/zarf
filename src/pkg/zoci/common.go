@@ -18,6 +18,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
@@ -110,7 +111,7 @@ type RemoteV2 struct {
 
 // NewRemoteV2 returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
-func NewRemoteV2(ctx context.Context, ref ociv2.Reference, platform ocispec.Platform, options RemoteClientOptionsV2) (*RemoteV2, error) {
+func NewRemoteV2(ctx context.Context, ref ociref.Reference, platform ocispec.Platform, options RemoteClientOptionsV2) (*RemoteV2, error) {
 	modifiers := []ociv2.Modifier{
 		ociv2.WithLogger(logger.From(ctx)),
 		ociv2.WithUserAgent("zarf/" + config.CLIVersion),

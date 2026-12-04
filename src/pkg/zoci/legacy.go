@@ -60,7 +60,7 @@ type Remote struct {
 // NewRemote returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
 //
-// Deprecated: As of Zarf v1.2.0, use [NewRemoteV2] with an ociv2.Reference.
+// Deprecated: As of Zarf v1.2.0, use [NewRemoteV2] with an ociref.Reference.
 // This function is eligible for removal starting in Zarf v1.6.0.
 func NewRemote(ctx context.Context, url string, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
 	modifiers := []oci.Modifier{

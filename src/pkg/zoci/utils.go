@@ -11,7 +11,7 @@ import (
 
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 )
 
 // NormalizeOCISource adds the OCI scheme to valid registry references.
@@ -23,7 +23,7 @@ func NormalizeOCISource(source string) string {
 		return source
 	}
 
-	if _, err := ociv2.ParseReference(source); err == nil {
+	if _, err := ociref.Parse(source); err == nil {
 		return helpers.OCIURLPrefix + source
 	}
 	return source
@@ -31,7 +31,7 @@ func NormalizeOCISource(source string) string {
 
 // PackageReference returns a reference for the given metadata.
 // FIXME: perhaphs don't need this
-func PackageReference(registryLocation string, pkg api.Package) (ociv2.Reference, error) {
+func PackageReference(registryLocation string, pkg api.Package) (ociref.Reference, error) {
 	return PackageReferenceWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
 }
 
@@ -42,10 +42,10 @@ type ReferenceFromMetadataOptions struct {
 }
 
 // PackageReferenceWithOptions returns a reference for the given metadata with optional overrides
-func PackageReferenceWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (ociv2.Reference, error) {
+func PackageReferenceWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (ociref.Reference, error) {
 	// Explicit requirement for version in order to publish
 	if len(pkg.Metadata.Version) == 0 {
-		return ociv2.Reference{}, errors.New("version is required for publishing")
+		return ociref.Reference{}, errors.New("version is required for publishing")
 	}
 	if !strings.HasSuffix(registryLocation, "/") {
 		registryLocation = registryLocation + "/"
@@ -65,9 +65,9 @@ func PackageReferenceWithOptions(registryLocation string, pkg api.Package, opts 
 
 	raw := fmt.Sprintf("%s%s:%s", registryLocation, pkg.Metadata.Name, tag)
 
-	ref, err := ociv2.ParseReference(raw)
+	ref, err := ociref.Parse(raw)
 	if err != nil {
-		return ociv2.Reference{}, fmt.Errorf("failed to parse %s: %w", raw, err)
+		return ociref.Reference{}, fmt.Errorf("failed to parse %s: %w", raw, err)
 	}
 	return ref, nil
 }

@@ -14,7 +14,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"k8s.io/client-go/kubernetes/fake"
 
 	"github.com/zarf-dev/zarf/src/api/convert"
@@ -82,7 +82,7 @@ components:
 				require.Equal(t, wantDigest, digest)
 			})
 			t.Run("copy", func(t *testing.T) {
-				src, err := ociv2.ParseReference(ref)
+				src, err := ociref.Parse(ref)
 				require.NoError(t, err)
 				dst := src
 				dst.Tag = "copy-" + tt.want

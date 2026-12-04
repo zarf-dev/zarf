@@ -16,7 +16,7 @@ Share the index-building logic and expose two operations. `StageIndex` writes th
 
 ## Typed references and platform selection
 
-Callers that already hold an `ociv2.Reference` currently format it as a string for `NewOrasRemote` to parse again. Use `NewRemote(ref Reference, opts ...Modifier)` and parse raw strings at the input boundary.
+`NewOrasRemote` accepts an `ociref.Reference`. Parse raw strings with `ociref.Parse` at the input boundary.
 
 Make platform selection explicit for each operation. `Resolve` would return the descriptor addressed by the reference, including an index when the reference points to one. `ResolveManifest` would take an OCI platform and select its manifest. This lets a single remote inspect an index and resolve several architectures.
 

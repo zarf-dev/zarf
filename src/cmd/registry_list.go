@@ -22,8 +22,8 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 )
 
 // registryListResponseHeaderTimeout matches the default used by images.PushOptions/PullOptions.
@@ -135,7 +135,7 @@ func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureS
 		conn.ref = strings.Replace(repoRef, givenAddress, tunnelAddress, 1)
 	}
 
-	ref, err := ociv2.ParseReference(conn.ref)
+	ref, err := ociref.Parse(conn.ref)
 	if err != nil {
 		return registryConnection{}, fmt.Errorf("parsing repo %q: %w", conn.ref, err)
 	}
@@ -164,7 +164,7 @@ func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureS
 }
 
 func listRegistryTags(ctx context.Context, out io.Writer, conn registryConnection, plainHTTP, insecureSkipTLSVerify, fullRef, omitDigestTags bool) error {
-	ref, err := ociv2.ParseReference(conn.ref)
+	ref, err := ociref.Parse(conn.ref)
 	if err != nil {
 		return fmt.Errorf("parsing repo %q: %w", conn.ref, err)
 	}

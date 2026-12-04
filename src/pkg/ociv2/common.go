@@ -17,6 +17,7 @@ import (
 	"github.com/oras-project/oras-go/v3/registry/remote/auth"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/oras-project/oras-go/v3/registry/remote/retry"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 )
 
@@ -28,7 +29,7 @@ const (
 // OrasRemote is a wrapper around the Oras remote repository.
 type OrasRemote struct {
 	repo               *remote.Repository
-	ref                Reference
+	ref                ociref.Reference
 	cache              content.Storage
 	credentialFunc     credentials.CredentialFunc
 	rootMu             sync.Mutex
@@ -186,7 +187,7 @@ func PlatformForArch(arch string) ocispec.Platform {
 //
 // Registry credentials come from the Docker credential store by default.
 // Use WithCredentialFunc to provide a different credential source.
-func NewOrasRemote(ref Reference, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
+func NewOrasRemote(ref ociref.Reference, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
 	if err := ref.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid OCI reference %q: %w", ref, err)
 	}
@@ -250,7 +251,7 @@ func (o *OrasRemote) Log() *slog.Logger {
 }
 
 // Reference returns the artifact reference configured for the remote, including its tag or digest.
-func (o *OrasRemote) Reference() Reference {
+func (o *OrasRemote) Reference() ociref.Reference {
 	return o.ref
 }
 

@@ -15,7 +15,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/component"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 )
 
@@ -77,7 +77,7 @@ func (o *componentPublishOptions) run(cmd *cobra.Command, args []string) error {
 	}
 
 	parts := strings.Split(strings.TrimPrefix(args[1], helpers.OCIURLPrefix), "/")
-	destination := ociv2.Reference{
+	destination := ociref.Reference{
 		Registry:   parts[0],
 		Repository: path.Join(parts[1:]...),
 	}
@@ -151,7 +151,7 @@ func (o *componentSignOptions) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	componentRef, err := ociv2.ParseReference(args[0])
+	componentRef, err := ociref.Parse(args[0])
 	if err != nil {
 		return fmt.Errorf("component source must be a published OCI reference: %w", err)
 	}
@@ -202,7 +202,7 @@ func newComponentVerifyCommand(v *viper.Viper) *cobra.Command {
 }
 
 func (o *componentVerifyOptions) run(cmd *cobra.Command, args []string) error {
-	componentRef, err := ociv2.ParseReference(args[0])
+	componentRef, err := ociref.Parse(args[0])
 	if err != nil {
 		return fmt.Errorf("component source must be a published OCI reference: %w", err)
 	}
