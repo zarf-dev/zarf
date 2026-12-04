@@ -8,117 +8,76 @@ import (
 	"context"
 	"errors"
 	"io"
-	"sync"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content"
+	orascache "github.com/oras-project/oras-go/v3/content/cache"
 	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/oras-project/oras-go/v3/registry"
 )
 
-type target struct {
-	oras.ReadOnlyTarget
-	cache content.Storage
-}
-
-// New generates a new target storage with caching.
-func New(source oras.ReadOnlyTarget, cache content.Storage) oras.ReadOnlyTarget {
-	t := &target{
-		ReadOnlyTarget: source,
-		cache:          cache,
-	}
+// New wraps source with a caching layer backed by storage.
+func New(source oras.ReadOnlyTarget, storage content.Storage) oras.ReadOnlyTarget {
+	storage = sharedStorage{Storage: storage}
+	cached := orascache.CacheReadOnlyTarget(source, storage)
 	if fetcher, ok := source.(registry.ReferenceFetcher); ok {
-		return &referenceTarget{target: t, ReferenceFetcher: fetcher}
+		return &referenceTarget{ReadOnlyTarget: cached, fetcher: fetcher, storage: storage}
 	}
-	return t
+	return cached
 }
 
-// Fetch fetches the content identified by the descriptor.
-func (target *target) Fetch(ctx context.Context, descriptor ocispec.Descriptor) (io.ReadCloser, error) {
-	reader, err := target.cache.Fetch(ctx, descriptor)
-	if err == nil {
-		return reader, nil
-	}
-	reader, err = target.ReadOnlyTarget.Fetch(ctx, descriptor)
-	if err != nil {
-		return nil, err
-	}
-	return target.cacheReader(ctx, reader, descriptor), nil
+type sharedStorage struct {
+	content.Storage
 }
 
-func (target *target) cacheReader(ctx context.Context, reader io.ReadCloser, descriptor ocispec.Descriptor) io.ReadCloser {
-	pipedReader, pipedWriter := io.Pipe()
-	var wg sync.WaitGroup
-	var pushErr error
-	wg.Add(1)
-	wg.Go(func() {
-		defer wg.Done()
-		pushErr = target.cache.Push(ctx, descriptor, pipedReader)
-		if errors.Is(pushErr, errdef.ErrAlreadyExists) {
-			// Another pull populated this digest. Drain the pipe so the source
-			// still reaches the caller even if Push did not consume it.
-			_, pushErr = io.Copy(io.Discard, pipedReader)
-		}
-		if pushErr != nil {
-			_ = pipedReader.CloseWithError(pushErr)
-		}
-	})
-	return &cacheReadCloser{
-		Reader: io.TeeReader(reader, pipedWriter),
-		close: func() error {
-			readerErr := reader.Close()
-			if err := pipedWriter.Close(); err != nil {
-				return err
-			}
-			wg.Wait()
-			if pushErr != nil {
-				return pushErr
-			}
-			return readerErr
-		}}
-}
-
-type cacheReadCloser struct {
-	io.Reader
-	close func() error
-}
-
-func (reader *cacheReadCloser) Close() error { return reader.close() }
-
-// Exists returns true if the described content exists.
-func (target *target) Exists(ctx context.Context, descriptor ocispec.Descriptor) (bool, error) {
-	exists, err := target.cache.Exists(ctx, descriptor)
-	if err == nil && exists {
-		return true, nil
+func (s sharedStorage) Push(ctx context.Context, desc ocispec.Descriptor, reader io.Reader) error {
+	err := s.Storage.Push(ctx, desc, reader)
+	if errors.Is(err, errdef.ErrAlreadyExists) {
+		// Another pull populated the cache. Drain any remaining bytes so the
+		// read can finish even if the storage returned before consuming them.
+		_, err = io.Copy(io.Discard, reader)
 	}
-	return target.ReadOnlyTarget.Exists(ctx, descriptor)
+	return err
 }
 
 type referenceTarget struct {
-	*target
-	registry.ReferenceFetcher
+	oras.ReadOnlyTarget
+	fetcher registry.ReferenceFetcher
+	storage content.Storage
 }
 
-// FetchReference fetches the content identified by the reference from the
-// remote and cache the fetched content.
-// Cached content will only be read via Fetch, FetchReference will always fetch
-// From origin.
-func (target *referenceTarget) FetchReference(ctx context.Context, reference string) (ocispec.Descriptor, io.ReadCloser, error) {
-	descriptor, reader, err := target.ReferenceFetcher.FetchReference(ctx, reference)
+// FetchReference opens the reference directly so registries that only support
+// GET can still serve it. ORAS handles caching the returned body.
+func (t *referenceTarget) FetchReference(ctx context.Context, reference string) (ocispec.Descriptor, io.ReadCloser, error) {
+	desc, body, err := t.fetcher.FetchReference(ctx, reference)
 	if err != nil {
 		return ocispec.Descriptor{}, nil, err
 	}
-	exists, err := target.cache.Exists(ctx, descriptor)
+	source := &prefetchedTarget{ReadOnlyTarget: t.ReadOnlyTarget, body: body}
+	reader, err := orascache.CacheReadOnlyTarget(source, t.storage).Fetch(ctx, desc)
+	if source.body != nil {
+		// On a cache hit, ORAS returns a cached reader and leaves the original
+		// response with us.
+		err = errors.Join(err, source.body.Close())
+	}
 	if err != nil {
+		if reader != nil {
+			err = errors.Join(err, reader.Close())
+		}
 		return ocispec.Descriptor{}, nil, err
 	}
-	if !exists {
-		return descriptor, target.cacheReader(ctx, reader, descriptor), nil
-	}
-	if err := reader.Close(); err != nil {
-		return ocispec.Descriptor{}, nil, err
-	}
-	reader, err = target.cache.Fetch(ctx, descriptor)
-	return descriptor, reader, err
+	return desc, reader, nil
+}
+
+// prefetchedTarget transfers ownership of the open response when ORAS calls Fetch.
+type prefetchedTarget struct {
+	oras.ReadOnlyTarget
+	body io.ReadCloser
+}
+
+func (t *prefetchedTarget) Fetch(context.Context, ocispec.Descriptor) (io.ReadCloser, error) {
+	body := t.body
+	t.body = nil
+	return body, nil
 }
