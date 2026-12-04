@@ -42,10 +42,10 @@ func (r *RemoteV2) PullPackage(ctx context.Context, destinationDir string, concu
 		if concurrency == 0 {
 			concurrency = DefaultConcurrency
 		}
-		return r.CopyLayers(ctx, layersToPull, dst, ociv2.CopyLayersOptions{
-			Concurrency: concurrency,
-			Progress:    ociv2.DefaultReport(r.Log(), "package pull in progress", r.Reference().String()),
-		})
+		copyOpts := r.GetDefaultCopyOpts()
+		copyOpts.Concurrency = concurrency
+		progress := ociv2.DefaultReport(r.Log(), "package pull in progress", r.Reference().String())
+		return r.CopyLayers(ctx, layersToPull, dst, copyOpts, progress)
 	})
 }
 

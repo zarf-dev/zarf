@@ -10,23 +10,11 @@ import (
 	"github.com/oras-project/oras-go/v3"
 )
 
-// CopyLayersOptions configures a layer copy.
-type CopyLayersOptions struct {
-	// Concurrency limits the number of concurrent copy tasks. Zero uses the default.
-	Concurrency int
-	// Progress reports bytes transferred and total selected bytes periodically.
-	// A nil callback disables progress reporting.
-	Progress Report
-}
-
-// CopyLayers copies the selected layers to target with optional progress reporting.
-func (o *OrasRemote) CopyLayers(ctx context.Context, layers []ocispec.Descriptor, target oras.Target, opts CopyLayersOptions) error {
-	copyOpts := o.GetDefaultCopyOpts()
-	if opts.Concurrency != 0 {
-		copyOpts.Concurrency = opts.Concurrency
-	}
-	if opts.Progress != nil {
-		tracked := NewTrackedTarget(target, SumDescsSize(layers), opts.Progress)
+// CopyLayers copies the selected layers using caller-supplied ORAS options.
+// A nil progress callback disables progress reporting.
+func (o *OrasRemote) CopyLayers(ctx context.Context, layers []ocispec.Descriptor, target oras.Target, copyOpts oras.CopyOptions, progress Report) error {
+	if progress != nil {
+		tracked := NewTrackedTarget(target, SumDescsSize(layers), progress)
 		tracked.StartReporting(ctx)
 		defer tracked.StopReporting()
 		target = tracked.CopyTarget()
@@ -55,6 +43,15 @@ func (o *OrasRemote) CopyToTarget(ctx context.Context, layers []ocispec.Descript
 		}
 
 		return oras.SkipNode
+	}
+	if mountFrom := copyOpts.MountFrom; mountFrom != nil {
+		copyOpts.MountFrom = func(ctx context.Context, desc ocispec.Descriptor) ([]string, error) {
+			// ORAS can mount a blob without calling PreCopy.
+			if _, found := layerDigests[desc.Digest.Encoded()]; !found {
+				return nil, nil
+			}
+			return mountFrom(ctx, desc)
+		}
 	}
 
 	_, err := oras.Copy(ctx, o.src(), o.ref.GetReference(), target, o.ref.String(), copyOpts)
