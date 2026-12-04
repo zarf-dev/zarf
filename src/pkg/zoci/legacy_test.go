@@ -4,10 +4,13 @@
 package zoci_test
 
 import (
+	"bytes"
+	"log/slog"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -53,7 +56,11 @@ func TestLegacySDKPublishesAndPullsPackage(t *testing.T) {
 	require.NoError(t, err)
 
 	dir := t.TempDir()
-	_, err = destination.PullPackage(ctx, dir, 2, layers...)
+	var logs bytes.Buffer
+	pullCtx := logger.WithContext(ctx, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	_, err = destination.PullPackage(pullCtx, dir, 2, layers...)
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(dir, layout.ZarfYAML))
+	require.Contains(t, logs.String(), "operation successful")
+	require.Contains(t, logs.String(), "finished pulling package layers")
 }

@@ -4,6 +4,7 @@
 package oci
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
 	"log/slog"
@@ -12,6 +13,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry"
@@ -35,7 +37,7 @@ type OrasRemote struct {
 	progTransport      *retry.Transport
 	targetPlatform     *ocispec.Platform
 	insecureSkipVerify *bool
-	log                *slog.Logger
+	fallbackLogger     *slog.Logger
 	retryPolicy        retry.Policy
 	registryTLS        *pki.GeneratedPKI
 }
@@ -66,8 +68,8 @@ func WithInsecureSkipVerify(insecure bool) Modifier {
 			o.progTransport.Base = transport
 			return
 		}
-		if o.log != nil {
-			o.log.Warn("unable to set WithInsecureSkipVerify, base transport is not an http.Transport")
+		if o.fallbackLogger != nil {
+			o.fallbackLogger.Warn("unable to set WithInsecureSkipVerify, base transport is not an http.Transport")
 		}
 	}
 }
@@ -101,15 +103,17 @@ func WithUserAgent(userAgent string) Modifier {
 			client.SetUserAgent(userAgent)
 			return
 		}
-		if o.log != nil {
-			o.log.Warn("unable to set WithUserAgent, client is not an auth.Client")
+		if o.fallbackLogger != nil {
+			o.fallbackLogger.Warn("unable to set WithUserAgent, client is not an auth.Client")
 		}
 	}
 }
 
-// WithLogger sets the logger for the remote
+// WithLogger sets the fallback logger for operations whose context has no logger.
+//
+// Deprecated: Use logger.WithContext to attach a logger to the operation context.
 func WithLogger(logger *slog.Logger) Modifier {
-	return func(o *OrasRemote) { o.log = logger }
+	return func(o *OrasRemote) { o.fallbackLogger = logger }
 }
 
 // WithCache sets the cache for the remote
@@ -146,11 +150,19 @@ func PlatformForArch(arch string) ocispec.Platform {
 	}
 }
 
-// NewOrasRemote returns an oras remote repository client and context for the given url.
+// NewOrasRemote returns an ORAS remote repository client for the given URL.
 //
 // Registry credentials come from the Docker credential store by default.
 // Use WithCredentialFunc to provide a different credential source.
 func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
+	modifiers = append([]Modifier{WithLogger(slog.Default())}, modifiers...)
+	return NewOrasRemoteWithContext(context.Background(), url, platform, modifiers...)
+}
+
+// NewOrasRemoteWithContext configures an ORAS remote repository client for the given URL.
+// It uses ctx for setup logging. Each operation reads the logger from its own context.
+// The setup logger is the default fallback for callers of the legacy logging API.
+func NewOrasRemoteWithContext(ctx context.Context, url string, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
 	ref, err := registry.ParseReference(strings.TrimPrefix(url, helpers.OCIURLPrefix))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse OCI reference %q: %w", url, err)
@@ -169,12 +181,12 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 		repo:           &remote.Repository{Client: client},
 		progTransport:  progTransport,
 		targetPlatform: &platform,
-		log:            slog.Default(),
+		fallbackLogger: logger.From(ctx),
 	}
 	for _, modifier := range modifiers {
 		modifier(o)
 	}
-	if err := o.setRepository(ref); err != nil {
+	if err := o.setRepository(ctx, ref); err != nil {
 		return nil, err
 	}
 	if o.registryTLS != nil {
@@ -191,13 +203,15 @@ func (o *OrasRemote) Repo() *remote.Repository {
 	return o.repo
 }
 
-// Log gives you access to the OrasRemote logger
+// Log returns the fallback logger configured on the remote.
+//
+// Deprecated: Use logger.From with the operation context.
 func (o *OrasRemote) Log() *slog.Logger {
-	return o.log
+	return o.fallbackLogger
 }
 
 // setRepository sets the repository for the remote as well as the auth client.
-func (o *OrasRemote) setRepository(ref registry.Reference) error {
+func (o *OrasRemote) setRepository(ctx context.Context, ref registry.Reference) error {
 	o.root = nil
 
 	// patch docker.io to registry-1.docker.io
@@ -221,9 +235,7 @@ func (o *OrasRemote) setRepository(ref registry.Reference) error {
 		return fmt.Errorf("failed to get credentials: %w", err)
 	}
 	client.Credential = credentials.Credential(credStore)
-	if o.log != nil {
-		o.log.Debug("gathering credentials from default Docker config file", "credentialsConfigured", credStore.IsAuthConfigured())
-	}
+	logger.FromOr(ctx, o.fallbackLogger).DebugContext(ctx, "gathering credentials from default Docker config file", "credentialsConfigured", credStore.IsAuthConfigured())
 
 	return nil
 }

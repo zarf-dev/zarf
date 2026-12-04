@@ -9,7 +9,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -38,18 +37,19 @@ var (
 
 // PullPackage pulls the package from the remote repository and saves it to the given path.
 func (r *RemoteV2) PullPackage(ctx context.Context, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) (_ []ocispec.Descriptor, err error) {
-	return pullPackage(ctx, r.Reference().String(), r.Log(), destinationDir, layersToPull, func(dst *file.Store) error {
+	ref := r.Reference().String()
+	return pullPackage(ctx, ref, destinationDir, layersToPull, func(dst *file.Store) error {
 		if concurrency == 0 {
 			concurrency = DefaultConcurrency
 		}
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
-		progress := ociv2.DefaultReport(r.Log(), "package pull in progress", r.Reference().String())
+		progress := ociv2.DefaultReport(logger.From(ctx), "package pull in progress", ref)
 		return r.CopyLayers(ctx, layersToPull, dst, copyOpts, progress)
 	})
 }
 
-func pullPackage(ctx context.Context, ref string, log *slog.Logger, destinationDir string, layersToPull []ocispec.Descriptor, copyLayers func(*file.Store) error) (_ []ocispec.Descriptor, err error) {
+func pullPackage(ctx context.Context, ref string, destinationDir string, layersToPull []ocispec.Descriptor, copyLayers func(*file.Store) error) (_ []ocispec.Descriptor, err error) {
 	start := time.Now()
 	// layersToPull is an explicit requirement for pulling package layers
 	if len(layersToPull) == 0 {
@@ -57,7 +57,8 @@ func pullPackage(ctx context.Context, ref string, log *slog.Logger, destinationD
 	}
 
 	layerSize := ociv2.SumDescsSize(layersToPull)
-	logger.From(ctx).Info("pulling package", "name", ref, "size", utils.ByteFormat(float64(layerSize), 2))
+	l := logger.From(ctx)
+	l.Info("pulling package", "name", ref, "size", utils.ByteFormat(float64(layerSize), 2))
 
 	dst, err := file.New(destinationDir)
 	if err != nil {
@@ -78,7 +79,7 @@ func pullPackage(ctx context.Context, ref string, log *slog.Logger, destinationD
 		return nil, err
 	}
 
-	log.Info("finished pulling package layers", "duration", time.Since(start).Round(time.Millisecond*100))
+	l.Info("finished pulling package layers", "duration", time.Since(start).Round(time.Millisecond*100))
 	return layersToPull, nil
 }
 
