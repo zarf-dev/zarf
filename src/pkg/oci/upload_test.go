@@ -35,7 +35,7 @@ func TestResumableUploadSurvivesRegistryHandlerRestart(t *testing.T) {
 	}
 	backend := newRegistry("initial test secret")
 	var mu sync.RWMutex
-	var sessions atomic.Int32
+	var sessions, patches atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodPost {
 			sessions.Add(1)
@@ -45,6 +45,16 @@ func TestResumableUploadSurvivesRegistryHandlerRestart(t *testing.T) {
 		}
 		mu.RLock()
 		defer mu.RUnlock()
+		if r.Method == http.MethodPatch && patches.Add(1) == 1 {
+			response := httptest.NewRecorder()
+			backend.ServeHTTP(response, r)
+			if response.Code == http.StatusAccepted {
+				// The registry stored the chunk, but the client never sees the 202.
+				panic(http.ErrAbortHandler)
+			}
+			w.WriteHeader(response.Code)
+			return
+		}
 		backend.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
@@ -60,20 +70,28 @@ func TestResumableUploadSurvivesRegistryHandlerRestart(t *testing.T) {
 	require.NotEmpty(t, uploadID)
 	var accepted int64
 	interrupted := errors.New("interrupted before saving acknowledged chunk")
-	for _, secret := range []string{"second test secret", "third test secret"} {
+	for attempt, secret := range []string{"second test secret", "third test secret"} {
 		require.Equal(t, accepted, session.Offset())
 		err := session.Upload(ctx, bytes.NewReader(data[session.Offset():]), func(offset int64) error {
 			require.Greater(t, offset, accepted)
 			accepted = offset
 			return interrupted
 		})
-		require.ErrorIs(t, err, interrupted)
+		if attempt == 0 {
+			require.ErrorContains(t, err, "PATCH blob upload transport failed")
+			require.Zero(t, accepted, "the lost response must not acknowledge progress")
+			require.EqualValues(t, 1, patches.Load(), "the unacknowledged PATCH must not be replayed")
+			accepted = blobUploadChunkSize
+		} else {
+			require.ErrorIs(t, err, interrupted)
+		}
 		mu.Lock()
 		backend = newRegistry(secret)
 		mu.Unlock()
 		session, err = ResumeBlobUpload(ctx, repo, desc, uploadID)
 		require.NoError(t, err)
 		require.Equal(t, uploadID, session.ID())
+		require.Equal(t, accepted, session.Offset())
 	}
 	// The last chunk was accepted too: resume must finalize without reading.
 	require.Equal(t, desc.Size, session.Offset())
