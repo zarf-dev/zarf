@@ -6,6 +6,7 @@ package images
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,7 +21,6 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/oras-project/oras-go/v3/registry/remote/retry"
-	"github.com/zarf-dev/zarf/src/internal/ocihttp"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 )
 
@@ -123,11 +123,22 @@ func addNameAnnotationsToDesc(desc ocispec.Descriptor, ref string) ocispec.Descr
 }
 
 func orasTransport(insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration) (*retry.Transport, error) {
-	transport, err := ocihttp.NewTransport(insecureSkipTLSVerify, responseHeaderTimeout)
+	transport, err := registryTransport(insecureSkipTLSVerify, responseHeaderTimeout)
 	if err != nil {
 		return nil, err
 	}
 	return retry.NewTransport(transport), nil
+}
+
+func registryTransport(insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration) (*http.Transport, error) {
+	transport, ok := http.DefaultTransport.(*http.Transport)
+	if !ok {
+		return nil, errors.New("could not get default transport")
+	}
+	transport = transport.Clone()
+	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: insecureSkipTLSVerify}
+	transport.ResponseHeaderTimeout = responseHeaderTimeout
+	return transport, nil
 }
 
 // unwrapRetryTransport returns rt's underlying RoundTripper if rt is an oras-go
