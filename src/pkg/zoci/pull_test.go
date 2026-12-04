@@ -28,12 +28,11 @@ import (
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
 	_ "modernc.org/sqlite"
-	"oras.land/oras-go/v2/registry"
 )
 
-func createRegistry(ctx context.Context, t *testing.T) registry.Reference {
+func createRegistry(ctx context.Context, t *testing.T) ociv2.Reference {
 	t.Helper()
-	return registry.Reference{
+	return ociv2.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "my-namespace",
 	}
@@ -153,7 +152,7 @@ func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream str
 	require.NoError(t, err)
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
-	dstRef := registry.Reference{Registry: upstream, Repository: "zarf-packages"}
+	dstRef := ociv2.Reference{Registry: upstream, Repository: "zarf-packages"}
 	packageRef, err := packager.PublishPackage(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,

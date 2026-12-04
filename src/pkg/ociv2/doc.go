@@ -10,4 +10,8 @@
 // artifact's tag or digest and [OrasRemote.Repo] for ORAS repository operations.
 // Credential providers receive the registry and repository path through an ORAS
 // properties.Resource. For Docker Hub, the registry is docker.io.
+//
+// Zarf package and component publishing APIs use [Reference]. When migrating
+// from an ORAS v2 registry.Reference, use [ParseReference] or set Tag and Digest
+// on the Zarf reference explicitly.
 package ociv2

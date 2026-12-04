@@ -15,13 +15,13 @@ import (
 	orasRemote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/oras-project/oras-go/v3/registry/remote/auth"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
-	"github.com/oras-project/oras-go/v3/registry/remote/properties"
 	orasRetry "github.com/oras-project/oras-go/v3/registry/remote/retry"
 	"github.com/zarf-dev/zarf/src/config/lang"
 	"github.com/zarf-dev/zarf/src/internal/agent/operations"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	admission "k8s.io/api/admission/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -101,7 +101,7 @@ func anyZarfServiceUsable(requiresGit, requiresRegistry bool, s *state.State) bo
 }
 
 func getManifestConfigMediaType(ctx context.Context, zarfState *state.State, transport http.RoundTripper, imageAddress string) (string, error) {
-	ref, err := properties.NewReference(imageAddress)
+	ref, err := ociv2.ParseReference(imageAddress)
 	if err != nil {
 		return "", err
 	}
@@ -155,7 +155,7 @@ func unwrapRetryTransport(rt http.RoundTripper) http.RoundTripper {
 	return rt
 }
 
-func fetchManifestBytes(ctx context.Context, ref properties.Reference, client *auth.Client, plainHTTP bool) ([]byte, error) {
+func fetchManifestBytes(ctx context.Context, ref ociv2.Reference, client *auth.Client, plainHTTP bool) ([]byte, error) {
 	repo, err := orasRemote.NewRepository(ref.Registry + "/" + ref.Repository)
 	if err != nil {
 		return nil, err
