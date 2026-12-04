@@ -11,8 +11,8 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3"
-	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 )
@@ -45,10 +45,10 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
 	err = Retry(ctx, opts.Retries, func() error {
-		trackedRemote := images.NewTrackedTarget(
+		trackedRemote := ociv2.NewTrackedTarget(
 			r.Repo(),
 			totalSize,
-			images.DefaultReport(r.Log(), "package publish in progress", r.Reference().String()),
+			ociv2.DefaultReport(r.Log(), "package publish in progress", r.Reference().String()),
 		)
 		trackedRemote.StartReporting(ctx)
 		defer trackedRemote.StopReporting()

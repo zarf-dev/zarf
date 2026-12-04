@@ -196,10 +196,10 @@ func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourc
 				return fmt.Errorf("cannot publish architecture-specific component: %s already contains an architecture-generic artifact", componentRef.String())
 			}
 			l.Info("pushing component to registry", "destination", componentRef.String(), "size", utils.ByteFormat(float64(totalSize), 2))
-			trackedRemote := images.NewTrackedTarget(
+			trackedRemote := ociv2.NewTrackedTarget(
 				remote.Repo(),
 				totalSize,
-				images.DefaultReport(l, "component publish in progress", componentRef.String()),
+				ociv2.DefaultReport(l, "component publish in progress", componentRef.String()),
 			)
 			trackedRemote.StartReporting(ctx)
 			defer trackedRemote.StopReporting()
