@@ -48,7 +48,7 @@ func pullFromRemote(ctx context.Context, t *testing.T, packageRef string, archit
 		Architecture:      architecture,
 		Filter:            filters.Empty(),
 		VerifyBlobOptions: &verifyOpts,
-		RemoteClientOptions: zoci.RemoteClientOptions{
+		RemoteClientOptionsV2: zoci.RemoteClientOptionsV2{
 			CachePath:     cachePath,
 			RemoteOptions: remoteOptions,
 		},
@@ -98,7 +98,7 @@ func TestPublishError(t *testing.T) {
 
 	for _, tc := range tt {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := PublishPackage(context.Background(), tc.packageLayout, tc.ref, tc.opts)
+			_, err := PublishPackageToReference(context.Background(), tc.packageLayout, tc.ref, tc.opts)
 			require.ErrorContains(t, err, tc.expectErr.Error())
 		})
 	}
@@ -151,7 +151,7 @@ func TestPublishFromOCIValidation(t *testing.T) {
 
 	for _, tc := range tt {
 		t.Run(tc.name, func(t *testing.T) {
-			err := PublishFromOCI(ctx, tc.src, tc.dst, tc.opts)
+			err := PublishFromReference(ctx, tc.src, tc.dst, tc.opts)
 			if tc.expectErr != nil {
 				require.ErrorContains(t, err, tc.expectErr.Error())
 				return
@@ -193,7 +193,7 @@ func TestPublishSkeleton(t *testing.T) {
 			registryRef := createRegistry(ctx, t)
 
 			// Publish test package
-			ref, err := PublishSkeleton(ctx, tc.path, registryRef, tc.opts)
+			ref, err := PublishSkeletonToReference(ctx, tc.path, registryRef, tc.opts)
 			require.NoError(t, err)
 			require.Equal(t, tc.expectedTag, ref.Tag)
 
@@ -207,7 +207,7 @@ func TestPublishSkeleton(t *testing.T) {
 			// This verifies that publish deletes the manifest that is auto created by oras
 			require.NoFileExists(t, expectedPkg.Metadata.Name)
 
-			rmt, err := zoci.NewRemote(ctx, ref, zoci.PlatformForSkeleton(), zoci.RemoteClientOptions{
+			rmt, err := zoci.NewRemoteV2(ctx, ref, zoci.PlatformForSkeleton(), zoci.RemoteClientOptionsV2{
 				RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 			})
 			require.NoError(t, err)
@@ -266,7 +266,7 @@ func TestPublishPackage(t *testing.T) {
 			require.NoError(t, err)
 
 			// Publish test package
-			packageRef, err := PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
+			packageRef, err := PublishPackageToReference(ctx, layoutExpected, registryRef, tc.opts)
 			require.NoError(t, err)
 			require.Equal(t, tc.expectedTag, packageRef.Tag)
 
@@ -327,7 +327,7 @@ func TestPublishPackageDirectoryNameCollision(t *testing.T) {
 			})
 
 			// Publish test package
-			packageRef, err := PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
+			packageRef, err := PublishPackageToReference(ctx, layoutExpected, registryRef, tc.opts)
 			require.NoError(t, err)
 
 			expectedPkg := layoutExpected.Definition()
@@ -366,12 +366,12 @@ func TestPublishPackageDeterministic(t *testing.T) {
 			require.NoError(t, err)
 
 			// Publish test package
-			packageRef, err := PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
+			packageRef, err := PublishPackageToReference(ctx, layoutExpected, registryRef, tc.opts)
 			require.NoError(t, err)
 
 			// Attempt to get the digest
 			platform := ociv2.PlatformForArch(layoutExpected.Definition().Build.Architecture)
-			remote, err := zoci.NewRemote(ctx, packageRef, platform, zoci.RemoteClientOptions{
+			remote, err := zoci.NewRemoteV2(ctx, packageRef, platform, zoci.RemoteClientOptionsV2{
 				RemoteOptions: tc.opts.RemoteOptions,
 			})
 			require.NoError(t, err)
@@ -380,7 +380,7 @@ func TestPublishPackageDeterministic(t *testing.T) {
 			expectedDigest := desc.Digest.String()
 
 			// Re-publish the package to ensure the digest does not change
-			_, err = PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
+			_, err = PublishPackageToReference(ctx, layoutExpected, registryRef, tc.opts)
 			require.NoError(t, err)
 			// Publish creates a local oci manifest file using the package name, which gets deleted
 			require.NoFileExists(t, layoutExpected.Definition().Metadata.Name)
@@ -419,7 +419,7 @@ func TestPublishCopySHA(t *testing.T) {
 			require.NoError(t, err)
 
 			// Publish test package
-			srcRef, err := PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
+			srcRef, err := PublishPackageToReference(ctx, layoutExpected, registryRef, tc.opts)
 			require.NoError(t, err)
 
 			// Setup destination registry
@@ -444,7 +444,7 @@ func TestPublishCopySHA(t *testing.T) {
 			}
 
 			// Publish test package to the destination registry
-			err = PublishFromOCI(ctx, srcRefWithDigest, dstRef, opts)
+			err = PublishFromReference(ctx, srcRefWithDigest, dstRef, opts)
 			require.NoError(t, err)
 
 			// This verifies that publish deletes the manifest that is auto created by oras
@@ -472,7 +472,7 @@ func TestPublishFromOCITransportNegotiation(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	sourceRef, err := PublishPackage(ctx, layoutExpected, ociv2.Reference{
+	sourceRef, err := PublishPackageToReference(ctx, layoutExpected, ociv2.Reference{
 		Registry:   sourceAddress,
 		Repository: "my-namespace",
 	}, PublishPackageOptions{
@@ -489,7 +489,7 @@ func TestPublishFromOCITransportNegotiation(t *testing.T) {
 		PlainHTTP:             true,
 		InsecureSkipTLSVerify: true,
 	}
-	require.NoError(t, PublishFromOCI(ctx, sourceRef, destinationRef, PublishFromOCIOptions{
+	require.NoError(t, PublishFromReference(ctx, sourceRef, destinationRef, PublishFromOCIOptions{
 		Architecture:  layoutExpected.Definition().Build.Architecture,
 		RemoteOptions: remoteOptions,
 	}))
@@ -507,7 +507,7 @@ func TestPublishFromOCIWithPlainHTTPSourceAndMTLSDestination(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
 
 	remoteOptions := types.RemoteOptions{PlainHTTP: true}
-	sourceRef, err := PublishPackage(ctx, pkg, source, PublishPackageOptions{RemoteOptions: remoteOptions})
+	sourceRef, err := PublishPackageToReference(ctx, pkg, source, PublishPackageOptions{RemoteOptions: remoteOptions})
 	require.NoError(t, err)
 	destinationRef := sourceRef
 	destinationRef.Registry = destination
@@ -515,10 +515,10 @@ func TestPublishFromOCIWithPlainHTTPSourceAndMTLSDestination(t *testing.T) {
 		Architecture:  pkg.Definition().Build.Architecture,
 		RemoteOptions: remoteOptions,
 	}
-	require.ErrorContains(t, PublishFromOCI(ctx, sourceRef, destinationRef, opts), "could not instantiate destination remote")
+	require.ErrorContains(t, PublishFromReference(ctx, sourceRef, destinationRef, opts), "could not instantiate destination remote")
 
 	opts.DestinationRegistryTLS = &destinationTLS
-	require.NoError(t, PublishFromOCI(ctx, sourceRef, destinationRef, opts))
+	require.NoError(t, PublishFromReference(ctx, sourceRef, destinationRef, opts))
 	copied, err := LoadPackage(ctx, "oci://"+destinationRef.String(), LoadOptions{
 		Architecture: opts.Architecture,
 		RegistryTLS:  &destinationTLS,
@@ -543,7 +543,7 @@ func TestSignOCITransportNegotiation(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	sourceRef, err := PublishPackage(ctx, layoutExpected, ociv2.Reference{
+	sourceRef, err := PublishPackageToReference(ctx, layoutExpected, ociv2.Reference{
 		Registry:   sourceAddress,
 		Repository: "my-namespace",
 	}, PublishPackageOptions{
@@ -577,7 +577,7 @@ func TestSignOCITransportNegotiation(t *testing.T) {
 	signOpts.Password = "password"
 	require.NoError(t, sourceLayout.SignPackage(ctx, &signOpts))
 
-	destinationRef, err := PublishPackage(ctx, sourceLayout, ociv2.Reference{
+	destinationRef, err := PublishPackageToReference(ctx, sourceLayout, ociv2.Reference{
 		Registry:   destinationAddress,
 		Repository: sourceRef.Repository,
 	}, PublishPackageOptions{
@@ -619,7 +619,7 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, tarPath, layout.PackageLayoutOptions{Filter: filters.Empty()})
 	require.NoError(t, err)
 
-	packageRef, err := PublishPackage(ctx, layoutExpected, registryRef, PublishPackageOptions{
+	packageRef, err := PublishPackageToReference(ctx, layoutExpected, registryRef, PublishPackageOptions{
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
 	require.NoError(t, err)
@@ -630,7 +630,7 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 		Architecture: "amd64",
 		Filter:       filters.Empty(),
 		Connected:    true,
-		RemoteClientOptions: zoci.RemoteClientOptions{
+		RemoteClientOptionsV2: zoci.RemoteClientOptionsV2{
 			CachePath:     t.TempDir(),
 			RemoteOptions: defaultTestRemoteOptions(),
 		},
@@ -649,7 +649,7 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 		Architecture: "amd64",
 		Filter:       filters.Empty(),
 		Connected:    false,
-		RemoteClientOptions: zoci.RemoteClientOptions{
+		RemoteClientOptionsV2: zoci.RemoteClientOptionsV2{
 			CachePath:     t.TempDir(),
 			RemoteOptions: defaultTestRemoteOptions(),
 		},
@@ -700,7 +700,7 @@ func TestPublishCopyTag(t *testing.T) {
 			require.NoError(t, err)
 
 			// Publish test package
-			srcRef, err := PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
+			srcRef, err := PublishPackageToReference(ctx, layoutExpected, registryRef, tc.opts)
 			require.NoError(t, err)
 
 			dstRegistryRef := createRegistry(ctx, t)
@@ -716,7 +716,7 @@ func TestPublishCopyTag(t *testing.T) {
 			}
 
 			// Publish test package
-			err = PublishFromOCI(ctx, srcRef, dstRegistry, opts)
+			err = PublishFromReference(ctx, srcRef, dstRegistry, opts)
 			require.NoError(t, err)
 
 			// This verifies that publish deletes the manifest that is auto created by oras

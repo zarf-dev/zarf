@@ -56,10 +56,10 @@ type PublishOptions struct {
 	types.RemoteOptions
 }
 
-// Publish validates a v1beta1 ZarfComponentConfig and publishes it as an OCI artifact.
+// PublishToReference validates a v1beta1 ZarfComponentConfig and publishes it as an OCI artifact.
 // The component config is stored as the artifact's config blob; later remote-import support can
 // retrieve it without treating it as a Zarf package.
-func Publish(ctx context.Context, componentPath string, destination ociv2.Reference, opts PublishOptions) (ociv2.Reference, error) {
+func PublishToReference(ctx context.Context, componentPath string, destination ociv2.Reference, opts PublishOptions) (ociv2.Reference, error) {
 	if !feature.IsEnabled(feature.V1Beta1) {
 		return ociv2.Reference{}, fmt.Errorf("publishing a %s component requires the %q feature. Run again with --features=%s=true",
 			v1beta1.APIVersion, feature.V1Beta1, feature.V1Beta1)
@@ -144,7 +144,7 @@ func Publish(ctx context.Context, componentPath string, destination ociv2.Refere
 	if err := store.Tag(ctx, manifest, manifest.Digest.String()); err != nil {
 		return ociv2.Reference{}, fmt.Errorf("unable to stage component artifact: %w", err)
 	}
-	remote, err := zoci.NewRemote(ctx, componentRef, ocispec.Platform{Architecture: component.Variant.Architecture}, zoci.RemoteClientOptions{
+	remote, err := zoci.NewRemoteV2(ctx, componentRef, ocispec.Platform{Architecture: component.Variant.Architecture}, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 	})
 	if err != nil {
@@ -172,7 +172,7 @@ func Publish(ctx context.Context, componentPath string, destination ociv2.Refere
 	return componentRef, nil
 }
 
-func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourceRef string, remote *zoci.Remote, componentRef ociv2.Reference, architecture string, totalSize int64, opts PublishOptions) (_ ocispec.Descriptor, err error) {
+func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourceRef string, remote *zoci.RemoteV2, componentRef ociv2.Reference, architecture string, totalSize int64, opts PublishOptions) (_ ocispec.Descriptor, err error) {
 	l := logger.From(ctx)
 	start := time.Now()
 

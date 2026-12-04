@@ -1896,12 +1896,12 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			WithBuildMachineInfo:   o.withBuildMachineInfo,
 			Tag:                    o.tag,
 		}
-		pkgRef, err := packager.PublishSkeleton(ctx, packageSource, dstRef, skeletonOpts)
+		pkgRef, err := packager.PublishSkeletonToReference(ctx, packageSource, dstRef, skeletonOpts)
 		if err != nil {
 			return err
 		}
 		// The skeleton is already published, so failing to show the example should not fail the command.
-		if err := printSkeletonImportExample(ctx, pkgRef, zoci.RemoteClientOptions{
+		if err := printSkeletonImportExample(ctx, pkgRef, zoci.RemoteClientOptionsV2{
 			RemoteOptions: skeletonOpts.RemoteOptions,
 			RegistryTLS:   skeletonOpts.DestinationRegistryTLS,
 		}); err != nil {
@@ -1941,7 +1941,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			dstRef.Digest = ""
 		}
 
-		return packager.PublishFromOCI(ctx, srcRef, dstRef, ociOpts)
+		return packager.PublishFromReference(ctx, srcRef, dstRef, ociOpts)
 	}
 
 	// Establish default stance
@@ -1972,15 +1972,15 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		Tag:            o.tag,
 	}
 
-	_, err = packager.PublishPackage(ctx, pkgLayout, dstRef, publishPackageOpts)
+	_, err = packager.PublishPackageToReference(ctx, pkgLayout, dstRef, publishPackageOpts)
 	return err
 }
 
 // printSkeletonImportExample prints components that import each component from the published skeleton.
 // It reads the definition back from the registry so it matches what was published without resolving imports again.
-func printSkeletonImportExample(ctx context.Context, pkgRef ociv2.Reference, remoteOpts zoci.RemoteClientOptions) error {
+func printSkeletonImportExample(ctx context.Context, pkgRef ociv2.Reference, remoteOpts zoci.RemoteClientOptionsV2) error {
 	l := logger.From(ctx)
-	remote, err := zoci.NewRemote(ctx, pkgRef, zoci.PlatformForSkeleton(), remoteOpts)
+	remote, err := zoci.NewRemoteV2(ctx, pkgRef, zoci.PlatformForSkeleton(), remoteOpts)
 	if err != nil {
 		return fmt.Errorf("unable to create remote for %s: %w", pkgRef, err)
 	}
@@ -2253,7 +2253,7 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("invalid destination OCI reference: %w", err)
 		}
 		l.Info("signing and publishing package to OCI registry", "destination", outputDest)
-		_, err = packager.PublishPackage(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
+		_, err = packager.PublishPackageToReference(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 			OCIConcurrency: o.ociConcurrency,
 			Retries:        o.retries,
 			RemoteOptions:  defaultRemoteOptions(),

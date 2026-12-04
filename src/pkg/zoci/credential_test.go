@@ -50,7 +50,7 @@ func TestNewRemoteCredentialFunc(t *testing.T) {
 	transport, ok := server.Client().Transport.(*http.Transport)
 	require.True(t, ok)
 
-	remote, err := NewRemote(context.Background(), ociv2.Reference{Registry: host, Repository: "test", Tag: "latest"}, ociv2.PlatformForArch("amd64"), RemoteClientOptions{
+	remote, err := NewRemoteV2(context.Background(), ociv2.Reference{Registry: host, Repository: "test", Tag: "latest"}, ociv2.PlatformForArch("amd64"), RemoteClientOptionsV2{
 		CredentialFunc: credentials.StaticCredentialFunc(host, credential),
 		Transport:      transport,
 	})

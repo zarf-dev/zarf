@@ -126,8 +126,9 @@ func addNameAnnotationsToDesc(desc ocispec.Descriptor, ref string) ocispec.Descr
 	return desc
 }
 
-// NewAuthClientFromDocker creates an ORAS auth client from the default Docker credentials store.
-func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}) (_ *auth.Client, err error) {
+// NewAuthClientFromDockerV3 creates an ORAS auth client from the default Docker credentials store.
+// FIXME: move this into oci/v2
+func NewAuthClientFromDockerV3(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}) (_ *auth.Client, err error) {
 	credStore, err := credentials.NewStoreFromDocker(credentials.StoreOptions{IgnoreDefaultNativeStore: true})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get credentials: %w", err)
@@ -170,6 +171,14 @@ func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, re
 }
 
 func orasTransport(insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration) (*retry.Transport, error) {
+	transport, err := registryTransport(insecureSkipTLSVerify, responseHeaderTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return retry.NewTransport(transport), nil
+}
+
+func registryTransport(insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration) (*http.Transport, error) {
 	transport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, errors.New("could not get default transport")
@@ -179,7 +188,7 @@ func orasTransport(insecureSkipTLSVerify bool, responseHeaderTimeout time.Durati
 	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: insecureSkipTLSVerify}
 	// Users frequently run into servers hanging indefinitely, if the server doesn't send headers in 10 seconds then we timeout to avoid this
 	transport.ResponseHeaderTimeout = responseHeaderTimeout
-	return retry.NewTransport(transport), nil
+	return transport, nil
 }
 
 // unwrapRetryTransport returns rt's underlying RoundTripper if rt is an oras-go

@@ -29,9 +29,10 @@ func NormalizeOCISource(source string) string {
 	return source
 }
 
-// ReferenceFromMetadata returns a reference for the given metadata.
-func ReferenceFromMetadata(registryLocation string, pkg api.Package) (ociv2.Reference, error) {
-	return ReferenceFromMetadataWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
+// PackageReference returns a reference for the given metadata.
+// FIXME: perhaphs don't need this
+func PackageReference(registryLocation string, pkg api.Package) (ociv2.Reference, error) {
+	return PackageReferenceWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
 }
 
 // ReferenceFromMetadataOptions provides extensible options
@@ -40,8 +41,8 @@ type ReferenceFromMetadataOptions struct {
 	Tag string
 }
 
-// ReferenceFromMetadataWithOptions returns a reference for the given metadata with optional overrides
-func ReferenceFromMetadataWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (ociv2.Reference, error) {
+// PackageReferenceWithOptions returns a reference for the given metadata with optional overrides
+func PackageReferenceWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (ociv2.Reference, error) {
 	// Explicit requirement for version in order to publish
 	if len(pkg.Metadata.Version) == 0 {
 		return ociv2.Reference{}, errors.New("version is required for publishing")

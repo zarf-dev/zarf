@@ -206,12 +206,12 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 	ctx := testutil.TestContext(t)
 	ctx = logger.WithContext(ctx, test.GetLogger(t))
 
-	src, err := zoci.NewRemote(ctx, ref, ociv2.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
+	src, err := zoci.NewRemoteV2(ctx, ref, ociv2.PlatformForArch(e2e.Arch), zoci.RemoteClientOptionsV2{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)
 
-	dst, err := zoci.NewRemote(ctx, dstRef, ociv2.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
+	dst, err := zoci.NewRemoteV2(ctx, dstRef, ociv2.PlatformForArch(e2e.Arch), zoci.RemoteClientOptionsV2{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)
@@ -235,7 +235,7 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 		Retries:        5,
 	}
 
-	err = zoci.CopyPackage(ctx, src, dst, publishOptions)
+	err = zoci.CopyPackageV2(ctx, src, dst, publishOptions)
 	suite.NoError(err)
 
 	srcRoot, err := src.FetchRoot(ctx)
