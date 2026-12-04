@@ -67,6 +67,46 @@ func TestSetupEmbeddedHelp(t *testing.T) {
 	}
 }
 
+func TestSetupEmbeddedHelpPreservesCustomHelpCommand(t *testing.T) {
+	var out bytes.Buffer
+	root := &cobra.Command{Use: "zarf"}
+	root.AddCommand(&cobra.Command{Use: "status", Run: func(*cobra.Command, []string) {}})
+	root.SetHelpCommand(&cobra.Command{
+		Use: "guide",
+		Run: func(cmd *cobra.Command, _ []string) { cmd.Println("Custom help") },
+	})
+	root.SetOut(&out)
+	root.SetArgs([]string{"guide"})
+	setupEmbeddedHelp(root)
+
+	require.NoError(t, root.ExecuteContext(t.Context()))
+	require.Equal(t, "Custom help\n", out.String())
+}
+
+func TestPreRunRoutesEmbeddedCompletionBeforeSetup(t *testing.T) {
+	previousFeatures := features
+	t.Cleanup(func() { features = previousFeatures })
+	features = map[string]string{"axolotl-mode": "invalid"}
+	require.Error(t, setupFeatures(features))
+
+	root := &cobra.Command{Use: "zarf", PersistentPreRunE: preRun}
+	tools := &cobra.Command{Use: "tools"}
+	var forwardedArgs []string
+	tools.AddCommand(&cobra.Command{
+		Use:         "tool",
+		Annotations: map[string]string{embeddedToolRoute: "true"},
+		RunE: func(_ *cobra.Command, args []string) error {
+			forwardedArgs = args
+			return nil
+		},
+	})
+	root.AddCommand(tools)
+	root.SetArgs([]string{cobra.ShellCompRequestCmd, "tools", "tool", "ver"})
+
+	require.NoError(t, root.ExecuteContext(t.Context()))
+	require.Equal(t, []string{cobra.ShellCompRequestCmd, "ver"}, forwardedArgs)
+}
+
 func TestRouteEmbeddedCompletion(t *testing.T) {
 	for _, tc := range []struct {
 		name         string
