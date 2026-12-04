@@ -28,6 +28,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
+	"oras.land/oras-go/v2/registry"
 )
 
 func defaultTestRemoteOptions() types.RemoteOptions {
@@ -228,6 +229,31 @@ func TestPublishSkeleton(t *testing.T) {
 			require.Equal(t, expected, pkg)
 		})
 	}
+}
+
+func TestPublishSkeletonLegacyReference(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	destination := createRegistry(ctx, t)
+
+	published, err := PublishSkeleton(ctx, "testdata/skeleton", registry.Reference{
+		Registry:   destination.Registry,
+		Repository: destination.Repository,
+	}, PublishSkeletonOptions{
+		RemoteOptions: defaultTestRemoteOptions(),
+		Tag:           "legacy",
+	})
+	require.NoError(t, err)
+
+	ref, err := ociref.Parse(published.String())
+	require.NoError(t, err)
+	require.Equal(t, "legacy", ref.Tag)
+	remote, err := zoci.NewRemoteV2(ctx, ref, zoci.PlatformForSkeleton(), zoci.RemoteClientOptionsV2{
+		RemoteOptions: defaultTestRemoteOptions(),
+	})
+	require.NoError(t, err)
+	pkg, err := remote.FetchZarfYAML(ctx)
+	require.NoError(t, err)
+	require.Equal(t, v1alpha1.SkeletonArch, pkg.Metadata.Architecture)
 }
 
 func TestPublishPackage(t *testing.T) {

@@ -20,10 +20,10 @@ import (
 	"github.com/zarf-dev/zarf/src/config/lang"
 	"github.com/zarf-dev/zarf/src/internal/dns"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
-	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 )
 
 // registryListResponseHeaderTimeout matches the default used by images.PushOptions/PullOptions.
@@ -97,7 +97,7 @@ type registryConnection struct {
 func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureSkipTLSVerify bool) (registryConnection, error) {
 	l := logger.From(ctx)
 
-	client, err := images.NewAuthClientFromDockerV3(ctx, insecureSkipTLSVerify, registryListResponseHeaderTimeout, nil)
+	client, err := ociv2.NewAuthClientFromDocker(ctx, insecureSkipTLSVerify, registryListResponseHeaderTimeout, nil)
 	if err != nil {
 		return registryConnection{}, err
 	}

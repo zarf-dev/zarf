@@ -39,7 +39,6 @@ type TrackedTarget struct {
 // DefaultReport creates a progress logger.
 //
 // Deprecated: As of Zarf v1.2.0, use [ociv2.DefaultReport].
-// This function is eligible for removal starting in Zarf v1.6.0.
 func DefaultReport(l *slog.Logger, msg, name string) Report {
 	return Report(ociv2.DefaultReport(l, msg, name))
 }
@@ -47,7 +46,6 @@ func DefaultReport(l *slog.Logger, msg, name string) Report {
 // NewTrackedTarget wraps an OCI target with progress tracking.
 //
 // Deprecated: As of Zarf v1.2.0, use [ociv2.NewTrackedTarget].
-// This function is eligible for removal starting in Zarf v1.6.0.
 func NewTrackedTarget(target oras.Target, totalBytes int64, reporter Report) *TrackedTarget {
 	tracked := ociv2.NewTrackedTarget(target, totalBytes, ociv2.Report(reporter))
 	return &TrackedTarget{Target: target, Tracker: (*Tracker)(tracked.Tracker)}
@@ -56,7 +54,6 @@ func NewTrackedTarget(target oras.Target, totalBytes int64, reporter Report) *Tr
 // CopyTarget returns a tracked target for ORAS v2 copy operations.
 //
 // Deprecated: As of Zarf v1.2.0, use [ociv2.TrackedTarget.CopyTarget].
-// This method is eligible for removal starting in Zarf v1.6.0.
 func (tt *TrackedTarget) CopyTarget() oras.Target {
 	if _, ok := tt.Target.(registry.ReferencePusher); !ok {
 		return tt
