@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/zarf-dev/zarf/src/internal/ocihttp"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	orasRemote "oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
@@ -26,7 +25,7 @@ func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, re
 		return nil, fmt.Errorf("failed to get credentials: %w", err)
 	}
 
-	transport, err := ocihttp.NewTransport(insecureSkipTLSVerify, responseHeaderTimeout)
+	transport, err := registryTransport(insecureSkipTLSVerify, responseHeaderTimeout)
 	if err != nil {
 		return nil, err
 	}
