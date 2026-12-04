@@ -13,10 +13,12 @@ import (
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/oras-project/oras-go/v3/content/memory"
 	"github.com/oras-project/oras-go/v3/content/oci"
 	"github.com/oras-project/oras-go/v3/errdef"
+	"github.com/oras-project/oras-go/v3/registry"
 	"github.com/stretchr/testify/require"
 )
 
@@ -131,6 +133,48 @@ func TestFetchSharedCachePopulationRace(t *testing.T) {
 		require.NoError(t, closeErr)
 		require.Equal(t, data, got)
 	}
+}
+
+func TestFetchReferenceCachesBodyWhenResolveIsUnsupported(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	data := []byte(`{"schemaVersion":2,"manifests":[]}`)
+	desc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, data)
+	source := getOnlyTarget{
+		ReadOnlyTarget: memory.New(),
+		desc:           desc,
+		data:           data,
+	}
+	target := New(source, memory.New())
+	fetcher, ok := target.(registry.ReferenceFetcher)
+	require.True(t, ok)
+	resolved, reader, err := fetcher.FetchReference(ctx, "latest")
+	require.NoError(t, err)
+	require.Equal(t, desc, resolved)
+	got, readErr := io.ReadAll(reader)
+	closeErr := reader.Close()
+	require.NoError(t, readErr)
+	require.NoError(t, closeErr)
+	require.Equal(t, data, got)
+
+	got, err = content.FetchAll(ctx, target, desc)
+	require.NoError(t, err)
+	require.Equal(t, data, got)
+}
+
+type getOnlyTarget struct {
+	oras.ReadOnlyTarget
+	desc ocispec.Descriptor
+	data []byte
+}
+
+func (t getOnlyTarget) Resolve(context.Context, string) (ocispec.Descriptor, error) {
+	return ocispec.Descriptor{}, errors.ErrUnsupported
+}
+
+func (t getOnlyTarget) FetchReference(context.Context, string) (ocispec.Descriptor, io.ReadCloser, error) {
+	return t.desc, io.NopCloser(bytes.NewReader(t.data)), nil
 }
 
 type pushStorage struct {
