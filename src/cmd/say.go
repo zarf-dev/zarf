@@ -14,7 +14,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/message"
 )
 
-func sayCommand() *cobra.Command {
+func newSayCommand() *cobra.Command {
 	return &cobra.Command{
 		Use:   "say",
 		Short: "Print Zarf logo",
