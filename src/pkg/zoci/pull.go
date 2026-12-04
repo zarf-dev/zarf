@@ -64,7 +64,7 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 	copyOpts := r.GetDefaultCopyOpts()
 	copyOpts.Concurrency = concurrency
 
-	trackedDst := images.NewTrackedTarget(dst, layerSize, images.DefaultReport(r.Log(), "package pull in progress", r.Reference().String()))
+	trackedDst := ociv2.NewTrackedTarget(dst, layerSize, ociv2.DefaultReport(r.Log(), "package pull in progress", r.Reference().String()))
 	trackedDst.StartReporting(ctx)
 	defer trackedDst.StopReporting()
 

@@ -460,7 +460,7 @@ func orasSave(ctx context.Context, imageInfo imagePullInfo, index, count int, op
 	var desc ocispec.Descriptor
 	err = retry.Do(
 		func() error {
-			trackedDst := NewTrackedTarget(dst, imageInfo.byteSize, DefaultReport(l, "image pull in progress", imageInfo.registryOverrideRef))
+			trackedDst := ociv2.NewTrackedTarget(dst, imageInfo.byteSize, ociv2.DefaultReport(l, "image pull in progress", imageInfo.registryOverrideRef))
 			trackedDst.StartReporting(ctx)
 			defer trackedDst.StopReporting()
 			var copyErr error
