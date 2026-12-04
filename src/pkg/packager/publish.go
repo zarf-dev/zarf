@@ -18,7 +18,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/types"
 
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
@@ -79,7 +79,7 @@ func PublishFromOCI(ctx context.Context, src registry.Reference, dst registry.Re
 	}
 
 	arch := helpers.ResolveArch(opts.Architecture)
-	p := oci.PlatformForArch(arch)
+	p := ociv2.PlatformForArch(arch)
 
 	// Set up remote repo clients.
 	srcRemote, err := zoci.NewRemote(ctx, src.String(), p, zoci.RemoteClientOptions{
@@ -283,7 +283,7 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref registry.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptions) error {
 	arch := layout.Definition().Metadata.Architecture
 	// Set platform
-	platform := oci.PlatformForArch(arch)
+	platform := ociv2.PlatformForArch(arch)
 
 	remote, err := zoci.NewRemote(ctx, ref.String(), platform, remoteOpts)
 	if err != nil {

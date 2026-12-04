@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-package oci_test
+package oci
 
 import (
 	"errors"
@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/zarf-dev/zarf/src/pkg/oci"
 	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
@@ -27,8 +26,8 @@ func ExampleWithRetryPolicy() {
 			return retry.DefaultPredicate(response, err)
 		},
 	}
-	_, err := oci.NewOrasRemote("registry.example.com/packages/demo", oci.PlatformForArch("amd64"),
-		oci.WithRetryPolicy(policy))
+	_, err := NewOrasRemote("registry.example.com/packages/demo", PlatformForArch("amd64"),
+		WithRetryPolicy(policy))
 	if err != nil {
 		panic(err)
 	}
