@@ -16,7 +16,7 @@ import (
 	goyaml "github.com/goccy/go-yaml"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	internalv1beta1 "github.com/zarf-dev/zarf/src/internal/api/v1beta1"
@@ -249,7 +249,7 @@ func selectImportVariant(ctx context.Context, imp v1beta1.ComponentImport, specD
 }
 
 func (c remoteReferenceCache) load(ctx context.Context, importURL, arch string, remoteOptions zoci.RemoteClientOptionsV2) (loadedComponentConfig, error) {
-	ref, err := ociv2.ParseReference(importURL)
+	ref, err := ociref.Parse(importURL)
 	if err != nil {
 		return loadedComponentConfig{}, fmt.Errorf("failed to parse OCI reference %q: %w", importURL, err)
 	}

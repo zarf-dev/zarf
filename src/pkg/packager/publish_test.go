@@ -15,11 +15,11 @@ import (
 
 	goyaml "github.com/goccy/go-yaml"
 	"github.com/oras-project/oras-go/v3"
-	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
@@ -59,8 +59,8 @@ func pullFromRemote(ctx context.Context, t *testing.T, packageRef string, archit
 	return pkgLayout
 }
 
-func createRegistry(ctx context.Context, t *testing.T) ociv2.Reference {
-	return ociv2.Reference{
+func createRegistry(ctx context.Context, t *testing.T) ociref.Reference {
+	return ociref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "my-namespace",
 	}
@@ -70,7 +70,7 @@ func TestPublishError(t *testing.T) {
 	ctx := context.Background()
 
 	registryURL := testutil.SetupInMemoryRegistryDynamic(ctx, t)
-	defaultRef := ociv2.Reference{
+	defaultRef := ociref.Reference{
 		Registry:   registryURL,
 		Repository: "my-namespace",
 	}
@@ -78,7 +78,7 @@ func TestPublishError(t *testing.T) {
 	tt := []struct {
 		name          string
 		packageLayout *layout.PackageLayout
-		ref           ociv2.Reference
+		ref           ociref.Reference
 		opts          PublishPackageOptions
 		expectErr     error
 	}{
@@ -109,38 +109,38 @@ func TestPublishFromOCIValidation(t *testing.T) {
 
 	tt := []struct {
 		name      string
-		src       ociv2.Reference
-		dst       ociv2.Reference
+		src       ociref.Reference
+		dst       ociref.Reference
 		opts      PublishFromOCIOptions
 		expectErr error
 	}{
 		{
 			name: "errors if src is not a valid ref",
-			src: ociv2.Reference{
+			src: ociref.Reference{
 				Registry:   "example.com",
 				Repository: "my-namespace",
 			},
-			dst:       ociv2.Reference{},
+			dst:       ociref.Reference{},
 			opts:      PublishFromOCIOptions{},
-			expectErr: errdef.ErrInvalidReference,
+			expectErr: ociref.ErrInvalidReference,
 		},
 		{
 			name: "errors if dst is not a valid ref",
-			src: ociv2.Reference{
+			src: ociref.Reference{
 				Registry:   "example.com",
 				Repository: "my-namespace",
 			},
-			dst:       ociv2.Reference{},
+			dst:       ociref.Reference{},
 			opts:      PublishFromOCIOptions{},
-			expectErr: errdef.ErrInvalidReference,
+			expectErr: ociref.ErrInvalidReference,
 		},
 		{
 			name: "errors if src's repo name is not the same as dst's",
-			src: ociv2.Reference{
+			src: ociref.Reference{
 				Registry:   "example.com",
 				Repository: "my-namespace",
 			},
-			dst: ociv2.Reference{
+			dst: ociref.Reference{
 				Registry:   "example.com",
 				Repository: "my-other-namespace",
 			},
@@ -430,11 +430,11 @@ func TestPublishCopySHA(t *testing.T) {
 			indexDesc, err := oras.Resolve(ctx, localRepo, srcRef.String(), oras.ResolveOptions{})
 			require.NoError(t, err)
 			src := fmt.Sprintf("%s@%s", srcRef, indexDesc.Digest)
-			srcRefWithDigest, err := ociv2.ParseReference(src)
+			srcRefWithDigest, err := ociref.Parse(src)
 			require.NoError(t, err)
 
 			dst := fmt.Sprintf("%s/%s", dstRegistryRef.String(), "test:0.0.1")
-			dstRef, err := ociv2.ParseReference(dst)
+			dstRef, err := ociref.Parse(dst)
 			require.NoError(t, err)
 
 			opts := PublishFromOCIOptions{
@@ -472,7 +472,7 @@ func TestPublishFromOCITransportNegotiation(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	sourceRef, err := PublishPackageToReference(ctx, layoutExpected, ociv2.Reference{
+	sourceRef, err := PublishPackageToReference(ctx, layoutExpected, ociref.Reference{
 		Registry:   sourceAddress,
 		Repository: "my-namespace",
 	}, PublishPackageOptions{
@@ -480,7 +480,7 @@ func TestPublishFromOCITransportNegotiation(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	destinationRef := ociv2.Reference{
+	destinationRef := ociref.Reference{
 		Registry:   destinationAddress,
 		Repository: sourceRef.Repository,
 		Tag:        sourceRef.Tag,
@@ -543,7 +543,7 @@ func TestSignOCITransportNegotiation(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	sourceRef, err := PublishPackageToReference(ctx, layoutExpected, ociv2.Reference{
+	sourceRef, err := PublishPackageToReference(ctx, layoutExpected, ociref.Reference{
 		Registry:   sourceAddress,
 		Repository: "my-namespace",
 	}, PublishPackageOptions{
@@ -577,7 +577,7 @@ func TestSignOCITransportNegotiation(t *testing.T) {
 	signOpts.Password = "password"
 	require.NoError(t, sourceLayout.SignPackage(ctx, &signOpts))
 
-	destinationRef, err := PublishPackageToReference(ctx, sourceLayout, ociv2.Reference{
+	destinationRef, err := PublishPackageToReference(ctx, sourceLayout, ociref.Reference{
 		Registry:   destinationAddress,
 		Repository: sourceRef.Repository,
 	}, PublishPackageOptions{
@@ -706,7 +706,7 @@ func TestPublishCopyTag(t *testing.T) {
 			dstRegistryRef := createRegistry(ctx, t)
 
 			dst := fmt.Sprintf("%s/%s:%s", dstRegistryRef.String(), "test", tc.dstTag)
-			dstRegistry, err := ociv2.ParseReference(dst)
+			dstRegistry, err := ociref.Parse(dst)
 			require.NoError(t, err)
 
 			opts := PublishFromOCIOptions{

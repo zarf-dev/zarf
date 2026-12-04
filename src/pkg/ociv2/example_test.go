@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/oras-project/oras-go/v3/registry/remote/retry"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 )
 
@@ -18,7 +19,7 @@ func ExampleWithRetryPolicy() {
 		Backoff:   retry.DefaultBackoff,
 		Retryable: retry.DefaultPredicate,
 	}
-	_, err := ociv2.NewOrasRemote(ociv2.Reference{Registry: "registry.example.com", Repository: "packages/demo"}, ociv2.PlatformForArch("amd64"),
+	_, err := ociv2.NewOrasRemote(ociref.Reference{Registry: "registry.example.com", Repository: "packages/demo"}, ociv2.PlatformForArch("amd64"),
 		ociv2.WithRetryPolicy(policy))
 	if err != nil {
 		panic(err)

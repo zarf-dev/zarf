@@ -17,6 +17,7 @@ import (
 	orasRemote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/oras-project/oras-go/v3/registry/remote/auth"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
@@ -80,7 +81,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 	err = retry.Do(func() error {
 		// reset concurrency to user-provided value on each component retry
 		ociConcurrency := cfg.OCIConcurrency
-		var registryRef ociv2.Reference
+		var registryRef ociref.Reference
 		// Include tunnel connection in retry loop in case the port forward breaks, for example, a registry pod could spin down / restart
 		var tunnel *cluster.Tunnel
 		if cfg.Cluster != nil {
@@ -145,7 +146,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 		}
 
 		pushImage := func(srcName, dstName string) error {
-			ref, err := ociv2.ParseReference(dstName)
+			ref, err := ociref.Parse(dstName)
 			if err != nil {
 				return fmt.Errorf("failed to parse ref %s: %w", dstName, err)
 			}
@@ -280,12 +281,12 @@ func copyImage(ctx context.Context, src *oci.Store, remote oras.Target, srcName 
 }
 
 // parseRegistryReference also accepts a registry address without a repository.
-func parseRegistryReference(registryURL string) (ociv2.Reference, error) {
+func parseRegistryReference(registryURL string) (ociref.Reference, error) {
 	parts := strings.SplitN(registryURL, "/", 2)
 	if len(parts) == 1 {
-		return ociv2.Reference{
+		return ociref.Reference{
 			Registry: registryURL,
 		}, nil
 	}
-	return ociv2.ParseReference(registryURL)
+	return ociref.Parse(registryURL)
 }

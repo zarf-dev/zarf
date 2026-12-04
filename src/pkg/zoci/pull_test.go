@@ -20,6 +20,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/images"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -30,9 +31,9 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func createRegistry(ctx context.Context, t *testing.T) ociv2.Reference {
+func createRegistry(ctx context.Context, t *testing.T) ociref.Reference {
 	t.Helper()
-	return ociv2.Reference{
+	return ociref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "my-namespace",
 	}
@@ -152,7 +153,7 @@ func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream str
 	require.NoError(t, err)
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
-	dstRef := ociv2.Reference{Registry: upstream, Repository: "zarf-packages"}
+	dstRef := ociref.Reference{Registry: upstream, Repository: "zarf-packages"}
 	packageRef, err := packager.PublishPackageToReference(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,

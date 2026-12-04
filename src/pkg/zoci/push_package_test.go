@@ -16,6 +16,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
@@ -36,7 +37,7 @@ func TestPushPackage(t *testing.T) {
 
 	pkgDefinition := pkgLayout.Definition()
 	platform := ociv2.PlatformForArch(pkgDefinition.Build.Architecture)
-	remote, err := zoci.NewRemoteV2(ctx, ociv2.Reference{Registry: pkg.registryAddr, Repository: pkgDefinition.Metadata.Name, Tag: pkgDefinition.Metadata.Version}, platform, zoci.RemoteClientOptionsV2{
+	remote, err := zoci.NewRemoteV2(ctx, ociref.Reference{Registry: pkg.registryAddr, Repository: pkgDefinition.Metadata.Name, Tag: pkgDefinition.Metadata.Version}, platform, zoci.RemoteClientOptionsV2{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)
@@ -87,7 +88,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		proxy.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
-	destination := ociv2.Reference{Registry: strings.TrimPrefix(server.URL, "http://"), Repository: "multi-component", Tag: "0.0.1"}
+	destination := ociref.Reference{Registry: strings.TrimPrefix(server.URL, "http://"), Repository: "multi-component", Tag: "0.0.1"}
 
 	expected := map[string]string{}
 	for _, arch := range []string{"amd64", "arm64"} {

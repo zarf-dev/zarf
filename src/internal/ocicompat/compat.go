@@ -9,14 +9,14 @@ import (
 	"strings"
 
 	newerr "github.com/oras-project/oras-go/v3/errdef"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	olderr "oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
 )
 
 // FromLegacy converts an ORAS v2 registry reference.
-func FromLegacy(ref registry.Reference) ociv2.Reference {
-	result := ociv2.Reference{Registry: ref.Registry, Repository: ref.Repository}
+func FromLegacy(ref registry.Reference) ociref.Reference {
+	result := ociref.Reference{Registry: ref.Registry, Repository: ref.Repository}
 	if strings.Contains(ref.Reference, ":") {
 		result.Digest = ref.Reference
 	} else {
@@ -26,7 +26,7 @@ func FromLegacy(ref registry.Reference) ociv2.Reference {
 }
 
 // ToLegacy converts a Zarf reference to the ORAS v2 reference format.
-func ToLegacy(ref ociv2.Reference) registry.Reference {
+func ToLegacy(ref ociref.Reference) registry.Reference {
 	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.GetReference()}
 }
 
@@ -49,7 +49,7 @@ func (e legacyError) Is(target error) bool {
 	case olderr.ErrInvalidDigest:
 		return errors.Is(e.error, newerr.ErrInvalidDigest)
 	case olderr.ErrInvalidReference:
-		return errors.Is(e.error, newerr.ErrInvalidReference)
+		return errors.Is(e.error, ociref.ErrInvalidReference) || errors.Is(e.error, newerr.ErrInvalidReference)
 	case olderr.ErrInvalidMediaType:
 		return errors.Is(e.error, newerr.ErrInvalidMediaType)
 	case olderr.ErrMissingReference:

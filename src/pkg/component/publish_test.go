@@ -21,7 +21,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/pkg/archive"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
@@ -40,9 +40,9 @@ func localComponentResourceSet(componentPath string) *load.ResourceSet {
 	return load.NewResourceSet(filepath.Dir(componentPath))
 }
 
-func createRegistry(ctx context.Context, t *testing.T) ociv2.Reference {
+func createRegistry(ctx context.Context, t *testing.T) ociref.Reference {
 	t.Helper()
-	return ociv2.Reference{
+	return ociref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "my-namespace",
 	}
@@ -698,7 +698,7 @@ component:
 		require.Equal(t, "0.0.1-hardened", published.Tag)
 	}
 
-	published, err := ociv2.ParseReference(fmt.Sprintf("%s/%s/architecture-variant:0.0.1-%s", destination.Registry, destination.Repository, flavor))
+	published, err := ociref.Parse(fmt.Sprintf("%s/%s/architecture-variant:0.0.1-%s", destination.Registry, destination.Repository, flavor))
 	require.NoError(t, err)
 	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
 	require.NoError(t, err)
@@ -889,11 +889,11 @@ component:
 	require.ErrorContains(t, err, `manifest "app" uses kustomize.allowAnyDirectory`)
 }
 
-func getPublishedComponent(ctx context.Context, t *testing.T, published ociv2.Reference) (v1beta1.ComponentConfig, ocispec.Manifest) {
+func getPublishedComponent(ctx context.Context, t *testing.T, published ociref.Reference) (v1beta1.ComponentConfig, ocispec.Manifest) {
 	return getPublishedComponentForArchitecture(ctx, t, published, "")
 }
 
-func getPublishedComponentForArchitecture(ctx context.Context, t *testing.T, published ociv2.Reference, architecture string) (v1beta1.ComponentConfig, ocispec.Manifest) {
+func getPublishedComponentForArchitecture(ctx context.Context, t *testing.T, published ociref.Reference, architecture string) (v1beta1.ComponentConfig, ocispec.Manifest) {
 	t.Helper()
 
 	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
