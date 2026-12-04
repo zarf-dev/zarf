@@ -29,12 +29,6 @@ func NormalizeOCISource(source string) string {
 	return source
 }
 
-// PackageReference returns a reference for the given metadata.
-// FIXME: perhaphs don't need this
-func PackageReference(registryLocation string, pkg api.Package) (ociref.Reference, error) {
-	return PackageReferenceWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
-}
-
 // ReferenceFromMetadataOptions provides extensible options
 type ReferenceFromMetadataOptions struct {
 	// Tag specifies the OCI reference to use instead of package.metadata.version

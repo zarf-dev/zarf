@@ -27,6 +27,7 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/packager/template"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
 	"github.com/zarf-dev/zarf/src/pkg/state"
@@ -492,7 +493,7 @@ func findImages(ctx context.Context, pkg api.Package, resourceSet *load.Resource
 				cosignHosts[parsed.Host] = struct{}{}
 			}
 
-			cosignClient, err := images.NewAuthClientFromDockerV3(ctx, opts.InsecureSkipTLSVerify, 0, cosignHosts)
+			cosignClient, err := ociv2.NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, 0, cosignHosts)
 			if err != nil {
 				return nil, err
 			}

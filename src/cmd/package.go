@@ -1882,7 +1882,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("destination registry: %w", err)
 	}
 
-	// Skeleton package - call PublishSkeleton
+	// Publish a skeleton from a package definition.
 	if isSkeletonPackage {
 		skeletonOpts := packager.PublishSkeletonOptions{
 			DestinationRegistryTLS: destinationTLS,
