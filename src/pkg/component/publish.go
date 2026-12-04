@@ -165,7 +165,7 @@ func Publish(ctx context.Context, componentPath string, destination ociv2.Refere
 			return ociv2.Reference{}, fmt.Errorf("failed to sign published component: %w", err)
 		}
 	}
-	if err := remote.Repo().Tag(ctx, published, componentRef.Tag); err != nil {
+	if err := remote.Tag(ctx, published, componentRef.Tag); err != nil {
 		return ociv2.Reference{}, fmt.Errorf("tag published component: %w", err)
 	}
 	logger.From(ctx).Info("published component", "destination", helpers.OCIURLPrefix+componentRef.String())
@@ -210,13 +210,7 @@ func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourc
 				return copyErr
 			}
 			if architecture != "" {
-				indexDescriptor, err := ociv2.UpdateIndexWithDescriptor(
-					ctx,
-					remote.Repo(),
-					componentRef.Tag,
-					ocispec.Platform{Architecture: architecture},
-					published,
-				)
+				indexDescriptor, err := remote.StageIndex(ctx, componentRef.Tag, published)
 				if err != nil {
 					return err
 				}

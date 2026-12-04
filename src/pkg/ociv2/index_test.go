@@ -15,12 +15,12 @@ import (
 	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/oras-project/oras-go/v3/content/memory"
-	remote "github.com/oras-project/oras-go/v3/registry/remote"
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
-func TestUpdateIndexWithDescriptor(t *testing.T) {
+func TestStageIndexAndTag(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
@@ -29,59 +29,80 @@ func TestUpdateIndexWithDescriptor(t *testing.T) {
 		Repository: "components",
 		Tag:        "example",
 	}
-	remote, err := NewOrasRemote(ref.String(), ocispec.Platform{}, WithPlainHTTP(true))
+	amd64, err := NewOrasRemote(ref.String(), ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
+	require.NoError(t, err)
+	armRef := ref
+	armRef.Tag = "other"
+	arm64, err := NewOrasRemote(armRef.String(), ocispec.Platform{Architecture: "arm64"}, WithPlainHTTP(true))
 	require.NoError(t, err)
 
-	amd64First := pushManifest(ctx, t, remote, "amd64-first")
-	indexDescriptor, err := UpdateIndexWithDescriptor(ctx, remote.Repo(), ref.Tag, ocispec.Platform{Architecture: "amd64"}, amd64First)
+	amd64First := pushManifest(ctx, t, amd64, "amd64-first")
+	index, err := amd64.StageIndex(ctx, ref.Tag, amd64First)
 	require.NoError(t, err)
-	require.Equal(t, ocispec.MediaTypeImageIndex, indexDescriptor.MediaType)
-	_, err = remote.Repo().Resolve(ctx, ref.Tag)
-	require.ErrorContains(t, err, "not found")
-	tagDescriptor(ctx, t, remote, indexDescriptor, ref.Tag)
-	require.Equal(t, indexDescriptor, resolveDescriptor(ctx, t, remote, ref.Tag))
-	requireIndexManifests(t, readIndex(ctx, t, remote, ref.Tag), map[string]ocispec.Descriptor{
+	require.Equal(t, ocispec.MediaTypeImageIndex, index.MediaType)
+	require.Equal(t, index.Digest, resolveDescriptor(ctx, t, amd64, index.Digest.String()).Digest)
+	_, err = amd64.Repo().Resolve(ctx, ref.Tag)
+	require.ErrorIs(t, err, errdef.ErrNotFound)
+	require.NoError(t, amd64.Tag(ctx, index, ref.Tag))
+	require.Equal(t, index.Digest, resolveDescriptor(ctx, t, amd64, ref.Tag).Digest)
+	root, err := amd64.FetchRoot(ctx)
+	require.NoError(t, err)
+
+	arm64Manifest := pushManifest(ctx, t, arm64, "arm64")
+	previousIndex := index
+	index, err = arm64.StageIndex(ctx, ref.Tag, arm64Manifest)
+	require.NoError(t, err)
+	require.Equal(t, previousIndex.Digest, resolveDescriptor(ctx, t, arm64, ref.Tag).Digest)
+	require.Equal(t, armRef, arm64.Reference())
+	require.NoError(t, arm64.Tag(ctx, index, ref.Tag))
+	require.Equal(t, armRef, arm64.Reference())
+	require.Equal(t, index.Digest, resolveDescriptor(ctx, t, arm64, ref.Tag).Digest)
+	requireIndexManifests(t, readIndex(ctx, t, arm64, ref.Tag), map[string]ocispec.Descriptor{
 		"amd64": amd64First,
+		"arm64": arm64Manifest,
 	})
 
-	arm64 := pushManifest(ctx, t, remote, "arm64")
-	previousIndex := indexDescriptor
-	indexDescriptor, err = UpdateIndexWithDescriptor(ctx, remote.Repo(), ref.Tag, ocispec.Platform{Architecture: "arm64"}, arm64)
+	amd64Replacement := pushManifest(ctx, t, amd64, "amd64-replacement")
+	previousIndex = index
+	index, err = amd64.StageIndex(ctx, ref.Tag, amd64Replacement)
 	require.NoError(t, err)
-	require.Equal(t, previousIndex, resolveDescriptor(ctx, t, remote, ref.Tag))
-	tagDescriptor(ctx, t, remote, indexDescriptor, ref.Tag)
-	require.Equal(t, indexDescriptor, resolveDescriptor(ctx, t, remote, ref.Tag))
-	requireIndexManifests(t, readIndex(ctx, t, remote, ref.Tag), map[string]ocispec.Descriptor{
-		"amd64": amd64First,
-		"arm64": arm64,
-	})
+	require.Equal(t, previousIndex.Digest, resolveDescriptor(ctx, t, amd64, ref.Tag).Digest)
 
-	amd64Replacement := pushManifest(ctx, t, remote, "amd64-replacement")
-	previousIndex = indexDescriptor
-	indexDescriptor, err = UpdateIndexWithDescriptor(ctx, remote.Repo(), ref.Tag, ocispec.Platform{Architecture: "amd64"}, amd64Replacement)
-	require.NoError(t, err)
-	require.Equal(t, previousIndex, resolveDescriptor(ctx, t, remote, ref.Tag))
-	tagDescriptor(ctx, t, remote, indexDescriptor, ref.Tag)
-	require.Equal(t, indexDescriptor, resolveDescriptor(ctx, t, remote, ref.Tag))
-	requireIndexManifests(t, readIndex(ctx, t, remote, ref.Tag), map[string]ocispec.Descriptor{
+	corrupt := index
+	corrupt.Data = bytes.Clone(index.Data)
+	corrupt.Data[0] ^= 1
+	require.ErrorIs(t, amd64.Tag(ctx, corrupt, ref.Tag), content.ErrMismatchedDigest)
+	require.Equal(t, previousIndex.Digest, resolveDescriptor(ctx, t, amd64, ref.Tag).Digest)
+
+	require.NoError(t, amd64.Tag(ctx, index, ref.Tag))
+	require.Equal(t, ref, amd64.Reference())
+	require.Equal(t, index.Digest, resolveDescriptor(ctx, t, amd64, ref.Tag).Digest)
+	requireIndexManifests(t, readIndex(ctx, t, amd64, ref.Tag), map[string]ocispec.Descriptor{
 		"amd64": amd64Replacement,
-		"arm64": arm64,
+		"arm64": arm64Manifest,
 	})
+	newRoot, err := amd64.FetchRoot(ctx)
+	require.NoError(t, err)
+	require.NotEqual(t, root.Config.Digest, newRoot.Config.Digest)
+	replacement, err := amd64.FetchManifest(ctx, amd64Replacement)
+	require.NoError(t, err)
+	require.Equal(t, replacement.Config.Digest, newRoot.Config.Digest)
 }
 
-func TestFetchIndexRejectsMismatchedDescriptor(t *testing.T) {
+func TestStageIndexRejectsMismatchedDescriptor(t *testing.T) {
 	t.Parallel()
 
 	expected := []byte(`{"schemaVersion":2,"manifests":[]}`)
 	received := []byte(`{"schemaVersion":3,"manifests":[]}`)
 	descriptor := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, expected)
-	repo, err := remote.NewRepository("example.com/components")
+	remote, err := NewOrasRemote("example.com/components:original", ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
 	require.NoError(t, err)
-	repo.Registry.Client = staticResponseClient{body: received, digest: descriptor.Digest.String()}
-	repo.Registry.PlainHTTP = true
+	remote.Repo().Registry.Client = staticResponseClient{body: received, digest: descriptor.Digest.String()}
 
-	_, err = fetchIndex(context.Background(), repo, "example")
+	original := remote.Reference()
+	_, err = remote.StageIndex(t.Context(), "example", ocispec.Descriptor{})
 	require.ErrorIs(t, err, content.ErrMismatchedDigest)
+	require.Equal(t, original, remote.Reference())
 }
 
 type staticResponseClient struct {
@@ -116,10 +137,6 @@ func pushManifest(ctx context.Context, t *testing.T, remote *OrasRemote, content
 	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), "", remote.GetDefaultCopyOpts())
 	require.NoError(t, err)
 	return manifest
-}
-func tagDescriptor(ctx context.Context, t *testing.T, remote *OrasRemote, descriptor ocispec.Descriptor, tag string) {
-	t.Helper()
-	require.NoError(t, remote.Repo().Tag(ctx, descriptor, tag))
 }
 
 func resolveDescriptor(ctx context.Context, t *testing.T, remote *OrasRemote, tag string) ocispec.Descriptor {

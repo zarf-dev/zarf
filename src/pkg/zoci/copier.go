@@ -50,8 +50,7 @@ func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOpti
 				return copyErr
 			}
 
-			// 2) Update/tag the destination index to the source tag
-			return dst.OrasRemote.UpdateIndex(ctx, tag, publishedDesc)
+			return dst.publishPackageIndex(ctx, tag, publishedDesc)
 		},
 	)
 	if err != nil {
