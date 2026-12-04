@@ -12,20 +12,20 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
-	"oras.land/oras-go/v2/registry"
 )
 
 type PullInspectTestSuite struct {
 	suite.Suite
 	*require.Assertions
-	Reference registry.Reference
+	Reference ociv2.Reference
 }
 
-var badPullInspectRef = registry.Reference{
+var badPullInspectRef = ociv2.Reference{
 	Registry:   "localhost:5000",
 	Repository: "zarf-test",
-	Reference:  "bad-tag",
+	Tag:        "bad-tag",
 }
 
 func (suite *PullInspectTestSuite) SetupSuite() {

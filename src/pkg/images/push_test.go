@@ -11,8 +11,8 @@ import (
 	"testing"
 
 	"github.com/oras-project/oras-go/v3"
-	"github.com/oras-project/oras-go/v3/registry/remote/properties"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/test/testutil"
@@ -103,7 +103,7 @@ func TestPushRequiresClusterForZarfManagedMTLS(t *testing.T) {
 }
 
 func verifyImageExists(ctx context.Context, t *testing.T, ref string) {
-	artifact, err := properties.NewReference(ref)
+	artifact, err := ociv2.ParseReference(ref)
 	require.NoError(t, err)
 	repo := testutil.NewRepo(t, artifact.Registry+"/"+artifact.Repository)
 	_, err = oras.Resolve(ctx, repo, artifact.GetReference(), oras.DefaultResolveOptions)

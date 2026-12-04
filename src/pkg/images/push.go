@@ -17,7 +17,7 @@ import (
 	orasRemote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/oras-project/oras-go/v3/registry/remote/auth"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
-	"github.com/oras-project/oras-go/v3/registry/remote/properties"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
@@ -80,7 +80,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 	err = retry.Do(func() error {
 		// reset concurrency to user-provided value on each component retry
 		ociConcurrency := cfg.OCIConcurrency
-		var registryRef properties.Reference
+		var registryRef ociv2.Reference
 		// Include tunnel connection in retry loop in case the port forward breaks, for example, a registry pod could spin down / restart
 		var tunnel *cluster.Tunnel
 		if cfg.Cluster != nil {
@@ -145,7 +145,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 		}
 
 		pushImage := func(srcName, dstName string) error {
-			ref, err := properties.NewReference(dstName)
+			ref, err := ociv2.ParseReference(dstName)
 			if err != nil {
 				return fmt.Errorf("failed to parse ref %s: %w", dstName, err)
 			}
@@ -279,14 +279,13 @@ func copyImage(ctx context.Context, src *oci.Store, remote oras.Target, srcName 
 	return nil
 }
 
-// parse registry reference returns a properties.Reference with only the host if the registry URL only contains a host
-// otherwise calls properties.NewReference()
-func parseRegistryReference(registryURL string) (properties.Reference, error) {
+// parseRegistryReference also accepts a registry address without a repository.
+func parseRegistryReference(registryURL string) (ociv2.Reference, error) {
 	parts := strings.SplitN(registryURL, "/", 2)
 	if len(parts) == 1 {
-		return properties.Reference{
+		return ociv2.Reference{
 			Registry: registryURL,
 		}, nil
 	}
-	return properties.NewReference(registryURL)
+	return ociv2.ParseReference(registryURL)
 }
