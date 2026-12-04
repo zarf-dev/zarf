@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"sync"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3/content"
@@ -30,6 +31,7 @@ type OrasRemote struct {
 	ref                Reference
 	cache              content.Storage
 	credentialFunc     credentials.CredentialFunc
+	rootMu             sync.Mutex
 	root               *Manifest
 	progTransport      *retry.Transport
 	targetPlatform     *ocispec.Platform

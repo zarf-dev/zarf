@@ -41,6 +41,9 @@ func (o *OrasRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error
 
 // FetchRoot fetches the root manifest from the remote repository.
 func (o *OrasRemote) FetchRoot(ctx context.Context) (*Manifest, error) {
+	o.rootMu.Lock()
+	defer o.rootMu.Unlock()
+
 	if o.root != nil {
 		return o.root, nil
 	}
