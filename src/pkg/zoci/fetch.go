@@ -9,17 +9,17 @@ import (
 	"fmt"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3/content"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
-	"oras.land/oras-go/v2/content"
 )
 
 // FetchZarfYAML fetches and parses the zarf.yaml layer of an already-fetched root manifest.
-func FetchZarfYAML(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher) (api.Package, error) {
+func FetchZarfYAML(ctx context.Context, root *ociv2.Manifest, fetcher content.Fetcher) (api.Package, error) {
 	descriptor := root.Locate(layout.ZarfYAML)
-	if oci.IsEmptyDescriptor(descriptor) {
+	if ociv2.IsEmptyDescriptor(descriptor) {
 		return api.Package{}, fmt.Errorf("unable to find %s in the manifest", layout.ZarfYAML)
 	}
 	b, err := content.FetchAll(ctx, fetcher, descriptor)
@@ -48,7 +48,7 @@ func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	result, err := oci.FetchJSONFile[*ocispec.Index](ctx, r, manifest, layout.IndexPath)
+	result, err := ociv2.FetchJSONFile[*ocispec.Index](ctx, r, manifest, layout.IndexPath)
 	if err != nil {
 		return nil, err
 	}

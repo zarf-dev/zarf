@@ -16,7 +16,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
@@ -157,7 +157,7 @@ func TestSupportsFiltering(t *testing.T) {
 		},
 		{
 			name:     "skeleton platform",
-			platform: &ocispec.Platform{OS: oci.MultiOS, Architecture: v1alpha1.SkeletonArch},
+			platform: &ocispec.Platform{OS: ociv2.MultiOS, Architecture: v1alpha1.SkeletonArch},
 			expected: false,
 		},
 		{
