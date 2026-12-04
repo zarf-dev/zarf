@@ -97,7 +97,7 @@ func TestStageIndexRejectsMismatchedDescriptor(t *testing.T) {
 	descriptor := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, expected)
 	remote, err := NewOrasRemote(Reference{Registry: "example.com", Repository: "components", Tag: "original"}, ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
 	require.NoError(t, err)
-	remote.Repo().Registry.Client = staticResponseClient{body: received, digest: descriptor.Digest.String()}
+	remote.Repo().Registry.Client = staticResponseClient{body: received, desc: descriptor}
 
 	original := remote.Reference()
 	_, err = remote.StageIndex(t.Context(), "example", ocispec.Descriptor{})
@@ -106,8 +106,8 @@ func TestStageIndexRejectsMismatchedDescriptor(t *testing.T) {
 }
 
 type staticResponseClient struct {
-	body   []byte
-	digest string
+	body []byte
+	desc ocispec.Descriptor
 }
 
 func (c staticResponseClient) Do(request *http.Request) (*http.Response, error) {
@@ -115,8 +115,8 @@ func (c staticResponseClient) Do(request *http.Request) (*http.Response, error) 
 		StatusCode:    http.StatusOK,
 		ContentLength: int64(len(c.body)),
 		Header: http.Header{
-			"Content-Type":          []string{ocispec.MediaTypeImageIndex},
-			"Docker-Content-Digest": []string{c.digest},
+			"Content-Type":          []string{c.desc.MediaType},
+			"Docker-Content-Digest": []string{c.desc.Digest.String()},
 		},
 		Body:    io.NopCloser(bytes.NewReader(c.body)),
 		Request: request,

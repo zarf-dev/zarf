@@ -10,7 +10,31 @@ import (
 	"github.com/oras-project/oras-go/v3"
 )
 
-// CopyToTarget copies the given layers from the remote repository to the given target
+// CopyLayersOptions configures a layer copy.
+type CopyLayersOptions struct {
+	// Concurrency limits the number of concurrent copy tasks. Zero uses the default.
+	Concurrency int
+	// Progress reports bytes transferred and total selected bytes periodically.
+	// A nil callback disables progress reporting.
+	Progress Report
+}
+
+// CopyLayers copies the selected layers to target with optional progress reporting.
+func (o *OrasRemote) CopyLayers(ctx context.Context, layers []ocispec.Descriptor, target oras.Target, opts CopyLayersOptions) error {
+	copyOpts := o.GetDefaultCopyOpts()
+	if opts.Concurrency != 0 {
+		copyOpts.Concurrency = opts.Concurrency
+	}
+	if opts.Progress != nil {
+		tracked := NewTrackedTarget(target, SumDescsSize(layers), opts.Progress)
+		tracked.StartReporting(ctx)
+		defer tracked.StopReporting()
+		target = tracked.CopyTarget()
+	}
+	return o.CopyToTarget(ctx, layers, target, copyOpts)
+}
+
+// CopyToTarget copies the selected layers using caller-supplied ORAS options.
 func (o *OrasRemote) CopyToTarget(ctx context.Context, layers []ocispec.Descriptor, target oras.Target, copyOpts oras.CopyOptions) error {
 	layerDigests := make(map[string]struct{}, len(layers))
 	for _, layer := range layers {

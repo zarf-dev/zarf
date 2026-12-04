@@ -7,9 +7,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3"
@@ -19,7 +22,7 @@ import (
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
-func TestCopyToTargetCopiesOnlyRequestedLayers(t *testing.T) {
+func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
@@ -50,7 +53,7 @@ func TestCopyToTargetCopiesOnlyRequestedLayers(t *testing.T) {
 	require.NoError(t, err)
 
 	target := memory.New()
-	require.NoError(t, remote.CopyToTarget(ctx, []ocispec.Descriptor{requested}, target, remote.GetDefaultCopyOpts()))
+	require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{requested}, target, CopyLayersOptions{Concurrency: 2}))
 	exists, err := target.Exists(ctx, requested)
 	require.NoError(t, err)
 	require.True(t, exists)
@@ -60,6 +63,60 @@ func TestCopyToTargetCopiesOnlyRequestedLayers(t *testing.T) {
 	cached, err := content.FetchAll(ctx, cache, requested)
 	require.NoError(t, err)
 	require.Equal(t, []byte("requested"), cached)
+}
+
+func TestCopyLayersReportsProgress(t *testing.T) {
+	t.Parallel()
+
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+		defer cancel()
+
+		source := memory.New()
+		data := []byte("layer content")
+		layer := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, data)
+		require.NoError(t, source.Push(ctx, layer, bytes.NewReader(data)))
+		manifest, err := oras.PackManifest(ctx, source, oras.PackManifestVersion1_1, "application/vnd.zarf.test", oras.PackManifestOptions{
+			Layers: []ocispec.Descriptor{layer},
+		})
+		require.NoError(t, err)
+		body, err := content.FetchAll(ctx, source, manifest)
+		require.NoError(t, err)
+
+		remote, err := NewOrasRemote(Reference{Registry: "example.com", Repository: "packages", Tag: "latest"},
+			ocispec.Platform{}, WithCache(source))
+		require.NoError(t, err)
+		remote.Repo().Registry.Client = staticResponseClient{body: body, desc: manifest}
+
+		progress := make(chan [2]int64, 1)
+		target := &progressCopyTarget{Target: memory.New(), progress: progress}
+		opts := CopyLayersOptions{Progress: func(transferred, total int64) {
+			select {
+			case progress <- [2]int64{transferred, total}:
+			default:
+			}
+		}}
+		require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{layer}, target, opts))
+		require.Equal(t, [2]int64{layer.Size, layer.Size}, target.report)
+	})
+}
+
+type progressCopyTarget struct {
+	oras.Target
+	progress <-chan [2]int64
+	report   [2]int64
+}
+
+func (t *progressCopyTarget) Push(ctx context.Context, desc ocispec.Descriptor, reader io.Reader) error {
+	if err := t.Target.Push(ctx, desc, reader); err != nil {
+		return err
+	}
+	select {
+	case t.report = <-t.progress:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
