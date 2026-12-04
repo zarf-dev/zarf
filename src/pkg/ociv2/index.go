@@ -14,13 +14,14 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/oras-project/oras-go/v3/errdef"
-	registryremote "github.com/oras-project/oras-go/v3/registry/remote"
 )
 
-// UpdateIndexWithDescriptor updates the index referenced by tag for platform and
-// pushes the resulting immutable descriptor without changing the tag.
-func UpdateIndexWithDescriptor(ctx context.Context, repo *registryremote.Repository, tag string, platform ocispec.Platform, manifest ocispec.Descriptor) (ocispec.Descriptor, error) {
-	index, err := fetchIndex(ctx, repo, tag)
+// StageIndex merges manifest into the index currently referenced by tag,
+// replacing any manifest for the remote's target architecture. It writes the
+// new index by digest and returns a descriptor with inline index content.
+// Pass that descriptor to [OrasRemote.Tag] to publish the index under a tag.
+func (o *OrasRemote) StageIndex(ctx context.Context, tag string, manifest ocispec.Descriptor) (ocispec.Descriptor, error) {
+	index, err := o.fetchIndex(ctx, tag)
 	if err != nil {
 		if !errors.Is(err, errdef.ErrNotFound) {
 			return ocispec.Descriptor{}, err
@@ -31,6 +32,7 @@ func UpdateIndexWithDescriptor(ctx context.Context, repo *registryremote.Reposit
 		}
 	}
 
+	platform := *o.targetPlatform
 	manifest.Platform = &platform
 	updated := false
 	for i, existing := range index.Manifests {
@@ -49,15 +51,18 @@ func UpdateIndexWithDescriptor(ctx context.Context, repo *registryremote.Reposit
 		return ocispec.Descriptor{}, fmt.Errorf("marshal OCI index: %w", err)
 	}
 	indexDescriptor := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, indexBytes)
-	if err := repo.Push(ctx, indexDescriptor, bytes.NewReader(indexBytes)); err != nil {
+	if err := o.repo.Push(ctx, indexDescriptor, bytes.NewReader(indexBytes)); err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("push OCI index: %w", err)
 	}
 
+	// Tag can reuse the exact staged bytes when the registry has yet to make
+	// the digest available for reads.
+	indexDescriptor.Data = indexBytes
 	return indexDescriptor, nil
 }
 
-func fetchIndex(ctx context.Context, repo *registryremote.Repository, tag string) (index ocispec.Index, err error) {
-	descriptor, reader, err := repo.FetchReference(ctx, tag)
+func (o *OrasRemote) fetchIndex(ctx context.Context, tag string) (index ocispec.Index, err error) {
+	descriptor, reader, err := o.repo.FetchReference(ctx, tag)
 	if err != nil {
 		return ocispec.Index{}, err
 	}

@@ -53,13 +53,12 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 		trackedRemote.StartReporting(ctx)
 		defer trackedRemote.StopReporting()
 
-		// Copy the manifest and its dependencies without tagging
-		// UpdateIndex publishes the index under the destination tag
+		// Copy the manifest and its dependencies by digest.
 		if err := oras.CopyGraph(ctx, pkgLayout, trackedRemote, manifestDesc, copyOpts.CopyGraphOptions); err != nil {
 			return err
 		}
 
-		return r.OrasRemote.UpdateIndex(ctx, r.Reference().GetReference(), manifestDesc)
+		return r.publishPackageIndex(ctx, r.Reference().GetReference(), manifestDesc)
 	},
 	)
 	if err != nil {
@@ -70,4 +69,17 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 		"duration", time.Since(start).Round(100*time.Millisecond))
 
 	return manifestDesc, nil
+}
+
+func (r *Remote) publishPackageIndex(ctx context.Context, tag string, manifest ocispec.Descriptor) error {
+	// Keep package index digests stable across local publishing and registry copies.
+	index, err := r.StageIndex(ctx, tag, ocispec.Descriptor{
+		MediaType: ocispec.MediaTypeImageManifest,
+		Digest:    manifest.Digest,
+		Size:      manifest.Size,
+	})
+	if err != nil {
+		return err
+	}
+	return r.Tag(ctx, index, tag)
 }
