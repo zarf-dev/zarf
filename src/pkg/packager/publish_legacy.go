@@ -29,8 +29,8 @@ func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst re
 // PublishSkeleton publishes a v1alpha1 skeleton to a registry namespace.
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
-// Use [PublishSkeletonToReference] to publish to an ociref.Reference.
+// Use [PublishSkeletonTo] to publish to an ociref.Reference.
 func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, opts PublishSkeletonOptions) (registry.Reference, error) {
-	published, err := PublishSkeletonToReference(ctx, path, ocicompat.FromLegacy(ref), opts)
+	published, err := PublishSkeletonTo(ctx, path, ocicompat.FromLegacy(ref), opts)
 	return ocicompat.ToLegacy(published), ocicompat.WithLegacyErrors(err)
 }

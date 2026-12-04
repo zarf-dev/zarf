@@ -194,7 +194,7 @@ func TestPublishSkeleton(t *testing.T) {
 			registryRef := createRegistry(ctx, t)
 
 			// Publish test package
-			ref, err := PublishSkeletonToReference(ctx, tc.path, registryRef, tc.opts)
+			ref, err := PublishSkeletonTo(ctx, tc.path, registryRef, tc.opts)
 			require.NoError(t, err)
 			require.Equal(t, tc.expectedTag, ref.Tag)
 
