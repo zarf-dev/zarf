@@ -18,6 +18,7 @@ import (
 	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/oras-project/oras-go/v3/content/memory"
+	orasremote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/test/testutil"
@@ -54,7 +55,16 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	require.NoError(t, err)
 
 	target := memory.New()
-	require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{requested}, target, CopyLayersOptions{Concurrency: 2}))
+	copyOpts := remote.GetDefaultCopyOpts()
+	copyOpts.Concurrency = 2
+	copied := make(chan ocispec.Descriptor, 4)
+	copyOpts.PostCopy = func(_ context.Context, desc ocispec.Descriptor) error {
+		copied <- desc
+		return nil
+	}
+	require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{requested}, target, copyOpts, nil))
+	require.Len(t, copied, 1)
+	require.Equal(t, requested.Digest, (<-copied).Digest)
 	exists, err := target.Exists(ctx, requested)
 	require.NoError(t, err)
 	require.True(t, exists)
@@ -64,6 +74,30 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	cached, err := content.FetchAll(ctx, cache, requested)
 	require.NoError(t, err)
 	require.Equal(t, []byte("requested"), cached)
+
+	t.Run("mounts only requested layers with progress enabled", func(t *testing.T) {
+		destination, err := orasremote.NewRepository(ref.Registry + "/destination")
+		require.NoError(t, err)
+		destination.Registry.PlainHTTP = true
+		opts := remote.GetDefaultCopyOpts()
+		opts.MountFrom = func(context.Context, ocispec.Descriptor) ([]string, error) {
+			return []string{ref.Repository}, nil
+		}
+		mounted := make(chan ocispec.Descriptor, 4)
+		opts.OnMounted = func(_ context.Context, desc ocispec.Descriptor) error {
+			mounted <- desc
+			return nil
+		}
+		require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{requested}, destination, opts, func(int64, int64) {}))
+		require.Len(t, mounted, 1)
+		require.Equal(t, requested.Digest, (<-mounted).Digest)
+		exists, err := destination.Exists(ctx, requested)
+		require.NoError(t, err)
+		require.True(t, exists)
+		exists, err = destination.Exists(ctx, excluded)
+		require.NoError(t, err)
+		require.False(t, exists)
+	})
 }
 
 func TestCopyLayersReportsProgress(t *testing.T) {
@@ -91,13 +125,13 @@ func TestCopyLayersReportsProgress(t *testing.T) {
 
 		progress := make(chan [2]int64, 1)
 		target := &progressCopyTarget{Target: memory.New(), progress: progress}
-		opts := CopyLayersOptions{Progress: func(transferred, total int64) {
+		report := func(transferred, total int64) {
 			select {
 			case progress <- [2]int64{transferred, total}:
 			default:
 			}
-		}}
-		require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{layer}, target, opts))
+		}
+		require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{layer}, target, remote.GetDefaultCopyOpts(), report))
 		require.Equal(t, [2]int64{layer.Size, layer.Size}, target.report)
 	})
 }

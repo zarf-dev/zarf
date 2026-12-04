@@ -131,10 +131,25 @@ func NewTrackedTarget(target oras.Target, totalBytes int64, reporter Report) *Tr
 }
 
 // CopyTarget returns a progress-tracked target for oras.Copy, preserving direct
-// reference uploads when the underlying target supports them.
+// reference uploads and blob mounts when the underlying target supports them.
 func (tt *TrackedTarget) CopyTarget() oras.Target {
-	if pusher, ok := tt.Target.(registry.ReferencePusher); ok {
-		return &trackedReferenceTarget{TrackedTarget: tt, pusher: pusher}
+	pusher, canPushReference := tt.Target.(registry.ReferencePusher)
+	mounter, canMount := tt.Target.(registry.Mounter)
+	if canPushReference {
+		target := &trackedReferenceTarget{TrackedTarget: tt, pusher: pusher}
+		if canMount {
+			return &struct {
+				*trackedReferenceTarget
+				trackedMounter
+			}{target, trackedMounter{tt, mounter}}
+		}
+		return target
+	}
+	if canMount {
+		return &struct {
+			*TrackedTarget
+			trackedMounter
+		}{tt, trackedMounter{tt, mounter}}
 	}
 	return tt
 }
@@ -151,6 +166,27 @@ type trackedReferenceTarget struct {
 
 func (tt *trackedReferenceTarget) PushReference(ctx context.Context, desc ocispec.Descriptor, content io.Reader, reference string) error {
 	return tt.pusher.PushReference(ctx, desc, tt.trackReader(content), reference)
+}
+
+type trackedMounter struct {
+	target  *TrackedTarget
+	mounter registry.Mounter
+}
+
+func (t trackedMounter) Mount(ctx context.Context, desc ocispec.Descriptor, fromRepo string, getContent func() (io.ReadCloser, error)) error {
+	if getContent == nil {
+		return t.mounter.Mount(ctx, desc, fromRepo, nil)
+	}
+	return t.mounter.Mount(ctx, desc, fromRepo, func() (io.ReadCloser, error) {
+		reader, err := getContent()
+		if err != nil {
+			return nil, err
+		}
+		return struct {
+			io.Reader
+			io.Closer
+		}{t.target.trackReader(reader), reader}, nil
+	})
 }
 
 func (tt *TrackedTarget) trackReader(content io.Reader) io.Reader {
