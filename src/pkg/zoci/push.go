@@ -44,17 +44,12 @@ func (r *RemoteV2) PushPackage(ctx context.Context, pkgLayout *layout.PackageLay
 		"size", utils.ByteFormat(float64(totalSize), 2),
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
+	report := ociv2.DefaultReport(r.Log(), "package publish in progress", r.Reference().String())
 	err = Retry(ctx, opts.Retries, func() error {
-		trackedRemote := ociv2.NewTrackedTarget(
-			r.Repo(),
-			totalSize,
-			ociv2.DefaultReport(r.Log(), "package publish in progress", r.Reference().String()),
-		)
-		trackedRemote.StartReporting(ctx)
-		defer trackedRemote.StopReporting()
-
 		// Copy the manifest and its dependencies by digest.
-		if err := oras.CopyGraph(ctx, pkgLayout, trackedRemote, manifestDesc, copyOpts.CopyGraphOptions); err != nil {
+		if err := ociv2.WithCopyProgress(ctx, r.Repo(), totalSize, report, func(target oras.Target) error {
+			return oras.CopyGraph(ctx, pkgLayout, target, manifestDesc, copyOpts.CopyGraphOptions)
+		}); err != nil {
 			return err
 		}
 
