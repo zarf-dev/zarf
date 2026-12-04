@@ -1014,6 +1014,26 @@ type DeployedComponent struct {
 	ObservedGeneration int             `json:"observedGeneration"`
 }
 
+// GetLastEvent returns the component's lifecycle event, falling back to the
+// deprecated Status field for pre-1.0 deployment records that lack LastEvent.
+func (c DeployedComponent) GetLastEvent() ComponentEvent {
+	if c.LastEvent.Type != "" || c.LastEvent.Outcome != "" || !c.LastEvent.Timestamp.IsZero() {
+		return c.LastEvent
+	}
+	switch c.Status {
+	case ComponentStatusSucceeded:
+		return ComponentEvent{Type: EventTypeDeploy, Outcome: EventOutcomeSucceeded}
+	case ComponentStatusDeploying:
+		return ComponentEvent{Type: EventTypeDeploy, Outcome: EventOutcomeInProgress}
+	case ComponentStatusRemoving:
+		return ComponentEvent{Type: EventTypeRemove, Outcome: EventOutcomeInProgress}
+	case ComponentStatusFailed:
+		return ComponentEvent{Type: EventTypeDeploy, Outcome: EventOutcomeFailed}
+	default:
+		return ComponentEvent{}
+	}
+}
+
 // ChartStatus is the status of a Helm Chart release
 type ChartStatus string
 
