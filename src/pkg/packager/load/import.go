@@ -345,7 +345,7 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 			return "", err
 		}
 		if !exists {
-			err = remote.CopyLayers(ctx, []ocispec.Descriptor{componentDesc}, store, ociv2.CopyLayersOptions{})
+			err = remote.CopyToTarget(ctx, []ocispec.Descriptor{componentDesc}, store, remote.GetDefaultCopyOpts())
 			if err != nil {
 				return "", err
 			}
