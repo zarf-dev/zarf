@@ -38,6 +38,7 @@ zarf package create [ PATH ] [flags]
       --oci-concurrency int           Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries. (default 6)
       --oidc-client-id string         OIDC client ID used when requesting an identity token. Override for private Sigstore deployments. (default "sigstore")
       --oidc-issuer string            OIDC issuer URL used to obtain an identity token for keyless signing. Override for private Sigstore deployments. (default "https://oauth2.sigstore.dev/auth")
+      --os string                     The OS to use when pulling multi-platform images (e.g. linux or windows; defaults to linux)
   -o, --output string                 Specify the output (either a directory or an oci:// URL) for the created Zarf package
       --registry-override strings     Specify a mapping of domains to override on package create when pulling images (e.g. --registry-override docker.io=dockerio-reg.enterprise.intranet)
       --rekor-url string              Rekor transparency log URL. Override for private Sigstore deployments. (default "https://rekor.sigstore.dev")
