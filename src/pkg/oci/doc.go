@@ -5,4 +5,7 @@
 //
 // Use [NewOrasRemote] to configure registry access.
 // [WithRetryPolicy] enables resumable blob reads.
+//
+// Deprecated: As of Zarf v1.2.0, use github.com/zarf-dev/zarf/src/pkg/ociv2.
+// This package is eligible for removal starting in Zarf v1.6.0.
 package oci

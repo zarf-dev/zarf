@@ -14,12 +14,13 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
@@ -29,7 +30,6 @@ import (
 	"github.com/zarf-dev/zarf/src/types"
 	corev1 "k8s.io/api/core/v1"
 	"oras.land/oras-go/v2/registry"
-	"oras.land/oras-go/v2/registry/remote"
 )
 
 type PublishCopySkeletonSuite struct {
@@ -206,12 +206,12 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 	ctx := testutil.TestContext(t)
 	ctx = logger.WithContext(ctx, test.GetLogger(t))
 
-	src, err := zoci.NewRemote(ctx, ref, oci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
+	src, err := zoci.NewRemote(ctx, ref, ociv2.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)
 
-	dst, err := zoci.NewRemote(ctx, dstRef, oci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
+	dst, err := zoci.NewRemote(ctx, dstRef, ociv2.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)

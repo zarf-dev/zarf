@@ -10,12 +10,12 @@ import (
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3/content"
+	"github.com/oras-project/oras-go/v3/content/memory"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
-	"oras.land/oras-go/v2/content"
-	"oras.land/oras-go/v2/content/memory"
 )
 
 func TestAttachmentResourceLayers(t *testing.T) {
@@ -121,7 +121,7 @@ func TestAttachmentResourceLayers(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			root := &oci.Manifest{Manifest: ocispec.Manifest{Layers: tt.layers}}
+			root := &ociv2.Manifest{Manifest: ocispec.Manifest{Layers: tt.layers}}
 			layers, err := attachmentResourceLayers(root, tt.attachments, tt.keys)
 			if tt.errorContains != "" {
 				require.ErrorContains(t, err, tt.errorContains)
@@ -197,7 +197,7 @@ components:
 	require.NoError(t, store.Push(ctx, zarfYAMLDesc, bytes.NewReader(zarfYAML)))
 	require.NoError(t, store.Push(ctx, checksumDesc, bytes.NewReader(checksums)))
 
-	root := &oci.Manifest{Manifest: ocispec.Manifest{
+	root := &ociv2.Manifest{Manifest: ocispec.Manifest{
 		Layers: []ocispec.Descriptor{
 			zarfYAMLDesc,
 			checksumDesc,
@@ -261,7 +261,7 @@ documentation:
 
 	store := memory.New()
 	require.NoError(t, store.Push(ctx, zarfYAMLDesc, bytes.NewReader(zarfYAML)))
-	root := &oci.Manifest{Manifest: ocispec.Manifest{
+	root := &ociv2.Manifest{Manifest: ocispec.Manifest{
 		Layers: []ocispec.Descriptor{zarfYAMLDesc, documentationDesc, sbomDesc},
 	}}
 

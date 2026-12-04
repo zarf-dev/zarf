@@ -15,10 +15,12 @@ import (
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/images"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
@@ -26,9 +28,7 @@ import (
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
 	_ "modernc.org/sqlite"
-	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
-	"oras.land/oras-go/v2/registry/remote"
 )
 
 func createRegistry(ctx context.Context, t *testing.T) registry.Reference {
@@ -62,7 +62,7 @@ func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci
 	require.NoError(t, err)
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
-	platform := oci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
+	platform := ociv2.PlatformForArch(pkgLayout.Definition().Build.Architecture)
 	remote, err := zoci.NewRemote(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
 		CachePath:     tmpdir,
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
@@ -160,7 +160,7 @@ func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream str
 	})
 	require.NoError(t, err)
 
-	platform := oci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
+	platform := ociv2.PlatformForArch(pkgLayout.Definition().Build.Architecture)
 	r, err := zoci.NewRemote(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})

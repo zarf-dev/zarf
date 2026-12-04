@@ -14,6 +14,9 @@ import (
 
 	goyaml "github.com/goccy/go-yaml"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/errdef"
+	registryremote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
@@ -26,10 +29,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
-	"oras.land/oras-go/v2"
-	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
-	registryremote "oras.land/oras-go/v2/registry/remote"
 )
 
 func defaultTestRemoteOptions() types.RemoteOptions {
@@ -702,7 +702,7 @@ component:
 	require.NoError(t, err)
 	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
 	require.NoError(t, err)
-	repo.PlainHTTP = true
+	repo.Registry.PlainHTTP = true
 	rootDescriptor, err := repo.Resolve(ctx, published.Reference)
 	require.NoError(t, err)
 	require.Equal(t, ocispec.MediaTypeImageIndex, rootDescriptor.MediaType)
@@ -898,7 +898,7 @@ func getPublishedComponentForArchitecture(ctx context.Context, t *testing.T, pub
 
 	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
 	require.NoError(t, err)
-	repo.PlainHTTP = true
+	repo.Registry.PlainHTTP = true
 	descriptor, err := repo.Resolve(ctx, published.Reference)
 	require.NoError(t, err)
 	if descriptor.MediaType == ocispec.MediaTypeImageIndex {

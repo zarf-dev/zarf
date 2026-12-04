@@ -19,15 +19,15 @@ import (
 
 	godigest "github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/content"
+	"github.com/oras-project/oras-go/v3/content/memory"
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/images"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
-	"oras.land/oras-go/v2"
-	"oras.land/oras-go/v2/content"
-	"oras.land/oras-go/v2/content/memory"
-	"oras.land/oras-go/v2/errdef"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 )
 
 const (
@@ -318,11 +318,11 @@ func (p *PackageLayout) Fetch(_ context.Context, target ocispec.Descriptor) (io.
 }
 
 // Manifest returns the package's computed OCI manifest for use in zoci functions
-func (p *PackageLayout) Manifest() (*oci.Manifest, error) {
+func (p *PackageLayout) Manifest() (*ociv2.Manifest, error) {
 	if p.cache == nil {
 		return nil, errors.New("package OCI manifest has not been computed")
 	}
-	var m oci.Manifest
+	var m ociv2.Manifest
 	if err := json.Unmarshal(p.cache.manifestJSON, &m); err != nil {
 		return nil, fmt.Errorf("parsing computed manifest: %w", err)
 	}
