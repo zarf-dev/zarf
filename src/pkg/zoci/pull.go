@@ -61,14 +61,10 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 		err = errors.Join(err, err2)
 	}(dst)
 
-	copyOpts := r.GetDefaultCopyOpts()
-	copyOpts.Concurrency = concurrency
-
-	trackedDst := ociv2.NewTrackedTarget(dst, layerSize, ociv2.DefaultReport(r.Log(), "package pull in progress", r.Reference().String()))
-	trackedDst.StartReporting(ctx)
-	defer trackedDst.StopReporting()
-
-	err = r.CopyToTarget(ctx, layersToPull, trackedDst.CopyTarget(), copyOpts)
+	err = r.CopyLayers(ctx, layersToPull, dst, ociv2.CopyLayersOptions{
+		Concurrency: concurrency,
+		Progress:    ociv2.DefaultReport(r.Log(), "package pull in progress", r.Reference().String()),
+	})
 	if err != nil {
 		return nil, err
 	}
