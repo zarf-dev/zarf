@@ -16,7 +16,7 @@ import (
 
 // GetCosignArtifacts returns signatures and attestations for the given image.
 //
-// Deprecated: As of Zarf v1.2.0, use [GetCosignArtifactsV3] with an ORAS v3 auth client.
+// Deprecated: Use [GetCosignArtifactsV3] with an ORAS v3 auth client.
 func GetCosignArtifacts(ctx context.Context, image string, client *auth.Client, remoteOptions types.RemoteOptions) ([]string, error) {
 	if client == nil {
 		return nil, fmt.Errorf("auth client is required")

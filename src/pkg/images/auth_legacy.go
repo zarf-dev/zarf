@@ -18,7 +18,7 @@ import (
 
 // NewAuthClientFromDocker creates an ORAS auth client from the default Docker credentials store.
 //
-// Deprecated: As of Zarf v1.2.0, use [github.com/zarf-dev/zarf/src/pkg/ociv2.NewAuthClientFromDocker].
+// Deprecated: Use [github.com/zarf-dev/zarf/src/pkg/ociv2.NewAuthClientFromDocker].
 func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}) (_ *auth.Client, err error) {
 	credStore, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
 	if err != nil {

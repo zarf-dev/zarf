@@ -32,7 +32,7 @@ import (
 
 // RemoteClientOptions configures Zarf's OCI remote client.
 //
-// Deprecated: As of Zarf v1.2.0, use [RemoteClientOptionsV2].
+// Deprecated: Use [RemoteClientOptionsV2].
 type RemoteClientOptions struct {
 	// CachePath stores OCI layers locally when non-empty.
 	CachePath string
@@ -50,7 +50,7 @@ type RemoteClientOptions struct {
 
 // Remote is a wrapper around the Oras remote repository with zarf specific functions
 //
-// Deprecated: As of Zarf v1.2.0, use [RemoteV2].
+// Deprecated: Use [RemoteV2].
 type Remote struct {
 	*oci.OrasRemote
 }
@@ -58,7 +58,7 @@ type Remote struct {
 // NewRemote returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
 //
-// Deprecated: As of Zarf v1.2.0, use [NewRemoteV2] with an ociref.Reference.
+// Deprecated: Use [NewRemoteV2] with an ociref.Reference.
 func NewRemote(ctx context.Context, url string, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
 	modifiers := []oci.Modifier{
 		oci.WithLogger(logger.From(ctx)),
@@ -106,7 +106,7 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 
 // GetOCICacheModifier takes in a Zarf cachePath and uses it to return an oci.WithCache modifier
 //
-// Deprecated: As of Zarf v1.2.0, use ociv2.WithCacheDir.
+// Deprecated: Use ociv2.WithCacheDir.
 func GetOCICacheModifier(cachePath string) (oci.Modifier, error) {
 	ociCache, err := ociDirectory.NewStorage(filepath.Join(cachePath, ImageCacheDirectory))
 	if err != nil {
@@ -117,7 +117,7 @@ func GetOCICacheModifier(cachePath string) (oci.Modifier, error) {
 
 // PushPackage publishes the zarf package to the remote repository.
 //
-// Deprecated: As of Zarf v1.2.0, use [RemoteV2.PushPackage].
+// Deprecated: Use [RemoteV2.PushPackage].
 func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (_ ocispec.Descriptor, err error) {
 	l := logger.From(ctx)
 
@@ -174,7 +174,7 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 
 // CopyPackage copies a zarf package from one OCI registry to another using ORAS with retry.
 //
-// Deprecated: As of Zarf v1.2.0, use [CopyPackageV2].
+// Deprecated: Use [CopyPackageV2].
 func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOptions) (err error) {
 	if opts.OCIConcurrency <= 0 {
 		opts.OCIConcurrency = DefaultConcurrency
@@ -230,7 +230,7 @@ func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOpti
 
 // PullPackage pulls the selected layers into destinationDir.
 //
-// Deprecated: As of Zarf v1.2.0, use [RemoteV2.PullPackage].
+// Deprecated: Use [RemoteV2.PullPackage].
 func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	ref := r.Repo().Reference.String()
 	return pullPackage(ctx, ref, r.Log(), destinationDir, layersToPull, func(dst *file.Store) error {
@@ -248,7 +248,7 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 
 // FetchZarfYAML reads the package definition from root.
 //
-// Deprecated: As of Zarf v1.2.0, use [FetchPackageDefinition].
+// Deprecated: Use [FetchPackageDefinition].
 func FetchZarfYAML(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher) (api.Package, error) {
 	pkg, err := FetchPackageDefinition(ctx, (*ociv2.Manifest)(root), fetcher)
 	return pkg, ocicompat.WithLegacyErrors(err)
@@ -256,7 +256,7 @@ func FetchZarfYAML(ctx context.Context, root *oci.Manifest, fetcher content.Fetc
 
 // FetchZarfYAML reads the package definition from the remote.
 //
-// Deprecated: As of Zarf v1.2.0, use [RemoteV2.FetchZarfYAML].
+// Deprecated: Use [RemoteV2.FetchZarfYAML].
 func (r *Remote) FetchZarfYAML(ctx context.Context) (api.Package, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
@@ -267,7 +267,7 @@ func (r *Remote) FetchZarfYAML(ctx context.Context) (api.Package, error) {
 
 // FetchImagesIndex reads the package's image index.
 //
-// Deprecated: As of Zarf v1.2.0, use [RemoteV2.FetchImagesIndex].
+// Deprecated: Use [RemoteV2.FetchImagesIndex].
 func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
@@ -278,7 +278,7 @@ func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 
 // AssembleLayers returns the descriptors for the requested resources.
 //
-// Deprecated: As of Zarf v1.2.0, use [AssemblePackageLayers].
+// Deprecated: Use [AssemblePackageLayers].
 func AssembleLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, selection LayerSelection) ([]ocispec.Descriptor, error) {
 	layers, err := AssemblePackageLayers(ctx, (*ociv2.Manifest)(root), fetcher, selection)
 	return layers, ocicompat.WithLegacyErrors(err)
@@ -286,7 +286,7 @@ func AssembleLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fet
 
 // LayersFromComponents returns descriptors and image references for the requested components.
 //
-// Deprecated: As of Zarf v1.2.0, use [PackageLayersFromComponents].
+// Deprecated: Use [PackageLayersFromComponents].
 func LayersFromComponents(root *oci.Manifest, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
 	layers, images, err := PackageLayersFromComponents((*ociv2.Manifest)(root), pkg, requestedComponents)
 	return layers, images, ocicompat.WithLegacyErrors(err)
@@ -294,7 +294,7 @@ func LayersFromComponents(root *oci.Manifest, pkg api.Package, requestedComponen
 
 // LayersFromImages returns the descriptors for the selected images.
 //
-// Deprecated: As of Zarf v1.2.0, use [PackageLayersFromImages].
+// Deprecated: Use [PackageLayersFromImages].
 func LayersFromImages(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, imageList map[string]bool) ([]ocispec.Descriptor, error) {
 	layers, err := PackageLayersFromImages(ctx, (*ociv2.Manifest)(root), fetcher, imageList)
 	return layers, ocicompat.WithLegacyErrors(err)
@@ -302,7 +302,7 @@ func LayersFromImages(ctx context.Context, root *oci.Manifest, fetcher content.F
 
 // AssembleLayers lists the layers for the requested package resources.
 //
-// Deprecated: As of Zarf v1.2.0, use [RemoteV2.AssembleLayers].
+// Deprecated: Use [RemoteV2.AssembleLayers].
 func (r *Remote) AssembleLayers(ctx context.Context, selection LayerSelection) ([]ocispec.Descriptor, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
@@ -313,7 +313,7 @@ func (r *Remote) AssembleLayers(ctx context.Context, selection LayerSelection) (
 
 // LayersFromComponents lists the layers and image references of selected components.
 //
-// Deprecated: As of Zarf v1.2.0, use [RemoteV2.LayersFromComponents].
+// Deprecated: Use [RemoteV2.LayersFromComponents].
 func (r *Remote) LayersFromComponents(ctx context.Context, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
@@ -324,7 +324,7 @@ func (r *Remote) LayersFromComponents(ctx context.Context, pkg api.Package, requ
 
 // LayersFromImages lists the layers for selected images.
 //
-// Deprecated: As of Zarf v1.2.0, use [RemoteV2.LayersFromImages].
+// Deprecated: Use [RemoteV2.LayersFromImages].
 func (r *Remote) LayersFromImages(ctx context.Context, imageList map[string]bool) ([]ocispec.Descriptor, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
@@ -335,7 +335,7 @@ func (r *Remote) LayersFromImages(ctx context.Context, imageList map[string]bool
 
 // ReferenceFromMetadata builds a package reference from its metadata.
 //
-// Deprecated: As of Zarf v1.2.0, use [PackageReferenceWithOptions].
+// Deprecated: Use [PackageReferenceWithOptions].
 func ReferenceFromMetadata(registryLocation string, pkg api.Package) (registry.Reference, error) {
 	ref, err := PackageReferenceWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
 	return ocicompat.ToLegacy(ref), ocicompat.WithLegacyErrors(err)
@@ -343,7 +343,7 @@ func ReferenceFromMetadata(registryLocation string, pkg api.Package) (registry.R
 
 // ReferenceFromMetadataWithOptions builds a package reference with optional overrides.
 //
-// Deprecated: As of Zarf v1.2.0, use [PackageReferenceWithOptions].
+// Deprecated: Use [PackageReferenceWithOptions].
 func ReferenceFromMetadataWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (registry.Reference, error) {
 	ref, err := PackageReferenceWithOptions(registryLocation, pkg, opts)
 	return ocicompat.ToLegacy(ref), ocicompat.WithLegacyErrors(err)

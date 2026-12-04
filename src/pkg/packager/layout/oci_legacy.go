@@ -7,7 +7,7 @@ import "github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The deprec
 
 // Manifest returns the package's computed OCI manifest.
 //
-// Deprecated: As of Zarf v1.2.0, use [PackageLayout.OCIManifest].
+// Deprecated: Use [PackageLayout.OCIManifest].
 func (p *PackageLayout) Manifest() (*oci.Manifest, error) {
 	manifest, err := p.OCIManifest()
 	return (*oci.Manifest)(manifest), err
