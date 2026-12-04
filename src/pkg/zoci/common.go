@@ -13,7 +13,6 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	ociv2store "github.com/oras-project/oras-go/v3/content/oci"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
@@ -88,8 +87,8 @@ type PublishOptions struct {
 	Tag string
 }
 
-// RemoteClientOptions configures Zarf's OCI remote client.
-type RemoteClientOptions struct {
+// RemoteClientOptionsV2 configures Zarf's OCI remote client.
+type RemoteClientOptionsV2 struct {
 	// CachePath stores OCI layers locally when non-empty.
 	CachePath string
 	// CredentialFunc supplies registry credentials.
@@ -104,14 +103,14 @@ type RemoteClientOptions struct {
 	RegistryTLS *pki.GeneratedPKI
 }
 
-// Remote is a wrapper around the Oras remote repository with zarf specific functions
-type Remote struct {
+// RemoteV2 provides Zarf package operations on an ORAS v3 remote.
+type RemoteV2 struct {
 	*ociv2.OrasRemote
 }
 
-// NewRemote returns an ORAS remote repository configured with Zarf's
+// NewRemoteV2 returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
-func NewRemote(ctx context.Context, ref ociv2.Reference, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
+func NewRemoteV2(ctx context.Context, ref ociv2.Reference, platform ocispec.Platform, options RemoteClientOptionsV2) (*RemoteV2, error) {
 	modifiers := []ociv2.Modifier{
 		ociv2.WithLogger(logger.From(ctx)),
 		ociv2.WithUserAgent("zarf/" + config.CLIVersion),
@@ -132,7 +131,7 @@ func NewRemote(ctx context.Context, ref ociv2.Reference, platform ocispec.Platfo
 	if err != nil {
 		return nil, err
 	}
-	remote := &Remote{orasRemote}
+	remote := &RemoteV2{orasRemote}
 
 	// Negotiate only for registries without explicit TLS settings and after normalizing the registry name.
 	if options.PlainHTTP && options.RegistryTLS == nil {
@@ -166,15 +165,6 @@ func transportForProbe(transport *http.Transport, insecureSkipTLSVerify bool) *h
 	}
 	probeTransport.TLSClientConfig.InsecureSkipVerify = insecureSkipTLSVerify //nolint:gosec // Controlled by --insecure-skip-tls-verify.
 	return probeTransport
-}
-
-// GetOCICacheModifier opens the OCI cache within a Zarf cache directory.
-func GetOCICacheModifier(cachePath string) (ociv2.Modifier, error) {
-	ociCache, err := ociv2store.NewStorage(filepath.Join(cachePath, ImageCacheDirectory))
-	if err != nil {
-		return nil, err
-	}
-	return ociv2.WithCache(ociCache), nil
 }
 
 // PlatformForSkeleton sets the target architecture for the remote to skeleton

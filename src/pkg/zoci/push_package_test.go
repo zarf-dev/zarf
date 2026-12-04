@@ -36,7 +36,7 @@ func TestPushPackage(t *testing.T) {
 
 	pkgDefinition := pkgLayout.Definition()
 	platform := ociv2.PlatformForArch(pkgDefinition.Build.Architecture)
-	remote, err := zoci.NewRemote(ctx, ociv2.Reference{Registry: pkg.registryAddr, Repository: pkgDefinition.Metadata.Name, Tag: pkgDefinition.Metadata.Version}, platform, zoci.RemoteClientOptions{
+	remote, err := zoci.NewRemoteV2(ctx, ociv2.Reference{Registry: pkg.registryAddr, Repository: pkgDefinition.Metadata.Name, Tag: pkgDefinition.Metadata.Version}, platform, zoci.RemoteClientOptionsV2{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)
@@ -102,7 +102,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
 		expected[arch] = pkgLayout.Digest()
 
-		remote, err := zoci.NewRemote(ctx, destination, ociv2.PlatformForArch(arch), zoci.RemoteClientOptions{
+		remote, err := zoci.NewRemoteV2(ctx, destination, ociv2.PlatformForArch(arch), zoci.RemoteClientOptionsV2{
 			RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 		})
 		require.NoError(t, err)
@@ -112,7 +112,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		require.Equal(t, pkgLayout.Digest(), desc.Digest.String())
 		manifest, err := ociv2.FetchUnmarshal[ociv2.Manifest](ctx, repo, json.Unmarshal, desc)
 		require.NoError(t, err)
-		localManifest, err := pkgLayout.Manifest()
+		localManifest, err := pkgLayout.OCIManifest()
 		require.NoError(t, err)
 		require.Equal(t, *localManifest, manifest)
 	}
