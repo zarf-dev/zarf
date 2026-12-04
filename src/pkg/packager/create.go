@@ -138,7 +138,7 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 	var packageLocation string
 	if helpers.IsOCIURL(output) {
 		pkg := pkgLayout.Definition()
-		ref, err := zoci.PackageReference(output, pkg)
+		ref, err := zoci.PackageReferenceWithOptions(output, pkg, zoci.ReferenceFromMetadataOptions{})
 		if err != nil {
 			return "", err
 		}

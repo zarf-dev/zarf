@@ -196,8 +196,8 @@ type PublishSkeletonOptions struct {
 	Tag string
 }
 
-// PublishSkeletonToReference takes a Path to the package definition and uploads a skeleton package to the given a registry.
-// dst is the path to the registry namespace, e.g. my-registry.com/my-namespace. The full package ref is created using the package name and returned
+// PublishSkeletonToReference publishes a v1alpha1 skeleton to a registry
+// namespace and returns the reference built from the package metadata.
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 func PublishSkeletonToReference(ctx context.Context, path string, ref ociref.Reference, opts PublishSkeletonOptions) (_ ociref.Reference, err error) {

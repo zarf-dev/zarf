@@ -6,7 +6,6 @@ package images
 
 import (
 	"context"
-	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -20,11 +19,8 @@ import (
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3/content"
-	orasRemote "github.com/oras-project/oras-go/v3/registry/remote"
-	"github.com/oras-project/oras-go/v3/registry/remote/auth"
-	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/oras-project/oras-go/v3/registry/remote/retry"
-	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/internal/ocihttp"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 )
 
@@ -126,69 +122,12 @@ func addNameAnnotationsToDesc(desc ocispec.Descriptor, ref string) ocispec.Descr
 	return desc
 }
 
-// NewAuthClientFromDockerV3 creates an ORAS auth client from the default Docker credentials store.
-// FIXME: move this into oci/v2
-func NewAuthClientFromDockerV3(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}) (_ *auth.Client, err error) {
-	credStore, err := credentials.NewStoreFromDocker(credentials.StoreOptions{IgnoreDefaultNativeStore: true})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get credentials: %w", err)
-	}
-
-	transport, err := orasTransport(insecureSkipTLSVerify, responseHeaderTimeout)
-	if err != nil {
-		return nil, err
-	}
-
-	client := &auth.Client{
-		Client: &http.Client{
-			Transport: transport,
-		},
-		Cache:          auth.NewCache(),
-		CredentialFunc: orasRemote.NewCredentialFunc(credStore),
-	}
-	client.TokenFetcher = auth.NewCompositeTokenFetcher(client.Client, client.Header, client.ClientID, true)
-
-	logger.From(ctx).Debug("gathering credentials from default Docker config file", "credentialsConfigured", credStore.IsAuthConfigured())
-
-	// We ping registries to pre-authenticate as some auth mechanisms open up a browser.
-	// When this happens concurrently a browser tab is opened for each image from that host and authenticating to one tab will not propagate creds.
-	// Instead we auth synchronously with ping so the auth is cached before concurrent fetch.
-	if credStore.IsAuthConfigured() {
-		for host := range preAuthHosts {
-			if host == "" {
-				continue
-			}
-			registry, err := orasRemote.NewRegistry(host)
-			if err != nil {
-				return nil, fmt.Errorf("failed to create registry: %w", err)
-			}
-			registry.Client = client
-			_ = registry.Ping(ctx) //nolint: errcheck
-		}
-	}
-
-	return client, nil
-}
-
 func orasTransport(insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration) (*retry.Transport, error) {
-	transport, err := registryTransport(insecureSkipTLSVerify, responseHeaderTimeout)
+	transport, err := ocihttp.NewTransport(insecureSkipTLSVerify, responseHeaderTimeout)
 	if err != nil {
 		return nil, err
 	}
 	return retry.NewTransport(transport), nil
-}
-
-func registryTransport(insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration) (*http.Transport, error) {
-	transport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, errors.New("could not get default transport")
-	}
-	transport = transport.Clone()
-	// Enable / Disable TLS verification based on the config
-	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: insecureSkipTLSVerify}
-	// Users frequently run into servers hanging indefinitely, if the server doesn't send headers in 10 seconds then we timeout to avoid this
-	transport.ResponseHeaderTimeout = responseHeaderTimeout
-	return transport, nil
 }
 
 // unwrapRetryTransport returns rt's underlying RoundTripper if rt is an oras-go

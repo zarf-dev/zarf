@@ -57,10 +57,10 @@ type PublishOptions struct {
 	types.RemoteOptions
 }
 
-// PublishToReference validates a v1beta1 ZarfComponentConfig and publishes it as an OCI artifact.
+// PublishTo validates a v1beta1 ZarfComponentConfig and publishes it as an OCI artifact.
 // The component config is stored as the artifact's config blob; later remote-import support can
 // retrieve it without treating it as a Zarf package.
-func PublishToReference(ctx context.Context, componentPath string, destination ociref.Reference, opts PublishOptions) (ociref.Reference, error) {
+func PublishTo(ctx context.Context, componentPath string, destination ociref.Reference, opts PublishOptions) (ociref.Reference, error) {
 	if !feature.IsEnabled(feature.V1Beta1) {
 		return ociref.Reference{}, fmt.Errorf("publishing a %s component requires the %q feature. Run again with --features=%s=true",
 			v1beta1.APIVersion, feature.V1Beta1, feature.V1Beta1)

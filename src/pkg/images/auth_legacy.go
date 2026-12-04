@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/zarf-dev/zarf/src/internal/ocihttp"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	orasRemote "oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
@@ -18,15 +19,14 @@ import (
 
 // NewAuthClientFromDocker creates an ORAS auth client from the default Docker credentials store.
 //
-// Deprecated: As of Zarf v1.2.0, use [NewAuthClientFromDockerV3].
-// This function is eligible for removal starting in Zarf v1.6.0.
+// Deprecated: As of Zarf v1.2.0, use [github.com/zarf-dev/zarf/src/pkg/ociv2.NewAuthClientFromDocker].
 func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}) (_ *auth.Client, err error) {
 	credStore, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get credentials: %w", err)
 	}
 
-	transport, err := registryTransport(insecureSkipTLSVerify, responseHeaderTimeout)
+	transport, err := ocihttp.NewTransport(insecureSkipTLSVerify, responseHeaderTimeout)
 	if err != nil {
 		return nil, err
 	}
