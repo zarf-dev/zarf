@@ -22,6 +22,52 @@ While config files set default values, these values can still be overwritten by 
 3. Config file
 4. Default values
 
+## Config Keys for Flags
+
+Config keys generally follow the command hierarchy. For example, the `--components` flag on `zarf package deploy` uses `package.deploy.components` in a config file. Some options are shared across commands instead, so their keys are not nested under a specific command.
+
+Root-level options are shared by all commands:
+
+| Flag | Config key |
+| --- | --- |
+| `--architecture` | `architecture` |
+| `--cache` | `cache` (the legacy `zarf_cache` key is also accepted) |
+| `--features` | `features` |
+| `--insecure-skip-tls-verify` | `insecure_skip_tls_verify` |
+| `--log-format` | `log_format` |
+| `--log-level` | `log_level` |
+| `--no-color` | `no_color` |
+| `--plain-http` | `plain_http` |
+| `--tmpdir` | `tmp_dir` |
+
+Some package flags are shared by multiple commands and use `package.*` keys:
+
+| Flag | Config key |
+| --- | --- |
+| `--oci-concurrency` | `package.oci_concurrency` |
+| `--source-tls-ca` | `package.source_tls_ca` |
+| `--source-tls-cert` | `package.source_tls_cert` |
+| `--source-tls-key` | `package.source_tls_key` |
+| `--destination-tls-ca` | `package.destination_tls_ca` |
+| `--destination-tls-cert` | `package.destination_tls_cert` |
+| `--destination-tls-key` | `package.destination_tls_key` |
+
+Signature-verification settings use shared, top-level `package.*` keys. `zarf package verify` and package-loading commands such as `zarf package deploy` and `zarf package pull` accept shared signature/keyless verification options. `--verify` (and `package.verify`) is only used by package-loading commands; it controls whether they verify, while `zarf package verify` always verifies strictly.
+
+| Flag | Config key |
+| --- | --- |
+| `--verify` (package-loading commands) | `package.verify` |
+| `--key` | `package.public_key` |
+| `--certificate-identity` | `package.certificate_identity` |
+| `--certificate-identity-regexp` | `package.certificate_identity_regexp` |
+| `--certificate-oidc-issuer` | `package.certificate_oidc_issuer` |
+| `--certificate-oidc-issuer-regexp` | `package.certificate_oidc_issuer_regexp` |
+| `--trusted-root` | `package.trusted_root` |
+| `--insecure-ignore-tlog` | `package.insecure_ignore_tlog` |
+| `--use-signed-timestamps` | `package.use_signed_timestamps` |
+
+For environment variables, replace dots in a config key with underscores and add the `ZARF_` prefix. For example, `package.public_key` can be set with `ZARF_PACKAGE_PUBLIC_KEY`, and `package.deploy.components` with `ZARF_PACKAGE_DEPLOY_COMPONENTS`.
+
 ## Config File Location
 
 Zarf searches for the Zarf Config File from either your current working directory or the `~/.zarf/` directory if you don't specify a config file.
