@@ -28,7 +28,6 @@ const (
 type OrasRemote struct {
 	repo               *remote.Repository
 	ref                Reference
-	cacheDir           string
 	cache              content.Storage
 	credentialFunc     credentials.CredentialFunc
 	root               *Manifest
@@ -40,49 +39,57 @@ type OrasRemote struct {
 	registryTLS        *pki.GeneratedPKI
 }
 
-// Modifier is a function that modifies an OrasRemote
-type Modifier func(*OrasRemote)
+// Modifier configures an OrasRemote. An error stops construction.
+type Modifier func(*OrasRemote) error
 
 // WithCredentialFunc sets fn as the source of registry credentials.
 // If fn is nil, the Docker credential store is used instead.
 func WithCredentialFunc(fn credentials.CredentialFunc) Modifier {
-	return func(o *OrasRemote) { o.credentialFunc = fn }
+	return func(o *OrasRemote) error {
+		o.credentialFunc = fn
+		return nil
+	}
 }
 
 // WithPlainHTTP sets the plain HTTP flag for the remote
 func WithPlainHTTP(plainHTTP bool) Modifier {
-	return func(o *OrasRemote) { o.repo.Registry.PlainHTTP = plainHTTP }
+	return func(o *OrasRemote) error {
+		o.repo.Registry.PlainHTTP = plainHTTP
+		return nil
+	}
 }
 
 // WithInsecureSkipVerify sets the insecure TLS flag for the remote.
 // An explicit value takes precedence over WithTransport regardless of modifier order.
 func WithInsecureSkipVerify(insecure bool) Modifier {
-	return func(o *OrasRemote) {
+	return func(o *OrasRemote) error {
 		o.insecureSkipVerify = &insecure
 		transport, ok := o.progTransport.Base.(*http.Transport)
 		if ok {
 			transport = transport.Clone()
 			applyInsecureSkipVerify(transport, insecure)
 			o.progTransport.Base = transport
-			return
+			return nil
 		}
 		if o.log != nil {
 			o.log.Warn("unable to set WithInsecureSkipVerify, base transport is not an http.Transport")
 		}
+		return nil
 	}
 }
 
 // WithTransport sets the HTTP transport for the remote.
 func WithTransport(transport *http.Transport) Modifier {
-	return func(o *OrasRemote) {
+	return func(o *OrasRemote) error {
 		if transport == nil {
-			return
+			return nil
 		}
 		transport = transport.Clone()
 		if o.insecureSkipVerify != nil {
 			applyInsecureSkipVerify(transport, *o.insecureSkipVerify)
 		}
 		o.progTransport.Base = transport
+		return nil
 	}
 }
 
@@ -90,41 +97,55 @@ func WithTransport(transport *http.Transport) Modifier {
 // HTTPS origin. The client requires HTTPS for all requests and uses the base
 // transport for other origins.
 func WithRegistryTLS(opts *pki.GeneratedPKI) Modifier {
-	return func(o *OrasRemote) { o.registryTLS = opts }
+	return func(o *OrasRemote) error {
+		o.registryTLS = opts
+		return nil
+	}
 }
 
 // WithUserAgent sets the user agent for the remote
 func WithUserAgent(userAgent string) Modifier {
-	return func(o *OrasRemote) {
+	return func(o *OrasRemote) error {
 		client, ok := o.repo.Registry.Client.(*auth.Client)
 		if ok {
 			client.SetUserAgent(userAgent)
-			return
+			return nil
 		}
 		if o.log != nil {
 			o.log.Warn("unable to set WithUserAgent, client is not an auth.Client")
 		}
+		return nil
 	}
 }
 
 // WithLogger sets the logger for the remote
 func WithLogger(logger *slog.Logger) Modifier {
-	return func(o *OrasRemote) { o.log = logger }
+	return func(o *OrasRemote) error {
+		o.log = logger
+		return nil
+	}
 }
 
 // WithCache sets the cache for the remote
 func WithCache(cache content.Storage) Modifier {
-	return func(o *OrasRemote) {
+	return func(o *OrasRemote) error {
 		o.cache = cache
-		o.cacheDir = ""
+		return nil
 	}
 }
 
 // WithCacheDir stores fetched OCI blobs in dir. An empty directory disables caching.
 func WithCacheDir(dir string) Modifier {
-	return func(o *OrasRemote) {
-		o.cache = nil
-		o.cacheDir = dir
+	if dir == "" {
+		return WithCache(nil)
+	}
+	return func(o *OrasRemote) error {
+		cache, err := ocistore.NewStorage(dir)
+		if err != nil {
+			return fmt.Errorf("failed to open OCI cache: %w", err)
+		}
+		o.cache = cache
+		return nil
 	}
 }
 
@@ -140,12 +161,13 @@ func WithCacheDir(dir string) Modifier {
 //
 // The policy may be called concurrently. For read failures, the response is nil.
 func WithRetryPolicy(policy retry.Policy) Modifier {
-	return func(o *OrasRemote) {
+	return func(o *OrasRemote) error {
 		o.retryPolicy = policy
 		o.progTransport.Policy = nil
 		if policy != nil {
 			o.progTransport.Policy = func() retry.Policy { return policy }
 		}
+		return nil
 	}
 }
 
@@ -157,7 +179,8 @@ func PlatformForArch(arch string) ocispec.Platform {
 	}
 }
 
-// NewOrasRemote returns an oras remote repository client and context for the given url.
+// NewOrasRemote configures an OCI repository client for url. Modifiers run in
+// the order supplied and construction stops at the first error.
 //
 // Registry credentials come from the Docker credential store by default.
 // Use WithCredentialFunc to provide a different credential source.
@@ -189,7 +212,9 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 		log:            slog.Default(),
 	}
 	for _, modifier := range modifiers {
-		modifier(o)
+		if err := modifier(o); err != nil {
+			return nil, err
+		}
 	}
 	client.TokenFetcher = auth.NewCompositeTokenFetcher(client.Client, client.Header, client.ClientID, true)
 	client.CredentialFunc = o.credentialFunc
@@ -201,12 +226,6 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 		client.CredentialFunc = remote.NewCredentialFunc(credStore)
 		if o.log != nil {
 			o.log.Debug("gathering credentials from default Docker config file", "credentialsConfigured", credStore.IsAuthConfigured())
-		}
-	}
-	if o.cacheDir != "" {
-		o.cache, err = ocistore.NewStorage(o.cacheDir)
-		if err != nil {
-			return nil, fmt.Errorf("failed to open OCI cache: %w", err)
 		}
 	}
 	if o.registryTLS != nil {
