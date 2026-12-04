@@ -5,9 +5,11 @@
 package zoci_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -20,6 +22,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/images"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
@@ -318,6 +321,15 @@ components:
 		_, ok := pulledDigests[published.Digest.String()]
 		require.True(t, ok, "published layer %q (%s) is not pulled by AssembleLayers", published.Annotations[ocispec.AnnotationTitle], published.Digest)
 	}
+
+	var logs bytes.Buffer
+	pullCtx := logger.WithContext(ctx, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	destination := t.TempDir()
+	_, err = remote.PullPackage(pullCtx, destination, 2, pulled...)
+	require.NoError(t, err)
+	require.FileExists(t, filepath.Join(destination, layout.ZarfYAML))
+	require.Contains(t, logs.String(), "operation successful")
+	require.Contains(t, logs.String(), "finished pulling package layers")
 }
 
 func buildAndPublishPackage(ctx context.Context, t *testing.T, imageRef, upstream string) *zoci.RemoteV2 {

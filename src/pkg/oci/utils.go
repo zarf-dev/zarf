@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"oras.land/oras-go/v2"
 )
 
@@ -42,19 +43,19 @@ func SumDescsSize(descriptors []ocispec.Descriptor) int64 {
 // GetDefaultCopyOpts returns the default copy options
 func (o *OrasRemote) GetDefaultCopyOpts() oras.CopyOptions {
 	options := oras.DefaultCopyOptions
-	options.OnCopySkipped = func(_ context.Context, descriptor ocispec.Descriptor) error {
-		o.logLayer(descriptor, "skipped")
+	options.OnCopySkipped = func(ctx context.Context, descriptor ocispec.Descriptor) error {
+		o.logLayer(ctx, descriptor, "skipped")
 		return nil
 	}
-	options.PostCopy = func(_ context.Context, descriptor ocispec.Descriptor) error {
-		o.logLayer(descriptor, "copied")
+	options.PostCopy = func(ctx context.Context, descriptor ocispec.Descriptor) error {
+		o.logLayer(ctx, descriptor, "copied")
 		return nil
 	}
 	return options
 }
 
 // logLayer prints a debug message when a layer has been successfully published/pulled to/from a registry.
-func (o *OrasRemote) logLayer(descriptor ocispec.Descriptor, operation string) {
+func (o *OrasRemote) logLayer(ctx context.Context, descriptor ocispec.Descriptor, operation string) {
 	title := descriptor.Annotations[ocispec.AnnotationTitle]
 	if title == "" {
 		title = fmt.Sprintf("[%s]", descriptor.MediaType)
@@ -63,5 +64,5 @@ func (o *OrasRemote) logLayer(descriptor ocispec.Descriptor, operation string) {
 	if len(digest) > 12 {
 		digest = digest[:12]
 	}
-	o.log.Debug("operation successful", "layer", fmt.Sprintf("%s %s", digest, title), "operation", operation)
+	logger.FromOr(ctx, o.fallbackLogger).DebugContext(ctx, "operation successful", "layer", fmt.Sprintf("%s %s", digest, title), "operation", operation)
 }
