@@ -44,7 +44,7 @@ func (r *RemoteV2) PushPackage(ctx context.Context, pkgLayout *layout.PackageLay
 		"size", utils.ByteFormat(float64(totalSize), 2),
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
-	report := ociv2.DefaultReport(r.Log(), "package publish in progress", r.Reference().String())
+	report := ociv2.DefaultReport(l, "package publish in progress", r.Reference().String())
 	err = Retry(ctx, opts.Retries, func() error {
 		// Copy the manifest and its dependencies by digest.
 		if err := ociv2.WithCopyProgress(ctx, r.Repo(), totalSize, report, func(target oras.Target) error {

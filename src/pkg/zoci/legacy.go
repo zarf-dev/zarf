@@ -62,7 +62,6 @@ type Remote struct {
 // Deprecated: Use [NewRemoteV2] with an ociref.Reference.
 func NewRemote(ctx context.Context, url string, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
 	modifiers := []oci.Modifier{
-		oci.WithLogger(logger.From(ctx)),
 		oci.WithUserAgent("zarf/" + config.CLIVersion),
 		oci.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
 		oci.WithRegistryTLS(options.RegistryTLS),
@@ -81,7 +80,7 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 		modifiers = append(modifiers, cacheModifier)
 	}
 
-	orasRemote, err := oci.NewOrasRemote(url, platform, modifiers...)
+	orasRemote, err := oci.NewOrasRemoteWithContext(ctx, url, platform, modifiers...)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +144,7 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 		"size", utils.ByteFormat(float64(totalSize), 2),
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
-	report := ociv2.DefaultReport(r.Log(), "package publish in progress", r.Repo().Reference.String())
+	report := ociv2.DefaultReport(l, "package publish in progress", r.Repo().Reference.String())
 	err = Retry(ctx, opts.Retries, func() error {
 		// Copy the manifest and its dependencies without tagging
 		// UpdateIndex publishes the index under the destination tag
@@ -229,13 +228,13 @@ func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOpti
 // Deprecated: Use [RemoteV2.PullPackage].
 func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	ref := r.Repo().Reference.String()
-	return pullPackage(ctx, ref, r.Log(), destinationDir, layersToPull, func(dst *file.Store) error {
+	return pullPackage(ctx, ref, destinationDir, layersToPull, func(dst *file.Store) error {
 		if concurrency == 0 {
 			concurrency = DefaultConcurrency
 		}
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
-		report := ociv2.DefaultReport(r.Log(), "package pull in progress", ref)
+		report := ociv2.DefaultReport(logger.From(ctx), "package pull in progress", ref)
 		return ociv2.WithCopyProgress(ctx, dst, ociv2.SumDescsSize(layersToPull), report, func(target orasv3.Target) error {
 			return r.CopyToTarget(ctx, layersToPull, target, copyOpts)
 		})

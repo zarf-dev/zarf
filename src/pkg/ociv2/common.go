@@ -4,9 +4,9 @@
 package ociv2
 
 import (
+	"context"
 	"crypto/tls"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"sync"
 
@@ -17,6 +17,7 @@ import (
 	"github.com/oras-project/oras-go/v3/registry/remote/auth"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/oras-project/oras-go/v3/registry/remote/retry"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 )
@@ -37,18 +38,17 @@ type OrasRemote struct {
 	progTransport      *retry.Transport
 	targetPlatform     *ocispec.Platform
 	insecureSkipVerify *bool
-	log                *slog.Logger
 	retryPolicy        retry.Policy
 	registryTLS        *pki.GeneratedPKI
 }
 
-// Modifier configures an OrasRemote. An error stops construction.
-type Modifier func(*OrasRemote) error
+// Modifier configures an OrasRemote using the constructor's context. An error stops construction.
+type Modifier func(context.Context, *OrasRemote) error
 
 // WithCredentialFunc sets fn as the source of registry credentials.
 // If fn is nil, the Docker credential store is used instead.
 func WithCredentialFunc(fn credentials.CredentialFunc) Modifier {
-	return func(o *OrasRemote) error {
+	return func(_ context.Context, o *OrasRemote) error {
 		o.credentialFunc = fn
 		return nil
 	}
@@ -56,7 +56,7 @@ func WithCredentialFunc(fn credentials.CredentialFunc) Modifier {
 
 // WithPlainHTTP sets the plain HTTP flag for the remote
 func WithPlainHTTP(plainHTTP bool) Modifier {
-	return func(o *OrasRemote) error {
+	return func(_ context.Context, o *OrasRemote) error {
 		o.repo.Registry.PlainHTTP = plainHTTP
 		return nil
 	}
@@ -65,7 +65,7 @@ func WithPlainHTTP(plainHTTP bool) Modifier {
 // WithInsecureSkipVerify sets the insecure TLS flag for the remote.
 // An explicit value takes precedence over WithTransport regardless of modifier order.
 func WithInsecureSkipVerify(insecure bool) Modifier {
-	return func(o *OrasRemote) error {
+	return func(ctx context.Context, o *OrasRemote) error {
 		o.insecureSkipVerify = &insecure
 		transport, ok := o.progTransport.Base.(*http.Transport)
 		if ok {
@@ -74,16 +74,15 @@ func WithInsecureSkipVerify(insecure bool) Modifier {
 			o.progTransport.Base = transport
 			return nil
 		}
-		if o.log != nil {
-			o.log.Warn("unable to set WithInsecureSkipVerify, base transport is not an http.Transport")
-		}
+		// FIXME: probably don't need warn context and maybe this should be an error
+		logger.From(ctx).WarnContext(ctx, "unable to set WithInsecureSkipVerify, base transport is not an http.Transport")
 		return nil
 	}
 }
 
 // WithTransport sets the HTTP transport for the remote.
 func WithTransport(transport *http.Transport) Modifier {
-	return func(o *OrasRemote) error {
+	return func(_ context.Context, o *OrasRemote) error {
 		if transport == nil {
 			return nil
 		}
@@ -100,7 +99,7 @@ func WithTransport(transport *http.Transport) Modifier {
 // HTTPS origin. The client requires HTTPS for all requests and uses the base
 // transport for other origins.
 func WithRegistryTLS(opts *pki.GeneratedPKI) Modifier {
-	return func(o *OrasRemote) error {
+	return func(_ context.Context, o *OrasRemote) error {
 		o.registryTLS = opts
 		return nil
 	}
@@ -108,30 +107,20 @@ func WithRegistryTLS(opts *pki.GeneratedPKI) Modifier {
 
 // WithUserAgent sets the user agent for the remote
 func WithUserAgent(userAgent string) Modifier {
-	return func(o *OrasRemote) error {
+	return func(ctx context.Context, o *OrasRemote) error {
 		client, ok := o.repo.Registry.Client.(*auth.Client)
 		if ok {
 			client.SetUserAgent(userAgent)
 			return nil
 		}
-		if o.log != nil {
-			o.log.Warn("unable to set WithUserAgent, client is not an auth.Client")
-		}
-		return nil
-	}
-}
-
-// WithLogger sets the logger for the remote
-func WithLogger(logger *slog.Logger) Modifier {
-	return func(o *OrasRemote) error {
-		o.log = logger
+		logger.From(ctx).WarnContext(ctx, "unable to set WithUserAgent, client is not an auth.Client")
 		return nil
 	}
 }
 
 // WithCache sets the cache for the remote
 func WithCache(cache content.Storage) Modifier {
-	return func(o *OrasRemote) error {
+	return func(_ context.Context, o *OrasRemote) error {
 		o.cache = cache
 		return nil
 	}
@@ -142,7 +131,7 @@ func WithCacheDir(dir string) Modifier {
 	if dir == "" {
 		return WithCache(nil)
 	}
-	return func(o *OrasRemote) error {
+	return func(_ context.Context, o *OrasRemote) error {
 		cache, err := ocistore.NewStorage(dir)
 		if err != nil {
 			return fmt.Errorf("failed to open OCI cache: %w", err)
@@ -164,7 +153,7 @@ func WithCacheDir(dir string) Modifier {
 //
 // The policy may be called concurrently. For read failures, the response is nil.
 func WithRetryPolicy(policy retry.Policy) Modifier {
-	return func(o *OrasRemote) error {
+	return func(_ context.Context, o *OrasRemote) error {
 		o.retryPolicy = policy
 		o.progTransport.Policy = nil
 		if policy != nil {
@@ -184,10 +173,11 @@ func PlatformForArch(arch string) ocispec.Platform {
 
 // NewOrasRemote configures an OCI repository client for ref and platform.
 // Modifiers run in the order supplied and construction stops at the first error.
+// Setup logs use ctx. Copy logs use the context of the copy operation.
 //
 // Registry credentials come from the Docker credential store by default.
 // Use WithCredentialFunc to provide a different credential source.
-func NewOrasRemote(ref ociref.Reference, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
+func NewOrasRemote(ctx context.Context, ref ociref.Reference, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
 	if err := ref.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid OCI reference %q: %w", ref, err)
 	}
@@ -212,10 +202,9 @@ func NewOrasRemote(ref ociref.Reference, platform ocispec.Platform, modifiers ..
 		ref:            ref,
 		progTransport:  progTransport,
 		targetPlatform: &platform,
-		log:            slog.Default(),
 	}
 	for _, modifier := range modifiers {
-		if err := modifier(o); err != nil {
+		if err := modifier(ctx, o); err != nil {
 			return nil, err
 		}
 	}
@@ -227,9 +216,7 @@ func NewOrasRemote(ref ociref.Reference, platform ocispec.Platform, modifiers ..
 			return nil, fmt.Errorf("failed to get credentials: %w", err)
 		}
 		client.CredentialFunc = remote.NewCredentialFunc(credStore)
-		if o.log != nil {
-			o.log.Debug("gathering credentials from default Docker config file", "credentialsConfigured", credStore.IsAuthConfigured())
-		}
+		logger.From(ctx).DebugContext(ctx, "gathering credentials from default Docker config file", "credentialsConfigured", credStore.IsAuthConfigured())
 	}
 	if o.registryTLS != nil {
 		if err := o.configureRegistryTLS(*o.registryTLS); err != nil {
@@ -243,11 +230,6 @@ func NewOrasRemote(ref ociref.Reference, platform ocispec.Platform, modifiers ..
 // Repo gives you access to the underlying remote repository
 func (o *OrasRemote) Repo() *remote.Repository {
 	return o.repo
-}
-
-// Log gives you access to the OrasRemote logger
-func (o *OrasRemote) Log() *slog.Logger {
-	return o.log
 }
 
 // Reference returns the artifact reference configured for the remote, including its tag or digest.
