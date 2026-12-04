@@ -13,13 +13,9 @@ import (
 // CopyLayers copies the selected layers using caller-supplied ORAS options.
 // A nil progress callback disables progress reporting.
 func (o *OrasRemote) CopyLayers(ctx context.Context, layers []ocispec.Descriptor, target oras.Target, copyOpts oras.CopyOptions, progress Report) error {
-	if progress != nil {
-		tracked := NewTrackedTarget(target, SumDescsSize(layers), progress)
-		tracked.StartReporting(ctx)
-		defer tracked.StopReporting()
-		target = tracked.CopyTarget()
-	}
-	return o.CopyToTarget(ctx, layers, target, copyOpts)
+	return WithCopyProgress(ctx, target, SumDescsSize(layers), progress, func(dst oras.Target) error {
+		return o.CopyToTarget(ctx, layers, dst, copyOpts)
+	})
 }
 
 // CopyToTarget copies the selected layers using caller-supplied ORAS options.

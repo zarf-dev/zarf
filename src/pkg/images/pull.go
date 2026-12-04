@@ -459,14 +459,14 @@ func orasSave(ctx context.Context, imageInfo imagePullInfo, index, count int, op
 	}
 	pullSrc = orasCache.New(repo, localCache)
 	var desc ocispec.Descriptor
+	report := ociv2.DefaultReport(l, "image pull in progress", imageInfo.registryOverrideRef)
 	err = retry.Do(
 		func() error {
-			trackedDst := ociv2.NewTrackedTarget(dst, imageInfo.byteSize, ociv2.DefaultReport(l, "image pull in progress", imageInfo.registryOverrideRef))
-			trackedDst.StartReporting(ctx)
-			defer trackedDst.StopReporting()
-			var copyErr error
-			desc, copyErr = oras.Copy(ctx, pullSrc, ref.GetReference(), trackedDst.CopyTarget(), imageInfo.ref, copyOpts)
-			return copyErr
+			return ociv2.WithCopyProgress(ctx, dst, imageInfo.byteSize, report, func(target oras.Target) error {
+				var err error
+				desc, err = oras.Copy(ctx, pullSrc, ref.GetReference(), target, imageInfo.ref, copyOpts)
+				return err
+			})
 		},
 		retry.Attempts(uint(config.ZarfDefaultRetries)),
 		retry.Delay(config.ZarfDefaultRetryDelay),

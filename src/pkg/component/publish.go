@@ -182,6 +182,7 @@ func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourc
 	}
 	copyOpts := remote.GetDefaultCopyOpts()
 	copyOpts.Concurrency = opts.OCIConcurrency
+	report := ociv2.DefaultReport(l, "component publish in progress", componentRef.String())
 
 	var published ocispec.Descriptor
 	err = zoci.Retry(ctx, opts.Retries,
@@ -197,18 +198,12 @@ func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourc
 				return fmt.Errorf("cannot publish architecture-specific component: %s already contains an architecture-generic artifact", componentRef.String())
 			}
 			l.Info("pushing component to registry", "destination", componentRef.String(), "size", utils.ByteFormat(float64(totalSize), 2))
-			trackedRemote := ociv2.NewTrackedTarget(
-				remote.Repo(),
-				totalSize,
-				ociv2.DefaultReport(l, "component publish in progress", componentRef.String()),
-			)
-			trackedRemote.StartReporting(ctx)
-			defer trackedRemote.StopReporting()
-
-			var copyErr error
-			published, copyErr = oras.Copy(ctx, store, sourceRef, trackedRemote.CopyTarget(), "", copyOpts)
-			if copyErr != nil {
-				return copyErr
+			if err := ociv2.WithCopyProgress(ctx, remote.Repo(), totalSize, report, func(target oras.Target) error {
+				var err error
+				published, err = oras.Copy(ctx, store, sourceRef, target, "", copyOpts)
+				return err
+			}); err != nil {
+				return err
 			}
 			if architecture != "" {
 				indexDescriptor, err := remote.StageIndex(ctx, componentRef.Tag, published)
