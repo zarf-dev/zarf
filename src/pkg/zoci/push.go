@@ -10,15 +10,21 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/zarf-dev/zarf/src/pkg/images"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"oras.land/oras-go/v2"
 )
 
-// PushPackage publishes the zarf package to the remote repository.
-func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (_ ocispec.Descriptor, err error) {
+// PushPackage publishes a Zarf package to the remote repository.
+//
+// Deprecated: Use [NewPackageRemote] and [PackageRemote.PushPackage].
+func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (ocispec.Descriptor, error) {
+	return packageRemoteFromLegacy(r).PushPackage(ctx, pkgLayout, opts)
+}
+
+// PushPackage publishes a Zarf package to the remote's selected tag.
+func (r *PackageRemote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (ocispec.Descriptor, error) {
 	l := logger.From(ctx)
 
 	start := time.Now()
@@ -30,8 +36,6 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 		return ocispec.Descriptor{}, fmt.Errorf("package layout is not pushable; manifest cache must be computed before publishing")
 	}
 
-	copyOpts := r.OrasRemote.GetDefaultCopyOpts()
-	copyOpts.Concurrency = opts.OCIConcurrency
 	// log the manifest descriptor size to monitor for any reported errors >4mb
 	manifestDesc, err := pkgLayout.Resolve(ctx, pkgLayout.Digest())
 	if err != nil {
@@ -39,34 +43,26 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 	}
 
 	totalSize := pkgLayout.TotalSize()
-	l.Info("pushing package to registry", "destination", r.Repo().Reference.String(),
+	destination := r.ref.String()
+	l.Info("pushing package to registry", "destination", destination,
 		"architecture", pkgLayout.Definition().Build.Architecture,
 		"size", utils.ByteFormat(float64(totalSize), 2),
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
+	report := ocitransport.DefaultReport(r.log, "package publish in progress", destination)
 	err = Retry(ctx, opts.Retries, func() error {
-		trackedRemote := images.NewTrackedTarget(
-			r.Repo(),
-			totalSize,
-			images.DefaultReport(r.Log(), "package publish in progress", r.Repo().Reference.String()),
-		)
-		trackedRemote.StartReporting(ctx)
-		defer trackedRemote.StopReporting()
-
-		// Copy the manifest and its dependencies without tagging
-		// UpdateIndex publishes the index under the destination tag
-		if err := oras.CopyGraph(ctx, pkgLayout, trackedRemote, manifestDesc, copyOpts.CopyGraphOptions); err != nil {
+		// Upload the graph first so the tagged index never points at missing content.
+		if err := r.repository.PushGraph(ctx, pkgLayout, manifestDesc, opts.OCIConcurrency, r.log, totalSize, report); err != nil {
 			return err
 		}
 
-		return r.OrasRemote.UpdateIndex(ctx, r.Repo().Reference.Reference, manifestDesc)
-	},
-	)
+		return r.updateIndex(ctx, r.ref.GetReference(), &r.platform, manifestDesc)
+	})
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("publish failed: %w", err)
 	}
 
-	l.Info("completed package publish", "destination", r.Repo().Reference.String(),
+	l.Info("completed package publish", "destination", destination,
 		"duration", time.Since(start).Round(100*time.Millisecond))
 
 	return manifestDesc, nil

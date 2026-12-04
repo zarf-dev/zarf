@@ -21,13 +21,10 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/oci"
-	"oras.land/oras-go/v2"
-	"oras.land/oras-go/v2/content"
-	"oras.land/oras-go/v2/content/memory"
-	"oras.land/oras-go/v2/errdef"
 )
 
 const (
@@ -232,8 +229,6 @@ func (p *PackageLayout) computeManifest(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	configDesc := content.NewDescriptorFromBytes(ZarfConfigMediaType, configBytes)
-
 	annotations := AnnotationsFromMetadata(configPackage)
 
 	// Back-compatible timestamp parsing → OCI format. Fall back to zero time (epoch) if the timestamp is absent.
@@ -243,23 +238,9 @@ func (p *PackageLayout) computeManifest(ctx context.Context) error {
 	}
 	annotations[ocispec.AnnotationCreated] = t.UTC().Format(OCITimestampFormat)
 
-	memStore := memory.New()
-	root, err := oras.PackManifest(ctx, memStore, oras.PackManifestVersion1_1, "", oras.PackManifestOptions{
-		Layers:              descs,
-		ConfigDescriptor:    &configDesc,
-		ManifestAnnotations: annotations,
-	})
+	root, configDesc, manifestJSON, err := ocitransport.PackManifest(ctx, ZarfConfigMediaType, configBytes, descs, annotations)
 	if err != nil {
-		return fmt.Errorf("unable to pack manifest: %w", err)
-	}
-
-	manifestReader, err := memStore.Fetch(ctx, root)
-	if err != nil {
-		return fmt.Errorf("fetching packed manifest: %w", err)
-	}
-	manifestJSON, readErr := io.ReadAll(manifestReader)
-	if err := errors.Join(readErr, manifestReader.Close()); err != nil {
-		return fmt.Errorf("reading packed manifest: %w", err)
+		return err
 	}
 
 	p.cache = &manifestCache{
@@ -277,7 +258,7 @@ func (p *PackageLayout) computeManifest(ctx context.Context) error {
 // SetRegistryDigest records the manifest digest as resolved from a registry.
 // It replaces the locally-computed digest and clears the manifest cache, since
 // the registry manifest may differ (e.g. partial OCI pulls). After this call
-// the layout is no longer usable as an oras.ReadOnlyTarget for pushing.
+// the layout can no longer serve as a content source for pushing.
 func (p *PackageLayout) SetRegistryDigest(digest string) {
 	p.digest = digest
 	p.cache = nil
@@ -299,11 +280,10 @@ func (p *PackageLayout) TotalSize() int64 {
 	return p.cache.totalSize
 }
 
-// Fetch implements oras.ReadOnlyTarget. It serves the manifest, config, or a
-// layer blob identified by the descriptor's digest.
+// Fetch serves the manifest, config, or layer blob identified by the descriptor's digest.
 func (p *PackageLayout) Fetch(_ context.Context, target ocispec.Descriptor) (io.ReadCloser, error) {
 	if p.cache == nil {
-		return nil, errdef.ErrNotFound
+		return nil, ocitransport.MissingContent()
 	}
 	switch target.Digest {
 	case p.cache.desc.Digest:
@@ -314,7 +294,7 @@ func (p *PackageLayout) Fetch(_ context.Context, target ocispec.Descriptor) (io.
 	if filePath, ok := p.cache.blobs[target.Digest]; ok {
 		return os.Open(filePath)
 	}
-	return nil, errdef.ErrNotFound
+	return nil, ocitransport.MissingContent()
 }
 
 // Manifest returns the package's computed OCI manifest for use in zoci functions
@@ -329,7 +309,7 @@ func (p *PackageLayout) Manifest() (*oci.Manifest, error) {
 	return &m, nil
 }
 
-// Exists implements oras.ReadOnlyTarget.
+// Exists reports whether the layout can serve the descriptor.
 func (p *PackageLayout) Exists(_ context.Context, target ocispec.Descriptor) (bool, error) {
 	if p.cache == nil {
 		return false, nil
@@ -341,16 +321,15 @@ func (p *PackageLayout) Exists(_ context.Context, target ocispec.Descriptor) (bo
 	return ok, nil
 }
 
-// Resolve implements oras.ReadOnlyTarget. It accepts the manifest digest or the
-// package name as a reference.
+// Resolve returns the manifest descriptor given its digest or the package name.
 func (p *PackageLayout) Resolve(_ context.Context, reference string) (ocispec.Descriptor, error) {
 	if p.cache == nil {
-		return ocispec.Descriptor{}, errdef.ErrNotFound
+		return ocispec.Descriptor{}, ocitransport.MissingContent()
 	}
 	if reference == p.digest || reference == p.Definition().Metadata.Name {
 		return p.cache.desc, nil
 	}
-	return ocispec.Descriptor{}, errdef.ErrNotFound
+	return ocispec.Descriptor{}, ocitransport.MissingContent()
 }
 
 // HasImageIndex reports whether the package layout has a multi-platform image.

@@ -74,7 +74,7 @@ func TestNewRemoteTransportNegotiation(t *testing.T) {
 			}
 
 			require.NoError(t, err)
-			require.Equal(t, tt.expectHTTP, remote.Repo().PlainHTTP)
+			require.Equal(t, tt.expectHTTP, remote.Repo().PlainHTTP) //nolint:staticcheck // Check the public legacy repository's negotiated scheme.
 		})
 	}
 }
@@ -101,7 +101,7 @@ func TestNewRemoteUsesCustomTransportForNegotiation(t *testing.T) {
 			},
 		})
 		require.NoError(t, err)
-		require.False(t, remote.Repo().PlainHTTP)
+		require.False(t, remote.Repo().PlainHTTP) //nolint:staticcheck // Check the public legacy repository's negotiated scheme.
 	})
 
 	t.Run("insecure TLS option", func(t *testing.T) {
@@ -118,7 +118,7 @@ func TestNewRemoteUsesCustomTransportForNegotiation(t *testing.T) {
 			},
 		})
 		require.NoError(t, err)
-		require.False(t, remote.Repo().PlainHTTP)
+		require.False(t, remote.Repo().PlainHTTP) //nolint:staticcheck // Check the public legacy repository's negotiated scheme.
 	})
 }
 
@@ -144,7 +144,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 			CredentialFunc: auth.StaticCredential("", auth.EmptyCredential),
 		})
 		require.NoError(t, err)
-		_, err = content.FetchAll(t.Context(), remote.Repo(), desc)
+		_, err = remote.FetchLayer(t.Context(), desc)
 		require.ErrorIs(t, err, http.ErrSchemeMismatch)
 	})
 
@@ -155,7 +155,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 			CredentialFunc: auth.StaticCredential("", auth.EmptyCredential),
 		})
 		require.NoError(t, err)
-		_, err = content.FetchAll(t.Context(), remote.Repo(), desc)
+		_, err = remote.FetchLayer(t.Context(), desc)
 		require.ErrorContains(t, err, "require a direct connection or a proxy without TLS")
 	})
 
@@ -212,7 +212,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 				CredentialFunc: auth.StaticCredential("", auth.EmptyCredential),
 			})
 			require.NoError(t, err)
-			got, err := content.FetchAll(t.Context(), remote.Repo(), desc)
+			got, err := remote.FetchLayer(t.Context(), desc)
 			if tt.storagePlainHTTP {
 				require.ErrorContains(t, err, "registry TLS settings require HTTPS")
 				require.Zero(t, storageRequests.Load())

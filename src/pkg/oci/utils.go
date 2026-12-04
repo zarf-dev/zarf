@@ -4,10 +4,8 @@
 package oci
 
 import (
-	"context"
-	"fmt"
-
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"oras.land/oras-go/v2"
 )
 
@@ -39,29 +37,9 @@ func SumDescsSize(descriptors []ocispec.Descriptor) int64 {
 	return total
 }
 
-// GetDefaultCopyOpts returns the default copy options
+// GetDefaultCopyOpts returns the default ORAS copy options.
+//
+// Deprecated: [OrasRemote.PullLayersToDir] configures copy defaults internally.
 func (o *OrasRemote) GetDefaultCopyOpts() oras.CopyOptions {
-	options := oras.DefaultCopyOptions
-	options.OnCopySkipped = func(_ context.Context, descriptor ocispec.Descriptor) error {
-		o.logLayer(descriptor, "skipped")
-		return nil
-	}
-	options.PostCopy = func(_ context.Context, descriptor ocispec.Descriptor) error {
-		o.logLayer(descriptor, "copied")
-		return nil
-	}
-	return options
-}
-
-// logLayer prints a debug message when a layer has been successfully published/pulled to/from a registry.
-func (o *OrasRemote) logLayer(descriptor ocispec.Descriptor, operation string) {
-	title := descriptor.Annotations[ocispec.AnnotationTitle]
-	if title == "" {
-		title = fmt.Sprintf("[%s]", descriptor.MediaType)
-	}
-	digest := descriptor.Digest.Encoded()
-	if len(digest) > 12 {
-		digest = digest[:12]
-	}
-	o.log.Debug("operation successful", "layer", fmt.Sprintf("%s %s", digest, title), "operation", operation)
+	return ocitransport.DefaultCopyOptions(o.log)
 }

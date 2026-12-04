@@ -235,14 +235,15 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 		Retries:        5,
 	}
 
-	err = zoci.CopyPackage(ctx, src, dst, publishOptions)
+	err = zoci.CopyPackage(ctx, src, dst, publishOptions) //nolint:staticcheck // Exercise the legacy SDK copy path during the deprecation window.
 	suite.NoError(err)
 
 	srcRoot, err := src.FetchRoot(ctx)
 	suite.NoError(err)
 
+	repo := testutil.NewRepo(t, dstRef)
 	for _, layer := range srcRoot.Layers {
-		ok, err := dst.Repo().Exists(ctx, layer)
+		ok, err := repo.Exists(ctx, layer)
 		suite.True(ok)
 		suite.NoError(err)
 	}

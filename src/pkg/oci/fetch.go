@@ -10,33 +10,27 @@ import (
 	"io"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/oci/cache"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 )
 
-// ResolveRoot returns the root descriptor for the remote repository
+// Fetcher reads OCI content by descriptor.
+type Fetcher interface {
+	Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error)
+}
+
+// Resolve returns the manifest or index descriptor at reference without selecting
+// a platform. A missing reference returns an error matching [ErrNotFound].
+func (o *OrasRemote) Resolve(ctx context.Context, reference string) (ocispec.Descriptor, error) {
+	return ocitransport.WrapRepository(o.repo).ResolveDescriptor(ctx, reference)
+}
+
+// ResolveRoot returns the root descriptor for the remote repository.
+// If an artifact exists without a matching platform, the error matches [ErrPlatformNotFound].
 func (o *OrasRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error) {
-	// first try to resolve the reference into an OCI descriptor directly
-	desc, err := o.repo.Resolve(ctx, o.repo.Reference.Reference)
-	// if we succeeded and it's not an index, return it
-	// otherwise we will use oras.Resolve which will fetch the index, then resolve the manifest
-	// w/ the target platform
-	//
-	// this error is purposefully ignored, as we want to try oras.Resolve if the first attempt fails
-	if err == nil && desc.MediaType != ocispec.MediaTypeImageIndex {
-		return desc, nil
-	}
-
-	if o.targetPlatform == nil && desc.MediaType == ocispec.MediaTypeImageIndex {
-		return ocispec.Descriptor{}, fmt.Errorf("%q resolved to an image index, but no target platform was specified", o.repo.Reference.Reference)
-	}
-
-	resolveOpts := oras.ResolveOptions{
-		TargetPlatform: o.targetPlatform,
-	}
-	// if the first attempt failed to resolve, or returned an index, try again with oras.Resolve
-	return oras.Resolve(ctx, o.repo, o.repo.Reference.Reference, resolveOpts)
+	return ocitransport.WrapRepository(o.repo).Resolve(ctx, o.repo.Reference.Reference, o.targetPlatform)
 }
 
 // FetchRoot fetches the root manifest from the remote repository.
@@ -61,7 +55,7 @@ func (o *OrasRemote) FetchRoot(ctx context.Context) (*Manifest, error) {
 
 // FetchManifest fetches the manifest with the given descriptor from the remote repository.
 func (o *OrasRemote) FetchManifest(ctx context.Context, desc ocispec.Descriptor) (manifest *Manifest, err error) {
-	return FetchUnmarshal[*Manifest](ctx, o, json.Unmarshal, desc)
+	return FetchAndUnmarshal[*Manifest](ctx, o, json.Unmarshal, desc)
 }
 
 // src returns the read target for layer fetches, wrapping the repository with the
@@ -77,11 +71,28 @@ func (o *OrasRemote) src() oras.ReadOnlyTarget {
 	return source
 }
 
-// Fetch fetches the content for the given descriptor, honoring the layer cache
-// when configured. This satisfies oras content.Fetcher, so an OrasRemote can be
-// passed directly to oras helpers such as content.FetchAll and FetchJSONFile.
+// Fetch reads the content for the given descriptor using the configured layer
+// cache and retry policy.
+// Missing content errors match [ErrNotFound].
 func (o *OrasRemote) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
-	return o.src().Fetch(ctx, desc)
+	reader, err := o.src().Fetch(ctx, desc)
+	return reader, ocitransport.ClassifyError(err)
+}
+
+// Exists checks whether the content identified by desc is present in the registry.
+func (o *OrasRemote) Exists(ctx context.Context, desc ocispec.Descriptor) (bool, error) {
+	return o.repo.Exists(ctx, desc)
+}
+
+// Predecessors returns descriptors for manifests that directly reference desc in the registry.
+func (o *OrasRemote) Predecessors(ctx context.Context, desc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+	return o.repo.Predecessors(ctx, desc)
+}
+
+// Referrers calls fn for each page of manifests in the registry that directly
+// reference desc. An empty artifactType matches all artifact types.
+func (o *OrasRemote) Referrers(ctx context.Context, desc ocispec.Descriptor, artifactType string, fn func([]ocispec.Descriptor) error) error {
+	return o.repo.Referrers(ctx, desc, artifactType, fn)
 }
 
 // FetchLayer fetches (and digest-verifies) the layer with the given descriptor.
@@ -90,6 +101,9 @@ func (o *OrasRemote) FetchLayer(ctx context.Context, desc ocispec.Descriptor) (b
 }
 
 // FetchLayerReader fetches the layer with the given descriptor from the remote repository.
+//
+// Deprecated: The returned reader hides the underlying stream's Close method.
+// Use [OrasRemote.FetchLayer] to read and verify the entire layer.
 func (o *OrasRemote) FetchLayerReader(ctx context.Context, desc ocispec.Descriptor) (*content.VerifyReader, error) {
 	r, err := o.Fetch(ctx, desc)
 	if err != nil {
@@ -99,16 +113,30 @@ func (o *OrasRemote) FetchLayerReader(ctx context.Context, desc ocispec.Descript
 }
 
 // FetchJSONFile fetches and unmarshals the JSON file at path, located via the manifest.
-func FetchJSONFile[T any](ctx context.Context, fetcher content.Fetcher, manifest *Manifest, path string) (result T, err error) {
+//
+// Deprecated: Use [FetchJSON].
+func FetchJSONFile[T any](ctx context.Context, fetcher content.Fetcher, manifest *Manifest, path string) (T, error) {
+	return FetchJSON[T](ctx, fetcher, manifest, path)
+}
+
+// FetchJSON fetches, verifies, and unmarshals the JSON file at path in the manifest.
+func FetchJSON[T any](ctx context.Context, fetcher Fetcher, manifest *Manifest, path string) (result T, err error) {
 	descriptor := manifest.Locate(path)
 	if IsEmptyDescriptor(descriptor) {
 		return result, fmt.Errorf("unable to find %s in the manifest", path)
 	}
-	return FetchUnmarshal[T](ctx, fetcher, json.Unmarshal, descriptor)
+	return FetchAndUnmarshal[T](ctx, fetcher, json.Unmarshal, descriptor)
 }
 
-// FetchUnmarshal fetches (and digest-verifies, via content.FetchAll) the descriptor and unmarshals it.
-func FetchUnmarshal[T any](ctx context.Context, fetcher content.Fetcher, unmarshaler func(data []byte, v any) error, descriptor ocispec.Descriptor) (result T, err error) {
+// FetchUnmarshal fetches, verifies, and unmarshals the content for descriptor.
+//
+// Deprecated: Use [FetchAndUnmarshal].
+func FetchUnmarshal[T any](ctx context.Context, fetcher content.Fetcher, unmarshaler func(data []byte, v any) error, descriptor ocispec.Descriptor) (T, error) {
+	return FetchAndUnmarshal[T](ctx, fetcher, unmarshaler, descriptor)
+}
+
+// FetchAndUnmarshal fetches and verifies the content for descriptor before unmarshaling it.
+func FetchAndUnmarshal[T any](ctx context.Context, fetcher Fetcher, unmarshaler func(data []byte, v any) error, descriptor ocispec.Descriptor) (result T, err error) {
 	b, err := content.FetchAll(ctx, fetcher, descriptor)
 	if err != nil {
 		return result, err

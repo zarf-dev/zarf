@@ -77,11 +77,8 @@ func TestRemoteComponentConfigRejectsPlatformVariantMismatch(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, store.Tag(ctx, manifest, manifest.Digest.String()))
 
-	remote, err := zoci.NewRemote(ctx, ref.String(), ocispec.Platform{}, zoci.RemoteClientOptions{
-		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
-	})
-	require.NoError(t, err)
-	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), ref.Reference, remote.GetDefaultCopyOpts())
+	repo := testutil.NewRepo(t, ref.String())
+	_, err = oras.Copy(ctx, store, manifest.Digest.String(), repo, ref.Reference, oras.DefaultCopyOptions)
 	require.NoError(t, err)
 
 	_, err = (remoteReferenceCache{}).load(ctx, "oci://"+ref.String(), "arm64", zoci.RemoteClientOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
@@ -113,9 +110,8 @@ func TestRemoteComponentConfigRejectsOnCreateActions(t *testing.T) {
 	manifest, err := oras.PackManifest(ctx, store, oras.PackManifestVersion1_1, "", oras.PackManifestOptions{ConfigDescriptor: &configDescriptor})
 	require.NoError(t, err)
 	require.NoError(t, store.Tag(ctx, manifest, manifest.Digest.String()))
-	remote, err := zoci.NewRemote(ctx, ref.String(), ocispec.Platform{}, zoci.RemoteClientOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
-	require.NoError(t, err)
-	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), ref.Reference, remote.GetDefaultCopyOpts())
+	repo := testutil.NewRepo(t, ref.String())
+	_, err = oras.Copy(ctx, store, manifest.Digest.String(), repo, ref.Reference, oras.DefaultCopyOptions)
 	require.NoError(t, err)
 
 	_, err = (remoteReferenceCache{}).load(ctx, "oci://"+ref.String(), "amd64", zoci.RemoteClientOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
@@ -190,11 +186,8 @@ func publishRemoteComponentConfig(ctx context.Context, t *testing.T, ref registr
 	require.NoError(t, err)
 	require.NoError(t, store.Tag(ctx, manifest, manifest.Digest.String()))
 
-	remote, err := zoci.NewRemote(ctx, ref.String(), ocispec.Platform{}, zoci.RemoteClientOptions{
-		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
-	})
-	require.NoError(t, err)
-	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), ref.Reference, remote.GetDefaultCopyOpts())
+	repo := testutil.NewRepo(t, ref.String())
+	_, err = oras.Copy(ctx, store, manifest.Digest.String(), repo, ref.Reference, oras.DefaultCopyOptions)
 	require.NoError(t, err)
 	return ref
 }

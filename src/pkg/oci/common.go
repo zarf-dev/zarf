@@ -4,20 +4,22 @@
 package oci
 
 import (
-	"crypto/tls"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	"github.com/zarf-dev/zarf/src/pkg/oci/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"oras.land/oras-go/v2/content"
+	ociDirectory "oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry"
 	"oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
-	"oras.land/oras-go/v2/registry/remote/credentials"
 	"oras.land/oras-go/v2/registry/remote/retry"
 )
 
@@ -29,8 +31,9 @@ const (
 // OrasRemote is a wrapper around the Oras remote repository.
 type OrasRemote struct {
 	repo               *remote.Repository
+	registryClient     remote.Client
 	cache              content.Storage
-	credentialFunc     auth.CredentialFunc
+	credentialProvider credentials.Provider
 	root               *Manifest
 	progTransport      *retry.Transport
 	targetPlatform     *ocispec.Platform
@@ -45,8 +48,27 @@ type Modifier func(*OrasRemote)
 
 // WithCredentialFunc sets fn as the source of registry credentials.
 // If fn is nil, the Docker credential store is used instead.
+//
+// Deprecated: Use [WithCredentialProvider].
 func WithCredentialFunc(fn auth.CredentialFunc) Modifier {
-	return func(o *OrasRemote) { o.credentialFunc = fn }
+	return WithCredentialProvider(ocitransport.AdaptCredentialFunc(fn))
+}
+
+// WithCredentialProvider sets provider as the source of registry credentials.
+// If provider is nil, the Docker credential store is used instead.
+func WithCredentialProvider(provider credentials.Provider) Modifier {
+	return func(o *OrasRemote) { o.credentialProvider = provider }
+}
+
+// WithRegistryClient uses a caller-configured HTTP client for registry requests.
+// The client owns credentials, user agent, transport, and HTTP retries. It
+// takes precedence over [WithCredentialProvider], [WithUserAgent], and [WithTransport].
+// It cannot be combined with [WithRegistryTLS] or [WithInsecureSkipVerify].
+// A nil client uses Zarf's client configuration.
+func WithRegistryClient(client interface {
+	Do(*http.Request) (*http.Response, error)
+}) Modifier {
+	return func(o *OrasRemote) { o.registryClient = client }
 }
 
 // WithPlainHTTP sets the plain HTTP flag for the remote
@@ -62,7 +84,7 @@ func WithInsecureSkipVerify(insecure bool) Modifier {
 		transport, ok := o.progTransport.Base.(*http.Transport)
 		if ok {
 			transport = transport.Clone()
-			applyInsecureSkipVerify(transport, insecure)
+			ocitransport.SetInsecureSkipVerify(transport, insecure)
 			o.progTransport.Base = transport
 			return
 		}
@@ -80,7 +102,7 @@ func WithTransport(transport *http.Transport) Modifier {
 		}
 		transport = transport.Clone()
 		if o.insecureSkipVerify != nil {
-			applyInsecureSkipVerify(transport, *o.insecureSkipVerify)
+			ocitransport.SetInsecureSkipVerify(transport, *o.insecureSkipVerify)
 		}
 		o.progTransport.Base = transport
 	}
@@ -112,13 +134,28 @@ func WithLogger(logger *slog.Logger) Modifier {
 	return func(o *OrasRemote) { o.log = logger }
 }
 
-// WithCache sets the cache for the remote
+// WithCache sets the cache for the remote.
+//
+// Deprecated: Use [WithCacheDir] to configure an on-disk cache.
 func WithCache(cache content.Storage) Modifier {
 	return func(o *OrasRemote) { o.cache = cache }
 }
 
+// WithCacheDir configures an on-disk cache at dir
+func WithCacheDir(dir string) (Modifier, error) {
+	if dir == "" {
+		return nil, errors.New("cache directory is required")
+	}
+	storage, err := ociDirectory.NewStorage(dir)
+	if err != nil {
+		return nil, err
+	}
+	return func(o *OrasRemote) { o.cache = storage }, nil
+}
+
 // WithRetryPolicy configures HTTP retries and resumable blob reads.
 // Nil keeps default HTTP retries and disables read recovery.
+// With [WithRegistryClient], the policy only applies to read recovery.
 //
 // On policy-approved read failures, the returned reader automatically continues
 // after the bytes already returned to the caller. If recovery fails or retries
@@ -149,21 +186,16 @@ func PlatformForArch(arch string) ocispec.Platform {
 // NewOrasRemote returns an oras remote repository client and context for the given url.
 //
 // Registry credentials come from the Docker credential store by default.
-// Use WithCredentialFunc to provide a different credential source.
+// Use [WithCredentialProvider] to provide a different credential source or
+// [WithRegistryClient] to supply an HTTP client.
 func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
 	ref, err := registry.ParseReference(strings.TrimPrefix(url, helpers.OCIURLPrefix))
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse OCI reference %q: %w", url, err)
 	}
-	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
-	if !ok {
-		return nil, fmt.Errorf("http.DefaultTransport is not an *http.Transport, something mutated global net/http variables")
-	}
-	progTransport := retry.NewTransport(defaultTransport.Clone())
-	client := &auth.Client{
-		Client: &http.Client{Transport: progTransport},
-		Header: http.Header{"User-Agent": {"oras-go"}},
-		Cache:  auth.NewCache(),
+	client, progTransport, err := ocitransport.NewClient(nil)
+	if err != nil {
+		return nil, err
 	}
 	o := &OrasRemote{
 		repo:           &remote.Repository{Client: client},
@@ -178,17 +210,29 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 		return nil, err
 	}
 	if o.registryTLS != nil {
-		if err := o.configureRegistryTLS(*o.registryTLS); err != nil {
+		if err := ocitransport.ConfigureRegistryTLS(o.progTransport, o.repo.Reference.Host(), *o.registryTLS); err != nil {
 			return nil, err
 		}
+		o.repo.PlainHTTP = false
 		o.registryTLS = nil
 	}
 	return o, nil
 }
 
-// Repo gives you access to the underlying remote repository
+// Repo gives access to the underlying ORAS repository.
+//
+// Deprecated: Use [OrasRemote.Reference] for the current reference, the remote's
+// read methods for registry queries, [OrasRemote.PushUpdatedIndex] and
+// [OrasRemote.Tag] for index updates, or the package and component publishing APIs.
 func (o *OrasRemote) Repo() *remote.Repository {
 	return o.repo
+}
+
+// Reference returns the remote's current OCI reference.
+func (o *OrasRemote) Reference() Reference {
+	ref := o.repo.Reference
+	tag, digest := ocitransport.SplitLegacySelector(ref.Reference)
+	return Reference{Registry: ref.Registry, Repository: ref.Repository, Tag: tag, Digest: digest}
 }
 
 // Log gives you access to the OrasRemote logger
@@ -200,38 +244,19 @@ func (o *OrasRemote) Log() *slog.Logger {
 func (o *OrasRemote) setRepository(ref registry.Reference) error {
 	o.root = nil
 
-	// patch docker.io to registry-1.docker.io
-	// this allows end users to use docker.io as an alias for registry-1.docker.io
-	if ref.Registry == "docker.io" {
-		ref.Registry = "registry-1.docker.io"
+	ref.Registry = ocitransport.RegistryHost(ref.Registry)
+	o.repo.Reference = ref
+	if o.registryClient != nil {
+		if o.registryTLS != nil || o.insecureSkipVerify != nil {
+			return errors.New("a custom registry client cannot be combined with registry TLS settings")
+		}
+		o.repo.Client = o.registryClient
+		return nil
 	}
 	client, ok := o.repo.Client.(*auth.Client)
 	if !ok {
 		return fmt.Errorf("repository client is not an auth client")
 	}
-	o.repo.Reference = ref
 
-	if o.credentialFunc != nil {
-		client.Credential = o.credentialFunc
-		return nil
-	}
-
-	credStore, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to get credentials: %w", err)
-	}
-	client.Credential = credentials.Credential(credStore)
-	if o.log != nil {
-		o.log.Debug("gathering credentials from default Docker config file", "credentialsConfigured", credStore.IsAuthConfigured())
-	}
-
-	return nil
-}
-
-// applyInsecureSkipVerify sets InsecureSkipVerify on the TLSClientConfig
-func applyInsecureSkipVerify(transport *http.Transport, insecure bool) {
-	if transport.TLSClientConfig == nil {
-		transport.TLSClientConfig = &tls.Config{}
-	}
-	transport.TLSClientConfig.InsecureSkipVerify = insecure
+	return ocitransport.ConfigureCredentials(client, o.credentialProvider, o.log)
 }

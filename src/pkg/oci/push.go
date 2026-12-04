@@ -4,89 +4,33 @@
 package oci
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 
-	"github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"oras.land/oras-go/v2/content"
-	"oras.land/oras-go/v2/errdef"
+	"github.com/zarf-dev/zarf/src/internal/ocipackage"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 )
 
-// UpdateIndex updates the index for the given package.
-func (o *OrasRemote) UpdateIndex(ctx context.Context, tag string, publishedDesc ocispec.Descriptor) error {
-	var index ocispec.Index
-
-	o.repo.Reference.Reference = tag
-	// since ref has changed, need to reset root
-	o.root = nil
-
-	_, err := o.repo.Resolve(ctx, o.repo.Reference.Reference)
-	if err != nil {
-		if errors.Is(err, errdef.ErrNotFound) {
-			index = ocispec.Index{
-				MediaType: ocispec.MediaTypeImageIndex,
-				Versioned: specs.Versioned{
-					SchemaVersion: 2,
-				},
-				Manifests: []ocispec.Descriptor{
-					{
-						MediaType: ocispec.MediaTypeImageManifest,
-						Digest:    publishedDesc.Digest,
-						Size:      publishedDesc.Size,
-						Platform:  o.targetPlatform,
-					},
-				},
-			}
-			return o.pushIndex(ctx, &index, tag)
-		}
+// Tag applies tag to an existing manifest or index in this repository.
+// If tag is the remote's active selector, subsequent calls to [OrasRemote.FetchRoot]
+// resolve the new target.
+func (o *OrasRemote) Tag(ctx context.Context, desc ocispec.Descriptor, tag string) error {
+	if err := ocitransport.ValidateTag(tag); err != nil {
 		return err
 	}
-
-	desc, rc, err := o.repo.FetchReference(ctx, tag)
-	if err != nil {
+	if err := ocitransport.WrapRepository(o.repo).Tag(ctx, desc, tag); err != nil {
 		return err
 	}
-	defer rc.Close() //nolint:errcheck
-
-	b, err := content.ReadAll(rc, desc)
-	if err != nil {
-		return err
+	if o.repo.Reference.Reference == tag {
+		o.root = nil
 	}
-
-	if err := json.Unmarshal(b, &index); err != nil {
-		return err
-	}
-
-	found := false
-	for idx, m := range index.Manifests {
-		if m.Platform != nil && m.Platform.Architecture == o.targetPlatform.Architecture {
-			index.Manifests[idx].Digest = publishedDesc.Digest
-			index.Manifests[idx].Size = publishedDesc.Size
-			index.Manifests[idx].Platform = o.targetPlatform
-			found = true
-			break
-		}
-	}
-	if !found {
-		index.Manifests = append(index.Manifests, ocispec.Descriptor{
-			MediaType: ocispec.MediaTypeImageManifest,
-			Digest:    publishedDesc.Digest,
-			Size:      publishedDesc.Size,
-			Platform:  o.targetPlatform,
-		})
-	}
-
-	return o.pushIndex(ctx, &index, tag)
+	return nil
 }
 
-func (o *OrasRemote) pushIndex(ctx context.Context, index *ocispec.Index, tag string) error {
-	indexBytes, err := json.Marshal(index)
-	if err != nil {
-		return err
-	}
-	indexDesc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, indexBytes)
-	return o.repo.Manifests().PushReference(ctx, indexDesc, bytes.NewReader(indexBytes), tag)
+// UpdateIndex updates the index for the given package and changes the remote's
+// active selector to tag.
+func (o *OrasRemote) UpdateIndex(ctx context.Context, tag string, publishedDesc ocispec.Descriptor) error {
+	o.repo.Reference.Reference = tag
+	o.root = nil
+	return ocipackage.UpdateIndex(ctx, ocitransport.WrapRepository(o.repo), tag, o.targetPlatform, publishedDesc)
 }

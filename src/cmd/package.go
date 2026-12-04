@@ -39,6 +39,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/lint"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/message"
+	"github.com/zarf-dev/zarf/src/pkg/oci"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -1863,7 +1864,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 
 	// Destination Repository
 	parts := strings.Split(strings.TrimPrefix(packageDestination, helpers.OCIURLPrefix), "/")
-	dstRef := registry.Reference{
+	dstRef := oci.Reference{
 		Registry:   parts[0],
 		Repository: strings.Join(parts[1:], "/"),
 	}
@@ -1896,7 +1897,10 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			WithBuildMachineInfo:   o.withBuildMachineInfo,
 			Tag:                    o.tag,
 		}
-		pkgRef, err := packager.PublishSkeleton(ctx, packageSource, dstRef, skeletonOpts)
+		pkgRef, err := packager.PublishSkeleton(ctx, packageSource, registry.Reference{
+			Registry:   dstRef.Registry,
+			Repository: dstRef.Repository,
+		}, skeletonOpts)
 		if err != nil {
 			return err
 		}
@@ -1925,23 +1929,29 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		}
 
 		// source registry reference
-		trimmed := strings.TrimPrefix(packageSource, helpers.OCIURLPrefix)
-		srcRef, err := registry.ParseReference(trimmed)
+		srcRef, err := oci.ParseReference(packageSource)
 		if err != nil {
 			return err
 		}
 
-		// Grab the package name and append it to the ref.repository to ensure package name and tag/digest match
+		// Preserve the package name when copying into a different registry or namespace.
 		srcRepoParts := strings.Split(srcRef.Repository, "/")
 		srcPackageName := srcRepoParts[len(srcRepoParts)-1]
 
 		dstRef.Repository = path.Join(dstRef.Repository, srcPackageName)
-		dstRef.Reference = srcRef.Reference
-		if o.tag != "" {
-			dstRef.Reference = o.tag
+		dstRef.Tag = o.tag
+		if dstRef.Tag == "" {
+			switch {
+			case srcRef.Tag != "":
+				dstRef.Tag = srcRef.Tag
+			case srcRef.Digest != "":
+				return errors.New("--tag is required when publishing from an OCI digest without a tag")
+			default:
+				dstRef.Tag = "latest"
+			}
 		}
 
-		return packager.PublishFromOCI(ctx, srcRef, dstRef, ociOpts)
+		return packager.CopyPackage(ctx, srcRef, dstRef, ociOpts)
 	}
 
 	// Establish default stance
@@ -1972,7 +1982,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		Tag:            o.tag,
 	}
 
-	_, err = packager.PublishPackage(ctx, pkgLayout, dstRef, publishPackageOpts)
+	_, err = packager.PublishPackageTo(ctx, pkgLayout, dstRef, publishPackageOpts)
 	return err
 }
 
@@ -2159,13 +2169,12 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 		if helpers.IsOCIURL(packageSource) {
 			// For OCI sources, default to publishing back to the same OCI location
 			// Extract the repository portion (without package name and tag) from source
-			trimmed := strings.TrimPrefix(packageSource, helpers.OCIURLPrefix)
-			srcRef, err := registry.ParseReference(trimmed)
+			srcRef, err := oci.ParseReference(packageSource)
 			if err != nil {
 				return fmt.Errorf("failed to parse source OCI reference: %w", err)
 			}
-			if srcRef.ValidateReferenceAsTag() == nil {
-				publishTag = srcRef.Reference
+			if srcRef.Digest == "" {
+				publishTag = srcRef.Tag
 			}
 
 			// Extract repository path without the package name
@@ -2248,13 +2257,13 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 	}
 
 	if helpers.IsOCIURL(outputDest) {
-		var dstRef registry.Reference
+		var dstRef oci.Reference
 		dstRef.Registry, dstRef.Repository, _ = strings.Cut(strings.TrimPrefix(outputDest, helpers.OCIURLPrefix), "/")
 		if err := dstRef.ValidateRegistry(); err != nil {
 			return fmt.Errorf("invalid destination OCI reference: %w", err)
 		}
 		l.Info("signing and publishing package to OCI registry", "destination", outputDest)
-		_, err = packager.PublishPackage(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
+		_, err = packager.PublishPackageTo(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 			OCIConcurrency: o.ociConcurrency,
 			Retries:        o.retries,
 			RemoteOptions:  defaultRemoteOptions(),

@@ -11,6 +11,7 @@ import (
 
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	"github.com/zarf-dev/zarf/src/pkg/oci"
 	"oras.land/oras-go/v2/registry"
 )
 
@@ -23,15 +24,18 @@ func NormalizeOCISource(source string) string {
 		return source
 	}
 
-	if _, err := registry.ParseReference(source); err == nil {
+	if _, err := oci.ParseReference(source); err == nil {
 		return helpers.OCIURLPrefix + source
 	}
 	return source
 }
 
 // ReferenceFromMetadata returns a reference for the given metadata.
+//
+// Deprecated: Use [PackageReferenceFromMetadata] with zero-value options.
 func ReferenceFromMetadata(registryLocation string, pkg api.Package) (registry.Reference, error) {
-	return ReferenceFromMetadataWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
+	ref, err := PackageReferenceFromMetadata(registryLocation, pkg, ReferenceFromMetadataOptions{})
+	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.GetReference()}, err
 }
 
 // ReferenceFromMetadataOptions provides extensible options
@@ -40,17 +44,24 @@ type ReferenceFromMetadataOptions struct {
 	Tag string
 }
 
-// ReferenceFromMetadataWithOptions returns a reference for the given metadata with optional overrides
+// ReferenceFromMetadataWithOptions returns a reference for the given metadata with optional overrides.
+//
+// Deprecated: Use [PackageReferenceFromMetadata].
 func ReferenceFromMetadataWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (registry.Reference, error) {
+	ref, err := PackageReferenceFromMetadata(registryLocation, pkg, opts)
+	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.GetReference()}, err
+}
+
+// PackageReferenceFromMetadata builds the publish reference from package metadata
+// and an optional tag override.
+func PackageReferenceFromMetadata(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (oci.Reference, error) {
 	// Explicit requirement for version in order to publish
 	if len(pkg.Metadata.Version) == 0 {
-		return registry.Reference{}, errors.New("version is required for publishing")
+		return oci.Reference{}, errors.New("version is required for publishing")
 	}
 	if !strings.HasSuffix(registryLocation, "/") {
 		registryLocation = registryLocation + "/"
 	}
-	registryLocation = strings.TrimPrefix(registryLocation, helpers.OCIURLPrefix)
-
 	// Use the explicit tag if provided
 	// do not include flavor if provided
 	tag := pkg.Metadata.Version
@@ -64,9 +75,9 @@ func ReferenceFromMetadataWithOptions(registryLocation string, pkg api.Package, 
 
 	raw := fmt.Sprintf("%s%s:%s", registryLocation, pkg.Metadata.Name, tag)
 
-	ref, err := registry.ParseReference(raw)
+	ref, err := oci.ParseReference(raw)
 	if err != nil {
-		return registry.Reference{}, fmt.Errorf("failed to parse %s: %w", raw, err)
+		return oci.Reference{}, fmt.Errorf("failed to parse %s: %w", strings.TrimPrefix(raw, helpers.OCIURLPrefix), err)
 	}
 	return ref, nil
 }

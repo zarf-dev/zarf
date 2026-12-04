@@ -4,79 +4,38 @@
 package oci
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
-	"fmt"
 
-	"github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"oras.land/oras-go/v2/content"
-	"oras.land/oras-go/v2/errdef"
+	"github.com/zarf-dev/zarf/src/internal/ocitransport"
 	registryremote "oras.land/oras-go/v2/registry/remote"
 )
 
-// UpdateIndexWithDescriptor updates the index referenced by tag for platform and
-// pushes the resulting immutable descriptor without changing the tag.
-func UpdateIndexWithDescriptor(ctx context.Context, repo *registryremote.Repository, tag string, platform ocispec.Platform, manifest ocispec.Descriptor) (ocispec.Descriptor, error) {
-	index, err := fetchIndex(ctx, repo, tag)
-	if err != nil {
-		if !errors.Is(err, errdef.ErrNotFound) {
-			return ocispec.Descriptor{}, err
-		}
-		index = ocispec.Index{
-			MediaType: ocispec.MediaTypeImageIndex,
-			Versioned: specs.Versioned{SchemaVersion: 2},
-		}
+// PushUpdatedIndex uploads an OCI image index by digest and returns its descriptor.
+// It uses baseTag to read the existing index and starts a new one if the tag is
+// missing. It returns an error if the tag points to another media type or the
+// index fails verification.
+// It replaces the first entry with the same architecture as manifest.Platform,
+// or appends manifest if there is no match. The manifest must already exist in
+// this repository and have a platform with a nonempty architecture.
+//
+// Use [OrasRemote.Tag] when the new index is ready to publish under a tag.
+func (o *OrasRemote) PushUpdatedIndex(ctx context.Context, baseTag string, manifest ocispec.Descriptor) (ocispec.Descriptor, error) {
+	if err := ocitransport.ValidateTag(baseTag); err != nil {
+		return ocispec.Descriptor{}, err
 	}
-
-	manifest.Platform = &platform
-	updated := false
-	for i, existing := range index.Manifests {
-		if existing.Platform != nil && existing.Platform.Architecture == platform.Architecture {
-			index.Manifests[i] = manifest
-			updated = true
-			break
-		}
+	if manifest.Platform == nil || manifest.Platform.Architecture == "" {
+		return ocispec.Descriptor{}, errors.New("manifest platform architecture is required")
 	}
-	if !updated {
-		index.Manifests = append(index.Manifests, manifest)
-	}
-
-	indexBytes, err := json.Marshal(index)
-	if err != nil {
-		return ocispec.Descriptor{}, fmt.Errorf("marshal OCI index: %w", err)
-	}
-	indexDescriptor := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, indexBytes)
-	if err := repo.Push(ctx, indexDescriptor, bytes.NewReader(indexBytes)); err != nil {
-		return ocispec.Descriptor{}, fmt.Errorf("push OCI index: %w", err)
-	}
-
-	return indexDescriptor, nil
+	return ocitransport.WrapRepository(o.repo).PushUpdatedIndex(ctx, baseTag, *manifest.Platform, manifest)
 }
 
-func fetchIndex(ctx context.Context, repo *registryremote.Repository, tag string) (index ocispec.Index, err error) {
-	descriptor, reader, err := repo.FetchReference(ctx, tag)
-	if err != nil {
-		return ocispec.Index{}, err
-	}
-	defer func() {
-		if closeErr := reader.Close(); closeErr != nil && err == nil {
-			err = fmt.Errorf("close OCI index: %w", closeErr)
-		}
-	}()
-
-	if descriptor.MediaType != ocispec.MediaTypeImageIndex {
-		return ocispec.Index{}, fmt.Errorf("OCI reference %q is %s, not an image index", tag, descriptor.MediaType)
-	}
-
-	indexBytes, err := content.ReadAll(reader, descriptor)
-	if err != nil {
-		return ocispec.Index{}, fmt.Errorf("read OCI index: %w", err)
-	}
-	if err := json.Unmarshal(indexBytes, &index); err != nil {
-		return ocispec.Index{}, fmt.Errorf("unmarshal OCI index: %w", err)
-	}
-	return index, nil
+// UpdateIndexWithDescriptor updates the index referenced by tag for platform and
+// pushes the resulting immutable descriptor without changing the tag.
+//
+// Deprecated: Set manifest.Platform and use [OrasRemote.PushUpdatedIndex], or use
+// the package or component publishing APIs.
+func UpdateIndexWithDescriptor(ctx context.Context, repo *registryremote.Repository, tag string, platform ocispec.Platform, manifest ocispec.Descriptor) (ocispec.Descriptor, error) {
+	return ocitransport.WrapRepository(repo).PushUpdatedIndex(ctx, tag, platform, manifest)
 }
