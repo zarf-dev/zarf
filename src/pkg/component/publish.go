@@ -144,7 +144,7 @@ func Publish(ctx context.Context, componentPath string, destination ociv2.Refere
 	if err := store.Tag(ctx, manifest, manifest.Digest.String()); err != nil {
 		return ociv2.Reference{}, fmt.Errorf("unable to stage component artifact: %w", err)
 	}
-	remote, err := zoci.NewRemote(ctx, componentRef.String(), ocispec.Platform{Architecture: component.Variant.Architecture}, zoci.RemoteClientOptions{
+	remote, err := zoci.NewRemote(ctx, componentRef, ocispec.Platform{Architecture: component.Variant.Architecture}, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 	})
 	if err != nil {

@@ -128,7 +128,11 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 	}
 
 	platform := ociv2.PlatformForArch(opts.Architecture)
-	remote, err := zoci.NewRemote(ctx, opts.Source, platform, opts.RemoteClientOptions)
+	ref, err := ociv2.ParseReference(opts.Source)
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse OCI reference %q: %w", opts.Source, err)
+	}
+	remote, err := zoci.NewRemote(ctx, ref, platform, opts.RemoteClientOptions)
 	if err != nil {
 		return nil, err
 	}

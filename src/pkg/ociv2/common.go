@@ -181,20 +181,20 @@ func PlatformForArch(arch string) ocispec.Platform {
 	}
 }
 
-// NewOrasRemote configures an OCI repository client for url. Modifiers run in
-// the order supplied and construction stops at the first error.
+// NewOrasRemote configures an OCI repository client for ref and platform.
+// Modifiers run in the order supplied and construction stops at the first error.
 //
 // Registry credentials come from the Docker credential store by default.
 // Use WithCredentialFunc to provide a different credential source.
-func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
-	ref, err := ParseReference(url)
-	if err != nil {
-		return nil, fmt.Errorf("failed to parse OCI reference %q: %w", url, err)
+func NewOrasRemote(ref Reference, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
+	if err := ref.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid OCI reference %q: %w", ref, err)
 	}
 	repo, err := remote.NewRepository(ref.Registry + "/" + ref.Repository)
 	if err != nil {
 		return nil, err
 	}
+	ref.Registry = repo.Registry.Reference.Registry
 	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, fmt.Errorf("http.DefaultTransport is not an *http.Transport, something mutated global net/http variables")

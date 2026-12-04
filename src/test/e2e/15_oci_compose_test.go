@@ -198,10 +198,11 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 
 	suite.Reference.Repository = "helm-charts"
 	suite.Reference.Tag = "0.0.1"
-	ref := suite.Reference.String()
+	ref := suite.Reference
 
 	dstRegistry := testutil.SetupInMemoryRegistry(testutil.TestContext(t), t, 31890)
-	dstRef := strings.Replace(ref, suite.Reference.Registry, dstRegistry, 1)
+	dstRef := ref
+	dstRef.Registry = dstRegistry
 	ctx := testutil.TestContext(t)
 	ctx = logger.WithContext(ctx, test.GetLogger(t))
 
@@ -215,7 +216,7 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 	})
 	suite.NoError(err)
 
-	reg, err := remote.NewRegistry(strings.Split(dstRef, "/")[0])
+	reg, err := remote.NewRegistry(dstRef.Registry)
 	suite.NoError(err)
 	reg.PlainHTTP = true
 	attempt := 0

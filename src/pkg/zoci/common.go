@@ -111,7 +111,7 @@ type Remote struct {
 
 // NewRemote returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
-func NewRemote(ctx context.Context, url string, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
+func NewRemote(ctx context.Context, ref ociv2.Reference, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
 	modifiers := []ociv2.Modifier{
 		ociv2.WithLogger(logger.From(ctx)),
 		ociv2.WithUserAgent("zarf/" + config.CLIVersion),
@@ -128,7 +128,7 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 		modifiers = append(modifiers, ociv2.WithCacheDir(filepath.Join(options.CachePath, ImageCacheDirectory)))
 	}
 
-	orasRemote, err := ociv2.NewOrasRemote(url, platform, modifiers...)
+	orasRemote, err := ociv2.NewOrasRemote(ref, platform, modifiers...)
 	if err != nil {
 		return nil, err
 	}

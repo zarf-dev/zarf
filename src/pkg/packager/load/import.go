@@ -117,7 +117,11 @@ func resolveImports(ctx context.Context, pkg v1alpha1.ZarfPackage, packagePath, 
 				return v1alpha1.ZarfPackage{}, nil, err
 			}
 		} else if component.Import.URL != "" {
-			remote, err := zoci.NewRemote(ctx, component.Import.URL, zoci.PlatformForSkeleton(), remoteOptions)
+			ref, err := ociv2.ParseReference(component.Import.URL)
+			if err != nil {
+				return v1alpha1.ZarfPackage{}, nil, fmt.Errorf("failed to parse OCI reference %q: %w", component.Import.URL, err)
+			}
+			remote, err := zoci.NewRemote(ctx, ref, zoci.PlatformForSkeleton(), remoteOptions)
 			if err != nil {
 				return v1alpha1.ZarfPackage{}, nil, err
 			}
@@ -297,7 +301,11 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 
 	// This fetch caches the extracted skeleton directly.
 	remoteOptions.CachePath = ""
-	remote, err := zoci.NewRemote(ctx, component.Import.URL, zoci.PlatformForSkeleton(), remoteOptions)
+	ref, err := ociv2.ParseReference(component.Import.URL)
+	if err != nil {
+		return "", fmt.Errorf("failed to parse OCI reference %q: %w", component.Import.URL, err)
+	}
+	remote, err := zoci.NewRemote(ctx, ref, zoci.PlatformForSkeleton(), remoteOptions)
 	if err != nil {
 		return "", err
 	}
