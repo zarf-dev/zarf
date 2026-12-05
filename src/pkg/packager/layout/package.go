@@ -933,8 +933,8 @@ func (p *PackageLayout) Archive(ctx context.Context, dirPath string, maxPackageS
 	chunkSize := maxPackageSize * 1000 * 1000
 	// If a chunk size was specified and the package is larger than the chunk size, split it into chunks.
 	if maxPackageSize > 0 && fi.Size() > int64(chunkSize) {
-		if fi.Size()/int64(chunkSize) > 999 {
-			return "", fmt.Errorf("unable to split the package archive into multiple files: must be less than 1,000 files")
+		if split.PartCount(fi.Size(), int64(chunkSize)) > split.MaxParts {
+			return "", fmt.Errorf("unable to split the package archive into multiple files: must be less than %d files", split.MaxParts+1)
 		}
 		var err error
 		tarballPath, err = split.SplitFile(ctx, tarballPath, chunkSize)

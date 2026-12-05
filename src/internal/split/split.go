@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/zarf-dev/zarf/src/pkg/logger"
@@ -29,9 +30,24 @@ type SplitFileMetadata struct {
 	Count int
 }
 
+// MaxParts is the largest number of data parts SplitFile writes. Part file names use a three digit index
+// (part001 through part999), with part000 reserved for the metadata.
+const MaxParts = 999
+
 // SplitFile splits a file into several parts and returns the path to part000
 // part000 always holds the splitFileMetadata. The remaining parts hold a chunkSize number of bytes of the original file.
 func SplitFile(ctx context.Context, srcPath string, chunkSize int) (_ string, err error) {
+	if chunkSize <= 0 {
+		return "", fmt.Errorf("chunk size must be greater than 0, got %d", chunkSize)
+	}
+	srcInfo, err := os.Stat(srcPath)
+	if err != nil {
+		return "", err
+	}
+	if parts := PartCount(srcInfo.Size(), int64(chunkSize)); parts > MaxParts {
+		return "", fmt.Errorf("splitting %d bytes into %d byte chunks needs %d parts, more than the maximum of %d", srcInfo.Size(), chunkSize, parts, MaxParts)
+	}
+
 	// Remove any existing split files
 	existingChunks, err := filepath.Glob(srcPath + ".part*")
 	if err != nil {
@@ -155,7 +171,61 @@ func SplitFile(ctx context.Context, srcPath string, chunkSize int) (_ string, er
 	return path, nil
 }
 
+// partInfix separates the original file name from a split part's index, as in "pkg.tar.zst.part001".
+const partInfix = ".part"
+
+// PartCount returns the number of data parts SplitFile produces for a file of size bytes split into chunkSize chunks.
+func PartCount(size, chunkSize int64) int64 {
+	if size <= 0 || chunkSize <= 0 {
+		return 0
+	}
+	return (size + chunkSize - 1) / chunkSize
+}
+
+// partIndex returns the numeric index encoded in a split part's file name.
+func partIndex(path string) (int, error) {
+	i := strings.LastIndex(path, partInfix)
+	if i < 0 {
+		return 0, fmt.Errorf("%s is not a split part file", path)
+	}
+	idx, err := strconv.Atoi(path[i+len(partInfix):])
+	if err != nil || idx < 0 {
+		return 0, fmt.Errorf("%s does not end in a numeric part index", path)
+	}
+	return idx, nil
+}
+
+// orderSplitFiles sorts split part files by their numeric index and checks that the indexes run from 0 without gaps.
+// Sorting the names as plain strings would place part1000 between part100 and part101.
+func orderSplitFiles(splitFiles []string) ([]string, error) {
+	type part struct {
+		path  string
+		index int
+	}
+	parts := make([]part, 0, len(splitFiles))
+	for _, path := range splitFiles {
+		idx, err := partIndex(path)
+		if err != nil {
+			return nil, err
+		}
+		parts = append(parts, part{path: path, index: idx})
+	}
+	slices.SortFunc(parts, func(a, b part) int {
+		return a.index - b.index
+	})
+
+	ordered := make([]string, 0, len(parts))
+	for i, p := range parts {
+		if p.index != i {
+			return nil, fmt.Errorf("split parts are not contiguous: expected part %03d, found %s", i, filepath.Base(p.path))
+		}
+		ordered = append(ordered, p.path)
+	}
+	return ordered, nil
+}
+
 // ReassembleFile takes a directory containing split files, reassembles those files into the destination, then the split files.
+// The reassembled file is checked against the size and sha256 recorded in part000; on a mismatch an error is returned and the split files are kept.
 func ReassembleFile(src, dest string) (err error) {
 	pattern := strings.Replace(src, ".part000", ".part*", 1)
 	splitFiles, err := filepath.Glob(pattern)
@@ -165,7 +235,23 @@ func ReassembleFile(src, dest string) (err error) {
 	if len(splitFiles) == 0 {
 		return fmt.Errorf("no split files with pattern %s found", pattern)
 	}
-	slices.Sort(splitFiles)
+	splitFiles, err = orderSplitFiles(splitFiles)
+	if err != nil {
+		return err
+	}
+
+	data, err := os.ReadFile(splitFiles[0])
+	if err != nil {
+		return err
+	}
+	var meta SplitFileMetadata
+	if err := json.Unmarshal(data, &meta); err != nil {
+		return err
+	}
+	expected := len(splitFiles) - 1
+	if meta.Count != expected {
+		return fmt.Errorf("split parts mismatch: expected %d, got %d", expected, meta.Count)
+	}
 
 	out, err := os.Create(dest)
 	if err != nil {
@@ -175,40 +261,35 @@ func ReassembleFile(src, dest string) (err error) {
 		err = errors.Join(err, out.Close())
 	}()
 
-	for i, part := range splitFiles {
-		if i == 0 {
-			// validate metadata
-			data, err := os.ReadFile(part)
-			if err != nil {
-				return err
-			}
-			var meta SplitFileMetadata
-			err = json.Unmarshal(data, &meta)
-			if err != nil {
-				return err
-			}
-			expected := len(splitFiles) - 1
-			if meta.Count != expected {
-				return fmt.Errorf("split parts mismatch: expected %d, got %d", expected, meta.Count)
-			}
-			continue
-		}
-
+	hash := sha256.New()
+	w := io.MultiWriter(out, hash)
+	var written int64
+	for _, part := range splitFiles[1:] {
 		// Create a new scope for the file so the defer close happens during each loop rather than once the function completes
-		err := func() (err error) {
+		n, err := func() (n int64, err error) {
 			f, err := os.Open(part)
 			if err != nil {
-				return err
+				return 0, err
 			}
 			defer func() {
 				err = errors.Join(err, f.Close())
 			}()
 
-			_, err = io.Copy(out, f)
-			return err
+			return io.Copy(w, f)
 		}()
 		if err != nil {
 			return err
+		}
+		written += n
+	}
+
+	if written != meta.Bytes {
+		return fmt.Errorf("reassembled file size mismatch: expected %d bytes, got %d", meta.Bytes, written)
+	}
+	// Sha256Sum is always written by SplitFile; tolerate an empty value rather than reject hand-made metadata.
+	if meta.Sha256Sum != "" {
+		if actual := fmt.Sprintf("%x", hash.Sum(nil)); actual != meta.Sha256Sum {
+			return fmt.Errorf("reassembled file sha256 mismatch: expected %s, got %s", meta.Sha256Sum, actual)
 		}
 	}
 
