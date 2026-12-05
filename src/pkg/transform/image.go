@@ -6,10 +6,11 @@ package transform
 
 import (
 	"fmt"
+	"hash/crc32"
 	"strings"
 
-	"github.com/defenseunicorns/pkg/helpers/v2"
 	"github.com/distribution/reference"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
 )
 
 // Image represents a config for an OCI image.
@@ -21,6 +22,12 @@ type Image struct {
 	Digest      string
 	Reference   string
 	TagOrDigest string
+}
+
+// CRCTag returns the airgap tag Zarf assigns to an image: the original tag with a
+// crc32 of the image name appended, matching the reference stored in the registry.
+func CRCTag(imageName, tag string) string {
+	return fmt.Sprintf("%s-zarf-%d", tag, crc32.ChecksumIEEE([]byte(imageName)))
 }
 
 // ImageTransformHost replaces the base url for an image and adds a crc32 of the original url to the end of the src (note image refs are not full URLs).
@@ -35,15 +42,12 @@ func ImageTransformHost(targetHost, srcReference string) (string, error) {
 		return srcReference, nil
 	}
 
-	// Generate a crc32 hash of the image host + name
-	checksum := helpers.GetCRCHash(image.Name)
-
 	// If this image is specified by digest then don't add a checksum as it will already be a specific SHA
 	if image.Digest != "" {
 		return fmt.Sprintf("%s/%s@%s", targetHost, image.Path, image.Digest), nil
 	}
 
-	return fmt.Sprintf("%s/%s:%s-zarf-%d", targetHost, image.Path, image.Tag, checksum), nil
+	return fmt.Sprintf("%s/%s:%s", targetHost, image.Path, CRCTag(image.Name, image.Tag)), nil
 }
 
 // ImageTransformHostWithoutChecksum replaces the base url for an image but avoids adding a checksum of the original url (note image refs are not full URLs).

@@ -28,9 +28,34 @@ View all init options w/ [`zarf init --help`](/commands/zarf_init/).
 
 :::
 
+`zarf tools download-init` defaults to the `v1beta1` init package. When no init package is found locally, `zarf init` offers to download the `v1beta1` package for the current CLI version. To download the deprecated, legacy package, use `zarf tools download-init --api-version=v1alpha1`.
+
+## Configuring the Init Package
+
+The v1beta1 init package accepts values through `--values` files or `--set-values`. Values are grouped under `registry`, `agent`, `gitServer`, and `k3s`. For example:
+
+```yaml
+# init-values.yaml
+registry:
+  persistence:
+    size: 40Gi
+agent:
+  nodeSelector:
+    role: infra
+gitServer:
+  persistence:
+    size: 20Gi
+```
+
+```bash
+zarf init --values init-values.yaml --components git-server
+```
+
+The legacy v1alpha1 package continues to use variables. For the full variable-to-value mapping, inspect the migration guide attached to the package with `zarf package inspect documentation oci://ghcr.io/zarf-dev/packages/v1beta1/init:<version> --keys=migration`
+
 ## Core Components
 
-An 'init' package requires a series of specially named, and configured components to ensure the cluster is correctly initialized. These components are:
+An 'init' package requires components that declare their roles with `service.name` to ensure the cluster is correctly initialized. These components are:
 
 - [`zarf-injector`](#zarf-injector)
 - [`zarf-seed-registry`](#zarf-seed-registry)
@@ -57,13 +82,13 @@ The `zarf-injector` binary is statically compiled and injected into the cluster 
 
 :::note
 
-The `registry:3` image and the Zarf Agent image can be configured with a custom init package using the `registry_image_*` and `agent_image_*` templates defined in the Zarf repo's [zarf-config.toml](https://github.com/zarf-dev/zarf/blob/main/zarf-config.toml). This allows you to swap them for enterprise provided / hardened versions if desired such as those provided by [Iron Bank](https://repo1.dso.mil/dsop/opensource/defenseunicorns/zarf/zarf-agent).
+The `registry:3` image and the Zarf Agent image can be configured in a custom init package by importing the published components and overriding their `images` entries by `id`. Use `id: registry` in both the seed registry and registry components, or `id: agent` in the agent component, with the replacement image under `name`. This allows you to swap them for enterprise provided / hardened versions if desired such as those provided by [Iron Bank](https://repo1.dso.mil/dsop/opensource/defenseunicorns/zarf/zarf-agent).
 
 :::
 
 #### Zarf Injector
 
-The `zarf-injector` component simply copies the injector Rust binary to `###ZARF_TEMP###/zarf-injector`.
+The `zarf-injector` component simply copies the injector Rust binary to `{{ .Runtime.TempDir }}/zarf-injector`.
 
 #### Zarf Seed Registry
 
@@ -77,7 +102,7 @@ When `zarf init` deploys the `zarf-seed-registry` component in NodePort mode, th
 2. Zarf connects to the cluster and grabs a pod that is running an image that is already present in the cluster.
 3. Zarf spins up a pod using the existing image, mounts the `configmaps` that contain the `zarf-injector` binary and the `registry:3` image chunks and runs the `zarf-injector` binary.
 4. The `zarf-injector` binary reassembles the `registry:3` image and hosts a temporary registry that the cluster can pull from.
-5. The `docker-registry` chart in the `zarf-seed-registry` component is then deployed, with its `image.repository` set to the temporary registry that the `zarf-injector` binary is hosting (consumed as the `###ZARF_SEED_REGISTRY###` built-in variable set at runtime).
+5. The `docker-registry` chart in the `zarf-seed-registry` component is then deployed, with its `image.repository` set to the temporary registry that the `zarf-injector` binary is hosting (read from `.State.Registry.SeedAddress` in the chart values template at runtime).
 6. Once the `docker-registry` chart is deployed, the `zarf-seed-registry` component is marked as complete and the `zarf-injector` pod is removed from the cluster.
 
 :::note
@@ -94,13 +119,19 @@ Proxy mode is a newer alternative to nodeport mode to circumvent limitations wit
 When `zarf init` deploys the `zarf-seed-registry` component in proxy mode, the following happens:
 
 1. Zarf injects the `zarf-injector` binary and the `registry:3` image chunks into the cluster.
-2. Zarf finds the most likely [pause image](https://github.com/kubernetes/kubernetes/tree/master/build/pause) to use as the container image in the injector DaemonSet. Since Kubernetes does not expose the cluster's pause image, Zarf looks for an image with the following criteria:
-  - Includes pause in the name.
-  - Has a major semver version of 3 or 4.
-  - Less than 1MiB in size
-3. Zarf mounts the `configmaps` that contain the `zarf-injector` binary and the `registry:3` & `alpine/socat` image chunks.
-4. The `docker-registry` chart in the `zarf-seed-registry` component is then deployed with values `.proxy.enabled: true`. This creates a long-lived host port or host network Zarf Injector DaemonSet alongside the socat proxy DaemonSet.
-5. The docker-registry Deployment and proxy DaemonSet spin up using the injector as their image source.
+2. Zarf mounts the `configmaps` that contain the `zarf-injector` binary and the `registry:3` & `alpine/socat` image chunks.
+3. The `docker-registry` chart in the `zarf-seed-registry` component is then deployed with values `.proxy.enabled: true`. This creates a long-lived host port or host network Zarf Injector DaemonSet alongside the socat proxy DaemonSet.
+4. The docker-registry Deployment and proxy DaemonSet spin up using the injector as their image source.
+
+Proxy mode requires an explicit image through the `--injector-image` flag when initializing Zarf for the first time. Subsequent initializations can reuse the image saved in Zarf state. Because the injector is deployed as a DaemonSet, every node must have the specified image cached locally or be able to pull it independently of Zarf's registry.
+
+The pause image is a good choice because it is typically available on every node. To find it, run:
+
+```bash
+zarf tools kubectl get node <node-name> -o yaml | zarf tools yq -r '.status.images[].names[] | select(contains("pause"))'
+```
+
+By default, kubelet reports only the 50 largest images in node status, so this command may return nothing even when the pause image is present. If necessary, check your distribution's documentation to find its default pause image.
 
 :::note
 
@@ -121,9 +152,9 @@ It leverages the same `docker-registry` chart used in `zarf-seed-registry` but w
 
 :::tip
 
-You can further customize how the registry behaves by setting variables such as `REGISTRY_PVC_SIZE` with a [config file](/ref/config-files/) or `--set` on `zarf init`.
+You can further customize how the registry behaves by setting values such as `registry.persistence.size` with a values file or `--set-values` on `zarf init`.
 
-To see a full list of `variables` you can view the [`zarf.yaml` that defines the registry](https://github.com/zarf-dev/zarf/blob/main/packages/zarf-registry/zarf.yaml).
+To see the default values you can view the [values file that configures the registry](https://github.com/zarf-dev/zarf/blob/main/packages/init/v1beta1/registry/registry-values.yaml).
 
 :::
 
@@ -147,31 +178,32 @@ This setup is usually enough for smaller and simpler deployments. However, for l
 
 This approach requires certain prerequisites, such as a storage class that supports `ReadWriteMany`, or being in an environment that allows you to configure the registry to use an S3-compatible backend.
 
-Additionally, you must provide custom configuration to the registry to ensure it is distributed across all nodes and has the appropriate number of replicas. Below is an example [configuration file](/ref/config-files/) using a ReadWriteMany storage class:
+Additionally, you must provide custom configuration to the registry to ensure it is distributed across all nodes and has the appropriate number of replicas. Below is an example values file, passed to `zarf init --values init-values.yaml`, using a ReadWriteMany storage class:
 
 ```yaml
-# zarf-config.yaml
-package:
-  deploy:
-    set:
-      REGISTRY_PVC_ENABLED: "true"
-      REGISTRY_PVC_ACCESS_MODE: "ReadWriteMany"
-      REGISTRY_HPA_AUTO_SIZE: "true"
-      REGISTRY_AFFINITY_CUSTOM: |
-        podAntiAffinity:
-          preferredDuringSchedulingIgnoredDuringExecution:
-            - weight: 100
-              podAffinityTerm:
-                labelSelector:
-                  matchExpressions:
-                    - key: app
-                      operator: In
-                      values:
-                        - docker-registry
-                topologyKey: kubernetes.io/hostname
+# init-values.yaml
+registry:
+  persistence:
+    enabled: true
+    accessMode: ReadWriteMany
+  autoscaling:
+    mapReplicasToNodes: true
+  affinity:
+    custom:
+      podAntiAffinity:
+        preferredDuringSchedulingIgnoredDuringExecution:
+          - weight: 100
+            podAffinityTerm:
+              labelSelector:
+                matchExpressions:
+                  - key: app
+                    operator: In
+                    values:
+                      - docker-registry
+              topologyKey: kubernetes.io/hostname
 ```
 
-Notably, the `REGISTRY_AFFINITY_CUSTOM` variable overrides the default pod anti-affinity, and `REGISTRY_HPA_AUTO_SIZE` automatically adjusts the minimum and maximum replicas for the registry based on the number of nodes in the cluster. If you prefer to manually set the minimum and maximum replicas, you can use `REGISTRY_HPA_MIN` and `REGISTRY_HPA_MAX` to specify the desired values.
+Notably, the `registry.affinity.custom` value overrides the default pod anti-affinity, and `registry.autoscaling.mapReplicasToNodes` automatically adjusts the minimum and maximum replicas for the registry based on the number of nodes in the cluster. If you prefer to manually set the minimum and maximum replicas, leave `registry.autoscaling.mapReplicasToNodes` disabled and use `registry.autoscaling.minReplicas` and `registry.autoscaling.maxReplicas` to specify the desired values.
 
 ### `zarf-agent`
 
@@ -181,15 +213,15 @@ The `zarf-agent` is a [Kubernetes Mutating Webhook](https://kubernetes.io/docs/r
 
 The `zarf-agent` is responsible for modifying [Kubernetes PodSpec](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#PodSpec) objects [Image](https://kubernetes.io/docs/reference/kubernetes-api/workload-resources/pod-v1/#Container.Image) fields to point to the Zarf Registry. This allows the cluster to pull images from the Zarf Registry instead of the internet without having to modify the original image references.
 
-The `zarf-agent` modifies the following [Flux](https://fluxcd.io/flux/) resources: [GitRepository](https://fluxcd.io/docs/components/source/gitrepositories/), [OCIRepository](https://fluxcd.io/flux/components/source/ocirepositories/), & [HelmRepository](https://fluxcd.io/flux/components/source/helmrepositories/) to point to the local Git Server or Zarf Registry. HelmRepositories are only modified if the `type` key is set to `oci`. During the mutation of OCIRepositories, a call is made to the Zarf Registry to determine the media type of the OCI artifact. If the artifact is a helm chart the mutation will __NOT__ include the crc32 hash as including the hash interferes with the Flux deployment of the chart.
+The `zarf-agent` modifies the following [Flux](https://fluxcd.io/flux/) resources: [GitRepository](https://fluxcd.io/flux/components/source/gitrepositories/), [OCIRepository](https://fluxcd.io/flux/components/source/ocirepositories/), & [HelmRepository](https://fluxcd.io/flux/components/source/helmrepositories/) to point to the local Git Server or Zarf Registry. HelmRepositories are only modified if the `type` key is set to `oci`. During the mutation of OCIRepositories, a call is made to the Zarf Registry to determine the media type of the OCI artifact. If the artifact is a helm chart the mutation will __NOT__ include the crc32 hash as including the hash interferes with the Flux deployment of the chart.
 
-The `zarf-agent` modifies [ArgoCD applications](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/), [ArgoCD ApplicationSet](https://argo-cd.readthedocs.io/en/stable/user-guide/application-set/), & [ArgoCD Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/)  objects to point to the local Git Server.
+The `zarf-agent` modifies [ArgoCD applications](https://argo-cd.readthedocs.io/en/stable/user-guide/application-specification/), [ArgoCD ApplicationSets](https://argo-cd.readthedocs.io/en/stable/user-guide/application-set/), [ArgoCD Repositories](https://argo-cd.readthedocs.io/en/stable/user-guide/private-repositories/), and [ArgoCD AppProjects](https://argo-cd.readthedocs.io/en/stable/operator-manual/project-specification/) to point to the local Git Server.
 
 :::note
 
 During the [`zarf init`](/commands/zarf_init) operation, the Zarf Agent will add the `zarf.dev/agent: ignore` label to prevent the Agent from modifying any resources in that namespace. This is done because there is no way to guarantee the images used by pods in existing namespaces are available in the Zarf Registry.
 
-If you would like to adopt pre-existing resources into a Zarf deployment you can use the `--adopt-existing-resources` flag on [`zarf package deploy`](/commands/zarf_package_deploy/) to adopt those resources into the Helm Releases that Zarf manages (including namespaces). This will add the requisite annotations and labels to those resources and drop the `zarf.dev/agent: ignore` label from any namespaces specified by those resources.
+If you would like to adopt pre-existing resources into a Zarf deployment you can use the `--take-ownership` flag on [`zarf package deploy`](/commands/zarf_package_deploy/) to adopt those resources into the Helm Releases that Zarf manages (including namespaces). This will add the requisite annotations and labels to those resources and add the `zarf.dev/agent: mutate` label to any namespace specified by those resources.
 
 :::
 
@@ -201,13 +233,23 @@ Without this unique hash, images from different registries with the same path—
 
 Additionally, when Git repositories are pushed to the Zarf Git server their name is appended with a CRC32 hash to prevent similar collisions.
 
-#### Excluding Resources from `zarf-agent`
+#### Agent Mutation Rules
 
-Resources can be excluded at the namespace or resources level by adding the `zarf.dev/agent: ignore` label.
+The agent's mutation behavior is controlled by the `--agent-mutation-policy` flag on `zarf init`. It accepts two values:
+
+- **`all`** (default) — the agent mutates all applicable resources. To exclude a resource, add the label `zarf.dev/agent: ignore` to it or its namespace.
+- **`labeled`** — the agent only mutates resources (or resources in namespaces) labeled `zarf.dev/agent: mutate`. All namespaces deployed by Zarf are automatically labeled `zarf.dev/agent: mutate` unless they already carry a `zarf.dev/agent` label.
+
+In both policies, a label on the resource always takes priority over a label on its namespace. A resource labeled `zarf.dev/agent: mutate` in a namespace labeled `zarf.dev/agent: ignore` will be mutated, and vice versa.
+
+Argo CD or Flux resources can be excluded from mutation as a group with the `agent.mutationExclusions` value. The value accepts a YAML list containing:
+
+- `flux` — excludes GitRepository, OCIRepository, and HelmRepository resources.
+- `argocd` — excludes Application, ApplicationSet, repository and repo-creds Secrets, and AppProject resources.
 
 Zarf will refuse to adopt the Kubernetes [initial namespaces](https://kubernetes.io/docs/concepts/overview/working-with-objects/namespaces/#initial-namespaces) (`default`, `kube-*`, etc...). This is because these namespaces are critical to the operation of the cluster and should not be managed by Zarf.
 
-Additionally, when adopting resources, ensure that the namespaces specified are dedicated to Zarf, or add the `zarf.dev/agent: ignore` label to any non-Zarf managed resources in those namespaces (and ensure that updates to those resources do not strip that label) otherwise [ImagePullBackOff](https://kubernetes.io/docs/concepts/containers/images/#imagepullbackoff) errors may occur.
+When adopting resources, ensure that the namespaces specified are dedicated to Zarf, or add the `zarf.dev/agent: ignore` label to any non-Zarf managed resources in those namespaces (and ensure that updates to those resources do not strip that label) otherwise [ImagePullBackOff](https://kubernetes.io/docs/concepts/containers/images/#imagepullbackoff) errors may occur.
 
 The Agent does not need to create any secrets in the cluster. Instead, during `zarf init` and `zarf package deploy`, secrets are automatically created in a [Helm Postrender Hook](https://helm.sh/docs/topics/advanced/#post-rendering) for any namespaces Zarf sees. If you have resources managed by [Flux](https://fluxcd.io/) that are not in a namespace managed by Zarf, you can either create the secrets manually or include a manifest to create the namespace in your package and let Zarf create the secrets for you.
 
@@ -218,7 +260,7 @@ The Zarf team maintains some optional components in the default 'init' package.
 | Components   | Description                                                                                                                                                       |
 | ------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | k3s          | REQUIRES ROOT (not sudo). Installs a lightweight Kubernetes Cluster on the local host [K3s](https://k3s.io/) and configures it to start up on boot.   |
-| git-server   | Adds a [GitOps](https://about.gitlab.com/topics/gitops/)-compatible source control service [Gitea](https://gitea.io/en-us/) into the cluster. |
+| git-server   | Adds a [GitOps](https://about.gitlab.com/topics/gitops/)-compatible source control service [Gitea](https://about.gitea.com/) into the cluster. |
 
 There are two ways to deploy these optional components. First, you can provide a comma-separated list of components to the `--components` flag, such as `zarf init --components k3s,git-server --confirm`, or, you can choose to exclude the `--components` and `--confirm` flags and respond with a yes (`y`) or no (`n`) for each optional component when interactively prompted.
 
@@ -230,19 +272,19 @@ There are two ways to deploy these optional components. First, you can provide a
 
 :::tip
 
-The `k3s` component included differs from the default `k3s` install in that it disables the installation of `traefik` out of the box.  This was done so that people could more intentionally choose if they wanted `traefik` or another ingress provider (or no ingress at all) depending on their needs.  If you would like to return `k3s` to its defaults, you can set the `K3S_ARGS` Zarf variable to an empty string:
+The `k3s` component included differs from the default `k3s` install in that it disables the installation of `traefik` out of the box.  This was done so that people could more intentionally choose if they wanted `traefik` or another ingress provider (or no ingress at all) depending on their needs.  If you would like to return `k3s` to its defaults, you can set the `k3s.args` value to an empty string:
 
 ```text
-root@machine ~ # zarf init --components k3s --set K3S_ARGS="" --confirm
+root@machine ~ # zarf init --components k3s --set-values 'k3s.args=' --confirm
 ```
 
 :::
 
 :::tip
 
-You can further customize how the git-server behaves by setting variables such as `GIT_SERVER_PVC_SIZE` with a [config file](/ref/config-files/) or `--set` on `zarf init`.
+You can further customize how the git-server behaves by setting values such as `gitServer.persistence.size` with a values file or `--set-values` on `zarf init`.
 
-To see a full list of `variables` you can view the [zarf.yaml that defines the git-server](https://github.com/zarf-dev/zarf/blob/main/packages/gitea/zarf.yaml).
+To see the default values you can view the [values file that configures the git-server](https://github.com/zarf-dev/zarf/blob/main/packages/init/v1beta1/git-server/git-server-values.yaml).
 
 :::
 
@@ -252,9 +294,10 @@ The package definition 'init' is similar to writing any other Zarf Package, but 
 
 Starting with `kind` and `metadata`:
 
-```yaml {3, 6, 9}
+```yaml {3, 4, 7, 10}
 # zarf.yaml
 # kind must be ZarfInitConfig
+apiVersion: zarf.dev/v1beta1
 kind: ZarfInitConfig
 metadata:
   # name *can* be anything, but it is generally recommended to end with 'init'
@@ -265,30 +308,31 @@ metadata:
 ...
 ```
 
-In order for Zarf to operate correctly, the following `components`:
+In order for Zarf to operate correctly, the following `components` must be defined and ordered as shown below, with `service.name` identifying each component's role.
 
-- must be defined, ordered, and named **exactly** as shown below
-- must have the `required` field set to `true`
-
-```yaml {3, 7, 11, 15}
+```yaml
 # zarf.yaml
 components:
   # components (like k3s) that spin up a cluster...
 
   - name: zarf-injector
-    required: true
+    service:
+      name: injector
     ...
 
   - name: zarf-seed-registry
-    required: true
+    service:
+      name: seed-registry
     ...
 
   - name: zarf-registry
-    required: true
+    service:
+      name: registry
     ...
 
   - name: zarf-agent
-    required: true
+    service:
+      name: agent
     ...
 
   # optional components that need a cluster ...
@@ -296,46 +340,45 @@ components:
 
 :::note
 
-In order to reproduce / build the following example, you will need to have the Zarf repository cloned locally.
-
-```bash
-git clone https://github.com/zarf-dev/zarf.git
-cd zarf
-mv zarf.yaml zarf.yaml.bak
-```
+The following example imports published init components. Replace `<version>` with the Zarf release you want to use and the custom agent image with your image reference. Imported components supply their `service.name` declarations and default values.
 
 You can learn more about creating a custom init package in the [Creating a Custom 'init' Package Tutorial](/tutorials/7-custom-init-packages).
 
 :::
 
-A minimal `zarf.yaml` for the 'init' package looks something like:
+A `zarf.yaml` for the 'init' package using published components and a custom agent image looks something like:
 
 ```yaml
 # zarf.yaml
+apiVersion: zarf.dev/v1beta1
 kind: ZarfInitConfig
 metadata:
   name: init
 
 components:
   - name: zarf-injector
-    required: true
     import:
-      path: packages/zarf-registry
+      remote:
+        - url: oci://ghcr.io/zarf-dev/components/init/zarf-injector:<version>
 
   - name: zarf-seed-registry
-    required: true
     import:
-      path: packages/zarf-registry
+      remote:
+        - url: oci://ghcr.io/zarf-dev/components/init/zarf-seed-registry:<version>
 
   - name: zarf-registry
-    required: true
     import:
-      path: packages/zarf-registry
+      remote:
+        - url: oci://ghcr.io/zarf-dev/components/init/zarf-registry:<version>
 
   - name: zarf-agent
-    required: true
     import:
-      path: packages/zarf-agent
+      remote:
+        - url: oci://ghcr.io/zarf-dev/components/init/zarf-agent:<version>
+    images:
+      - id: agent
+        name: ghcr.io/example/custom-zarf-agent:1.0.0
+        source: registry
 ```
 
 {/* technically the most minimal you can go is just `zarf-agent` and using an external registry / git server but idk if it's worth documenting that */}

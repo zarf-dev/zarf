@@ -7,9 +7,9 @@ package images
 import (
 	"context"
 	"fmt"
+	"os"
 	"testing"
 
-	"github.com/defenseunicorns/pkg/helpers/v2"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
@@ -25,26 +25,11 @@ func TestPush(t *testing.T) {
 		name            string
 		SourceDirectory string
 		imageNames      []string
-		expectErr       bool
 		namespace       string
 	}{
 		{
-			name: "push local images oras",
-			// This OCI format directory was created by building the package at src/test/packages/39-crane-to-oras with the ORAS implementation
+			name:            "push local images oras",
 			SourceDirectory: "testdata/oras-oci-layout/images",
-			imageNames: []string{
-				"local-test:1.0.0",
-				"localhost:9999/local-test:1.0.0",
-				"ghcr.io/zarf-dev/images/hello-world:latest",
-				"ghcr.io/stefanprodan/podinfo:sha256-57a654ace69ec02ba8973093b6a786faa15640575fbf0dbb603db55aca2ccec8.sig",
-				"ghcr.io/stefanprodan/charts/podinfo:6.4.0",
-				"hello-world@sha256:03b62250a3cb1abd125271d393fc08bf0cc713391eda6b57c02d1ef85efcc25c",
-			},
-		},
-		{
-			name: "push local images crane",
-			// This OCI format directory was created by building the package at src/test/packages/39-crane-to-oras with the Crane implementation (Zarf v0.49.1)
-			SourceDirectory: "testdata/crane-oci-layout/images",
 			imageNames: []string{
 				"local-test:1.0.0",
 				"localhost:9999/local-test:1.0.0",
@@ -66,17 +51,13 @@ func TestPush(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			// Push overwrites the index, this code sets it back, this means we can't run these tests in parallel
-			idx, err := getIndexFromOCILayout(tc.SourceDirectory)
-			require.NoError(t, err)
-			defer func() {
-				require.NoError(t, saveIndexToOCILayout(tc.SourceDirectory, idx))
-			}()
+			t.Parallel()
+
+			// Keep fixtures isolated from the OCI client's local writes.
+			sourceDirectory := t.TempDir()
+			require.NoError(t, os.CopyFS(sourceDirectory, os.DirFS(tc.SourceDirectory)))
 			ctx := testutil.TestContext(t)
-			// setup in memory registry
-			port, err := helpers.GetAvailablePort()
-			require.NoError(t, err)
-			address := testutil.SetupInMemoryRegistry(ctx, t, port)
+			address := testutil.SetupInMemoryRegistryDynamic(ctx, t)
 			if tc.namespace != "" {
 				address = fmt.Sprintf("%s/%s", address, tc.namespace)
 			}
@@ -84,7 +65,6 @@ func TestPush(t *testing.T) {
 			regInfo := state.RegistryInfo{
 				Address: address,
 			}
-			require.NoError(t, err)
 
 			for _, name := range tc.imageNames {
 				ref, err := transform.ParseImageRef(name)
@@ -95,14 +75,9 @@ func TestPush(t *testing.T) {
 			// push images to registry
 			opts := PushOptions{
 				PlainHTTP: true,
-				Arch:      "amd64",
 			}
-			err = Push(ctx, imageList, tc.SourceDirectory, regInfo, opts)
+			err := Push(ctx, imageList, sourceDirectory, regInfo, opts)
 
-			if tc.expectErr {
-				require.Error(t, err, tc.expectErr)
-				return
-			}
 			require.NoError(t, err)
 
 			// Verify all images are in the repo
@@ -116,6 +91,16 @@ func TestPush(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPushRequiresClusterForZarfManagedMTLS(t *testing.T) {
+	t.Parallel()
+
+	err := Push(context.Background(), []transform.Image{{Reference: "registry.example.com/repository:tag"}}, ".", state.RegistryInfo{
+		Address:      "registry.example.com",
+		MTLSStrategy: state.MTLSStrategyZarfManaged,
+	}, PushOptions{})
+	require.EqualError(t, err, "registry uses Zarf-managed mTLS, but no cluster is available to obtain its client certificate")
 }
 
 func verifyImageExists(ctx context.Context, t *testing.T, ref string) {

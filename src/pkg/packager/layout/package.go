@@ -4,9 +4,11 @@
 package layout
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"io/fs"
 	"maps"
 	"os"
@@ -14,34 +16,118 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/defenseunicorns/pkg/helpers/v2"
 	goyaml "github.com/goccy/go-yaml"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
 
+	"github.com/zarf-dev/zarf/src/api"
+	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/internal/checksum"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/internal/split"
 	"github.com/zarf-dev/zarf/src/pkg/archive"
-	"github.com/zarf-dev/zarf/src/pkg/feature"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
+	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 )
 
 // PackageLayout manages the layout for a package.
 type PackageLayout struct {
 	dirPath string
-	Pkg     v1alpha1.ZarfPackage
+	pkg     api.Package
+	digest  string
+	cache   *manifestCache
+}
+
+// Definition returns the version-neutral package definition for this layout.
+func (p *PackageLayout) Definition() api.Package {
+	return p.pkg
+}
+
+// SetComponentSelectors restores runtime selection provenance after an in-process
+// definition reload. Normal selection is recorded by Filter or package loading.
+func (p *PackageLayout) SetComponentSelectors(selectors []string) {
+	p.pkg.SetComponentSelectors(selectors)
+}
+
+// SetName updates the package metadata name.
+func (p *PackageLayout) SetName(name string) {
+	p.pkg.Metadata.Name = name
+}
+
+// SetAnnotations updates the package metadata annotations.
+func (p *PackageLayout) SetAnnotations(annotations map[string]string) {
+	p.pkg.Metadata.Annotations = maps.Clone(annotations)
+}
+
+// RemoveImages removes images and image archives from every component.
+func (p *PackageLayout) RemoveImages() {
+	p.pkg.RemoveImages()
+}
+
+// RemoveRepositories removes git repositories from every component.
+func (p *PackageLayout) RemoveRepositories() {
+	p.pkg.RemoveRepositories()
+}
+
+// SetChartNamespace sets the namespace for charts matching the component and chart names.
+func (p *PackageLayout) SetChartNamespace(componentName, chartName, namespace string) {
+	for i := range p.pkg.Components {
+		component := &p.pkg.Components[i]
+		if component.Name != componentName {
+			continue
+		}
+		for j := range component.Charts {
+			if component.Charts[j].Name == chartName {
+				component.Charts[j].Namespace = namespace
+			}
+		}
+	}
+}
+
+// Digest returns the OCI manifest digest for this package layout.
+func (p *PackageLayout) Digest() string {
+	return p.digest
+}
+
+// AsV1alpha1 returns the package definition as a v1alpha1 ZarfPackage.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
+func (p *PackageLayout) AsV1alpha1() v1alpha1.ZarfPackage {
+	return convert.PackageToV1alpha1(p.pkg)
+}
+
+// AsV1beta1 returns the package definition as a v1beta1 Package.
+func (p *PackageLayout) AsV1beta1() v1beta1.Package {
+	return convert.PackageToV1beta1(p.pkg)
+}
+
+// OverrideNamespace overrides package namespaces when the package permits it.
+func (p *PackageLayout) OverrideNamespace(namespace string) error {
+	return p.pkg.OverrideNamespace(namespace)
+}
+
+// Filter updates the package definition and retains deployment selection
+// provenance for Deploy.
+func (p *PackageLayout) Filter(filter filters.ComponentFilterStrategy) error {
+	definition, err := filters.Apply(p.pkg, filter)
+	if err != nil {
+		return err
+	}
+	p.pkg = definition
+	return nil
 }
 
 // PackageLayoutOptions are the options used when loading a package.
 type PackageLayoutOptions struct {
-	PublicKeyPath string
 	// VerificationStrategy specifies whether verification is enforced
 	VerificationStrategy VerificationStrategy
 	IsPartial            bool
 	Filter               filters.ComponentFilterStrategy
-	VerifyBlobOptions    utils.VerifyBlobOptions
+	VerifyBlobOptions    *signing.VerifyBlobOptions
 }
 
 // VerificationStrategy describes a strategy for determining whether to verify a package.
@@ -58,9 +144,50 @@ const (
 	VerifyNever
 )
 
+// MarshalPackageDefinition returns deterministic zarf.yaml bytes for a package definition.
+func MarshalPackageDefinition(definition api.Package) ([]byte, error) {
+	if err := definition.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid package definition: %w", err)
+	}
+	alpha, err := goyaml.Marshal(convert.PackageToV1alpha1(definition))
+	if err != nil {
+		return nil, err
+	}
+	if definition.APIVersion != v1beta1.APIVersion {
+		return alpha, nil
+	}
+	beta, err := goyaml.Marshal(convert.PackageToV1beta1(definition))
+	if err != nil {
+		return nil, err
+	}
+	out := append(bytes.TrimRight(alpha, "\n"), '\n')
+	out = append(out, []byte("---\n")...)
+	out = append(out, beta...)
+	return out, nil
+}
+
+// WritePackageDefinition writes a deterministic zarf.yaml file for a package definition.
+func WritePackageDefinition(path string, definition api.Package) error {
+	b, err := MarshalPackageDefinition(definition)
+	if err != nil {
+		return err
+	}
+	return os.WriteFile(path, b, helpers.ReadWriteUser)
+}
+
+// ErrNoVerificationMaterial is returned when there is nothing to verify against.
+// VerifyIfPossible tolerates this; all other verification errors are always fatal.
+var ErrNoVerificationMaterial = errors.New("no verification material available")
+
 // DirPath returns base directory of the package layout
 func (p *PackageLayout) DirPath() string {
 	return p.dirPath
+}
+
+// HasValuesSchema reports whether the package layout contains an assembled values schema file (defined or through import)
+func (p *PackageLayout) HasValuesSchema() bool {
+	_, err := os.Stat(filepath.Join(p.dirPath, ValuesSchema))
+	return err == nil
 }
 
 // LoadFromTar unpacks the given archive (any compress/format) and loads it.
@@ -92,32 +219,38 @@ func LoadFromDir(ctx context.Context, dirPath string, opts PackageLayoutOptions)
 	if err != nil {
 		return nil, err
 	}
-	pkg, err := pkgcfg.Parse(ctx, b)
+	definition, err := pkgcfg.ParseMultiDoc(ctx, b)
 	if err != nil {
 		return nil, err
 	}
-	pkg.Components, err = opts.Filter.Apply(pkg)
+	definition, err = filters.Apply(definition, opts.Filter)
 	if err != nil {
 		return nil, err
 	}
 	pkgLayout := &PackageLayout{
 		dirPath: dirPath,
-		Pkg:     pkg,
+		pkg:     definition,
 	}
 	err = validatePackageIntegrity(pkgLayout, opts.IsPartial)
 	if err != nil {
 		return nil, err
 	}
 
-	// Note: VerifyBlobOptions should replace PublicKeyPath in the future
-	verifyOptions := utils.DefaultVerifyBlobOptions()
-	verifyOptions.KeyRef = opts.PublicKeyPath
+	if err := pkgLayout.computeManifest(ctx); err != nil {
+		return nil, fmt.Errorf("computing OCI manifest: %w", err)
+	}
 
-	if opts.VerificationStrategy < VerifyNever {
+	if opts.VerificationStrategy != VerifyNever {
+		verifyOptions := signing.DefaultVerifyBlobOptions()
+		if opts.VerifyBlobOptions != nil {
+			verifyOptions = *opts.VerifyBlobOptions
+		}
 		err = pkgLayout.VerifyPackageSignature(ctx, verifyOptions)
 		if err != nil {
-			if opts.VerificationStrategy == VerifyIfPossible {
-				l.Warn("package signature could not be verified:", "error", err.Error())
+			// VerifyIfPossible tolerates only "nothing to verify against".
+			// Tampered signatures and unsigned-with-material are always fatal.
+			if opts.VerificationStrategy == VerifyIfPossible && errors.Is(err, ErrNoVerificationMaterial) {
+				l.Warn("package signature not verified; continuing", "reason", err.Error())
 				return pkgLayout, nil
 			}
 			return nil, fmt.Errorf("signature verification failed: %w", err)
@@ -145,37 +278,31 @@ func (e *NoSBOMAvailableError) Error() string {
 	return fmt.Sprintf("zarf package %s does not have an SBOM available", e.pkgName)
 }
 
-// ContainsSBOM checks if a package includes an SBOM
+// ContainsSBOM checks if a package includes an SBOM.
 func (p *PackageLayout) ContainsSBOM() bool {
-	if !p.Pkg.IsSBOMAble() {
+	if !p.pkg.IsSBOMAble() {
 		return false
 	}
-	return !helpers.InvalidPath(filepath.Join(p.dirPath, SBOMTar))
+	if !UsesGranularResourceLayout(p.pkg) {
+		return !helpers.InvalidPath(filepath.Join(p.dirPath, SBOMTar))
+	}
+	entries, err := os.ReadDir(filepath.Join(p.dirPath, SBOMResourcesDir))
+	return err == nil && len(entries) > 0
 }
 
 // SignPackage signs the zarf package using cosign with the provided options.
-// If the options do not indicate signing should be performed (no key material configured),
-// this is a no-op and returns nil.
-func (p *PackageLayout) SignPackage(ctx context.Context, opts utils.SignBlobOptions) (err error) {
-	// Note: This function:
-	// 1. Updates Pkg.Build.Signed = true in memory
-	// 2. Writes the updated zarf.yaml (with signed:true) to a temporary file
-	// 3. Signs the temporary file
-	// 4. If signing succeeds, replaces the actual zarf.yaml with the signed version
-	// 5. If signing fails, reverts the in-memory state
-	//
-	// This ensures the zarf.yaml metadata accurately reflects the signed state and the
-	// signature is valid for the zarf.yaml content that includes signed:true.
-
-	l := logger.From(ctx)
-
-	// Check if signing should be performed based on the options
-	// this is a no-op as there may be many different ways to sign
-	// input validation should be performed in the calling function
-	if !opts.ShouldSign() {
-		l.Info("skipping package signing (no signing key material configured)")
+// A nil value leaves the package unsigned; a non-nil value requests signing.
+func (p *PackageLayout) SignPackage(ctx context.Context, opts *signing.SignBlobOptions) (err error) {
+	if opts == nil {
 		return nil
 	}
+
+	// This function updates in-memory state (Signed, ProvenanceFiles, VersionRequirements),
+	// writes a signed zarf.yaml to a temp file, then renames the temp files into place.
+	// A defer rolls back in-memory state on any error; disk state is restored best-effort
+	// if a rename partially succeeds before a later rename fails.
+
+	l := logger.From(ctx)
 
 	// Validate package layout state
 	if p.dirPath == "" {
@@ -193,12 +320,7 @@ func (p *PackageLayout) SignPackage(ctx context.Context, opts utils.SignBlobOpti
 		return fmt.Errorf("cannot access %s for signing: %w", ZarfYAML, err)
 	}
 
-	// Save the original signed state in case we need to rollback
-	var originalSigned *bool
-	if p.Pkg.Build.Signed != nil {
-		val := *p.Pkg.Build.Signed
-		originalSigned = &val
-	}
+	originalDefinition := p.pkg
 
 	// Create temporary directory for signing
 	tmpDir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
@@ -210,100 +332,91 @@ func (p *PackageLayout) SignPackage(ctx context.Context, opts utils.SignBlobOpti
 	}()
 
 	tmpZarfYAMLPath := filepath.Join(tmpDir, ZarfYAML)
-	tmpSignaturePath := filepath.Join(tmpDir, Signature)
 	tmpBundlePath := filepath.Join(tmpDir, Bundle)
 
-	// Update in-memory state to signed:true
+	definition := p.pkg
 	signed := true
-	p.Pkg.Build.Signed = &signed
-
-	// Save original provenance files for rollback
-	originalProvenanceFiles := slices.Clone(p.Pkg.Build.ProvenanceFiles)
-
-	// Append signature files to the provenance files list.
-	// These are created after checksum generation and cannot be in checksums.txt.
-	// Listing them here allows integrity validation to dynamically exclude them
-	// without hardcoded knowledge of every possible signature file.
-	if !slices.Contains(p.Pkg.Build.ProvenanceFiles, Signature) {
-		p.Pkg.Build.ProvenanceFiles = append(p.Pkg.Build.ProvenanceFiles, Signature)
+	definition.Build.Signed = &signed
+	if !slices.Contains(definition.Build.ProvenanceFiles, Bundle) {
+		definition.Build.ProvenanceFiles = append(definition.Build.ProvenanceFiles, Bundle)
 	}
-
-	if feature.IsEnabled(feature.BundleSignature) && !slices.Contains(p.Pkg.Build.ProvenanceFiles, Bundle) {
-		p.Pkg.Build.ProvenanceFiles = append(p.Pkg.Build.ProvenanceFiles, Bundle)
+	requirement := api.VersionRequirement{
+		Version: "v0.71.0",
+		Reason:  "This package contains a bundle format signature which requires Zarf v0.71.0 or later",
 	}
+	definition.Build.VersionRequirements = append(definition.Build.VersionRequirements, requirement)
+	p.pkg = definition
+
+	// Consolidated in-memory rollback — fires on any error exit via named return.
+	defer func() {
+		if err != nil {
+			p.pkg = originalDefinition
+		}
+	}()
 
 	// Marshal package with signed:true
-	b, err := goyaml.Marshal(p.Pkg)
+	b, err := MarshalPackageDefinition(definition)
 	if err != nil {
-		// Rollback
-		p.Pkg.Build.Signed = originalSigned
-		p.Pkg.Build.ProvenanceFiles = originalProvenanceFiles
 		return fmt.Errorf("failed to marshal package for signing: %w", err)
 	}
 
 	// Write to temporary file
-	err = os.WriteFile(tmpZarfYAMLPath, b, helpers.ReadWriteUser)
-	if err != nil {
-		// Rollback
-		p.Pkg.Build.Signed = originalSigned
-		p.Pkg.Build.ProvenanceFiles = originalProvenanceFiles
+	if err = os.WriteFile(tmpZarfYAMLPath, b, helpers.ReadWriteUser); err != nil {
 		return fmt.Errorf("failed to write temp %s: %w", ZarfYAML, err)
 	}
 
-	// Configure signing to write to temp directory
-	signOpts := opts
-
-	// Validate outputs before setting temporary paths
-	actualSignaturePath := filepath.Join(p.dirPath, Signature)
+	// Configure signing. cosign v3.1.1+ writes only the bundle when NewBundleFormat=true.
+	signOpts := *opts
+	signOpts.NewBundleFormat = true
 	actualBundlePath := filepath.Join(p.dirPath, Bundle)
-	signOpts.OutputSignature = actualSignaturePath
-	if feature.IsEnabled(feature.BundleSignature) {
-		signOpts.BundlePath = actualBundlePath
-	} else {
-		signOpts.NewBundleFormat = false
-		signOpts.BundlePath = ""
-	}
-	err = signOpts.CheckOverwrite(ctx)
-	if err != nil {
+	signOpts.BundlePath = actualBundlePath
+	if err = signOpts.CheckOverwrite(ctx); err != nil {
 		return err
 	}
 
-	signOpts.OutputSignature = tmpSignaturePath
-	if feature.IsEnabled(feature.BundleSignature) {
-		signOpts.BundlePath = tmpBundlePath
-	}
+	signOpts.BundlePath = tmpBundlePath
 
 	// Perform the signing operation on the temp file
-	l.Debug("signing package", "source", tmpZarfYAMLPath, "signature", tmpSignaturePath)
-	_, err = utils.CosignSignBlobWithOptions(ctx, tmpZarfYAMLPath, signOpts)
-	if err != nil {
-		// Rollback in-memory state
-		p.Pkg.Build.Signed = originalSigned
-		p.Pkg.Build.ProvenanceFiles = originalProvenanceFiles
+	l.Debug("signing package", "source", tmpZarfYAMLPath, "bundle", tmpBundlePath)
+	if _, err = signing.CosignSignBlobWithOptions(ctx, tmpZarfYAMLPath, signOpts); err != nil {
 		return fmt.Errorf("failed to sign package: %w", err)
 	}
 
-	// Signing succeeded - now atomically replace the actual files
-
-	// Move signed zarf.yaml from temp to actual location (atomic rename)
-	err = os.Rename(tmpZarfYAMLPath, zarfYAMLPath)
+	// Read original zarf.yaml bytes for disk rollback if a subsequent rename fails.
+	originalZarfYAMLBytes, err := os.ReadFile(zarfYAMLPath)
 	if err != nil {
-		// This is a critical error - signing succeeded but we can't update the file
-		// Keep the signed:true state as it reflects what we intended
+		return fmt.Errorf("failed to read %s before rename: %w", ZarfYAML, err)
+	}
+
+	// Atomically replace the actual files. On partial failure, restore disk state.
+	if err = os.Rename(tmpZarfYAMLPath, zarfYAMLPath); err != nil {
 		return fmt.Errorf("failed to update %s after signing: %w", ZarfYAML, err)
 	}
 
-	// Move signature from temp to actual location (atomic rename)
-	err = os.Rename(tmpSignaturePath, actualSignaturePath)
-	if err != nil {
-		return fmt.Errorf("failed to move signature after signing: %w", err)
+	if err = os.Rename(tmpBundlePath, actualBundlePath); err != nil {
+		if writeErr := os.WriteFile(zarfYAMLPath, originalZarfYAMLBytes, helpers.ReadWriteUser); writeErr != nil {
+			l.Warn("failed to restore original zarf.yaml after bundle rename failure", "error", writeErr)
+		}
+		return fmt.Errorf("failed to move bundle after signing: %w", err)
 	}
 
-	if feature.IsEnabled(feature.BundleSignature) {
-		err = os.Rename(tmpBundlePath, actualBundlePath)
-		if err != nil {
-			return fmt.Errorf("failed to move bundle after signing: %w", err)
+	// Remove any legacy zarf.yaml.sig left from a previous sign operation.
+	// The bundle supersedes it; leaving it in place would be misleading.
+	legacySignaturePath := filepath.Join(p.dirPath, Signature)
+	if rmErr := os.Remove(legacySignaturePath); rmErr != nil && !errors.Is(rmErr, fs.ErrNotExist) {
+		l.Warn("failed to remove legacy signature file", "path", legacySignaturePath, "error", rmErr)
+	}
+
+	if info, bundleErr := signing.ReadBundleInfo(actualBundlePath); bundleErr == nil {
+		if info.Identity != "" {
+			l.Info("keyless signed package", "identity", info.Identity, "issuer", info.Issuer)
 		}
+	} else {
+		l.Debug("could not read bundle info after signing", "error", bundleErr)
+	}
+
+	if err := p.computeManifest(ctx); err != nil {
+		return fmt.Errorf("recomputing OCI manifest after signing: %w", err)
 	}
 
 	l.Info("package signed successfully")
@@ -311,7 +424,7 @@ func (p *PackageLayout) SignPackage(ctx context.Context, opts utils.SignBlobOpti
 }
 
 // VerifyPackageSignature verifies the package signature
-func (p *PackageLayout) VerifyPackageSignature(ctx context.Context, opts utils.VerifyBlobOptions) error {
+func (p *PackageLayout) VerifyPackageSignature(ctx context.Context, opts signing.VerifyBlobOptions) error {
 	l := logger.From(ctx)
 	l.Debug("verifying package signature")
 
@@ -325,51 +438,89 @@ func (p *PackageLayout) VerifyPackageSignature(ctx context.Context, opts utils.V
 		return fmt.Errorf("invalid package layout: %s is not a directory", p.dirPath)
 	}
 
+	hasKey := opts.Key != ""
+	hasKeylessIdentity := opts.CertVerify.CertIdentity != "" || opts.CertVerify.CertIdentityRegexp != ""
+	hasCert := opts.CertVerify.Cert != ""
+	hasVerificationMaterial := hasKey || hasKeylessIdentity || hasCert
+
 	// Handle the case where the package is not signed
 	if !p.IsSigned() {
-		// Note: add future logic for verification material here
-		if opts.KeyRef != "" {
-			return errors.New("a key was provided but the package is not signed")
+		if hasVerificationMaterial {
+			// Providing material implies expecting a signature — always fatal.
+			return errors.New("verification material was provided but the package is not signed")
 		}
-
-		return errors.New("package is not signed - verification cannot be performed")
+		return fmt.Errorf("package is not signed - verification cannot be performed: %w", ErrNoVerificationMaterial)
 	}
 
-	// Validate that we have required verification material
-	// Note: this will later be replaced when verification enhancements are made
-	if opts.KeyRef == "" {
-		return errors.New("package is signed but no verification material was provided (Public Key, etc.)")
-	}
-
-	// Check for bundle format signature (preferred)
+	// Check for bundle format signature (preferred). Parse it once for both method
+	// detection (fast-fail below) and the verify path.
 	bundlePath := filepath.Join(p.dirPath, Bundle)
-	_, err := os.Stat(bundlePath)
-	if err == nil {
-		opts.BundlePath = bundlePath
-		ZarfYAMLPath := filepath.Join(p.dirPath, ZarfYAML)
-		return utils.CosignVerifyBlobWithOptions(ctx, ZarfYAMLPath, opts)
+	bundleInfo, bundleErr := signing.ReadBundleInfo(bundlePath)
+	hasBundleInfo := bundleErr == nil
+
+	// Early validation: fail fast with a method-specific message before cosign emits a generic error.
+	if hasBundleInfo {
+		switch bundleInfo.Method {
+		case signing.SigningMethodKeyless:
+			if !hasKeylessIdentity && !hasCert {
+				return fmt.Errorf("package was signed with keyless method; provide --certificate-identity + --certificate-oidc-issuer to verify: %w", ErrNoVerificationMaterial)
+			}
+		case signing.SigningMethodKey:
+			if !hasKey && !hasCert {
+				return fmt.Errorf("package was signed with a key; provide --key to verify: %w", ErrNoVerificationMaterial)
+			}
+		}
 	}
-	if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("error checking bundle signature: %w", err)
+
+	if !hasVerificationMaterial {
+		return fmt.Errorf("package is signed but no verification material was provided (--key, --certificate-identity + --certificate-oidc-issuer): %w", ErrNoVerificationMaterial)
+	}
+
+	// Preserve a caller-provided staging directory while retaining Zarf's default.
+	if opts.TempDir == "" {
+		opts.TempDir = config.CommonOptions.TempDirectory
+	}
+
+	if hasBundleInfo {
+		opts.BundlePath = bundlePath
+		// Auto-enable UseSignedTimestamps when the bundle contains timestamps.
+		// The bundle was signed with a TSA; using those timestamps is required to
+		// verify the signature after the short-lived Fulcio cert expires.
+		if bundleInfo.HasTSATimestamps && !opts.CommonVerifyOptions.UseSignedTimestamps {
+			l.Debug("bundle contains TSA timestamps; enabling signed-timestamp verification automatically")
+			opts.CommonVerifyOptions.UseSignedTimestamps = true
+		}
+		ZarfYAMLPath := filepath.Join(p.dirPath, ZarfYAML)
+		return signing.CosignVerifyBlobWithOptions(ctx, ZarfYAMLPath, opts)
+	}
+	if !errors.Is(bundleErr, os.ErrNotExist) {
+		return fmt.Errorf("error checking bundle signature: %w", bundleErr)
 	}
 
 	// Bundle doesn't exist, check for legacy signature format
 	signaturePath := filepath.Join(p.dirPath, Signature)
-	_, err = os.Stat(signaturePath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
+	_, sigStatErr := os.Stat(signaturePath)
+	if sigStatErr != nil {
+		if errors.Is(sigStatErr, os.ErrNotExist) {
 			return fmt.Errorf("signature not found: neither bundle nor legacy signature exists")
 		}
-		return fmt.Errorf("error checking legacy signature: %w", err)
+		return fmt.Errorf("error checking legacy signature: %w", sigStatErr)
+	}
+
+	// Legacy signatures don't carry a certificate chain, so keyless identity
+	// verification has nothing to match against. Fail fast with a clear message
+	// rather than letting cosign emit a generic key/cert/bundle error.
+	if hasKeylessIdentity {
+		return errors.New("keyless verification requires bundle-format signatures, but this package has only a legacy .sig. Ask the publisher to re-sign with bundle format, or verify with --key")
 	}
 
 	// Legacy signature found
-	l.Warn("bundle format signature not found: legacy signature is being deprecated. consider resigning this zarf package with the --features='bundle-signature=true' flag.")
-	opts.SigRef = signaturePath
+	l.Warn("bundle format signature not found: legacy signature is being deprecated.")
+	opts.Signature = signaturePath
 
-	opts.NewBundleFormat = false
+	opts.CommonVerifyOptions.NewBundleFormat = false
 	ZarfYAMLPath := filepath.Join(p.dirPath, ZarfYAML)
-	return utils.CosignVerifyBlobWithOptions(ctx, ZarfYAMLPath, opts)
+	return signing.CosignVerifyBlobWithOptions(ctx, ZarfYAMLPath, opts)
 }
 
 // IsSigned returns true if the package is signed.
@@ -377,8 +528,8 @@ func (p *PackageLayout) VerifyPackageSignature(ctx context.Context, opts utils.V
 // checking for the presence of a signature file for backward compatibility.
 func (p *PackageLayout) IsSigned() bool {
 	// Check metadata first (authoritative source)
-	if p.Pkg.Build.Signed != nil {
-		return *p.Pkg.Build.Signed
+	if p.pkg.Build.Signed != nil {
+		return *p.pkg.Build.Signed
 	}
 
 	// Backward compatibility: check for signature file existence
@@ -392,107 +543,313 @@ func (p *PackageLayout) IsSigned() bool {
 	return false
 }
 
-// GetSBOM outputs the SBOM data from the package to the given destination path.
-func (p *PackageLayout) GetSBOM(ctx context.Context, destPath string) error {
+// GetSBOM outputs selected SBOM data from the package to the given destination path.
+// An empty key set outputs every SBOM.
+func (p *PackageLayout) GetSBOM(ctx context.Context, destPath string, keys []string) (err error) {
 	if !p.ContainsSBOM() {
-		return &NoSBOMAvailableError{pkgName: p.Pkg.Metadata.Name}
+		return &NoSBOMAvailableError{pkgName: p.Definition().Metadata.Name}
+	}
+	if !UsesGranularResourceLayout(p.pkg) {
+		if len(keys) > 0 {
+			return fmt.Errorf("SBOM selection by key requires package API version v1beta1+")
+		}
+		return archive.Decompress(ctx, filepath.Join(p.dirPath, SBOMTar), destPath, archive.DecompressOpts{})
 	}
 
-	// locate the sboms archive under the layout directory
-	sbomArchive := filepath.Join(p.dirPath, SBOMTar)
-
-	err := archive.Decompress(ctx, sbomArchive, destPath, archive.DecompressOpts{})
+	resources, err := p.sbomResources(keys)
 	if err != nil {
 		return err
+	}
+	outputPaths, err := sbomResourceOutputPaths(resources)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(destPath, helpers.ReadWriteExecuteUser); err != nil {
+		return fmt.Errorf("creating SBOM output directory: %w", err)
+	}
+	destinationRoot, err := os.OpenRoot(destPath)
+	if err != nil {
+		return fmt.Errorf("opening SBOM output directory: %w", err)
+	}
+	defer func() {
+		err = errors.Join(err, destinationRoot.Close())
+	}()
+	for index, resource := range resources {
+		if err := copyResourceFile(resource.sourcePath, destinationRoot, outputPaths[index]); err != nil {
+			return err
+		}
 	}
 	return nil
 }
 
-// GetDocumentation extracts documentation files from the package to the given destination path.
-// If keys is empty, all documentation files are extracted.
-// If keys are provided, only those specific documentation files are extracted.
-func (p *PackageLayout) GetDocumentation(ctx context.Context, destPath string, keys []string) (err error) {
-	l := logger.From(ctx)
+type sbomResource struct {
+	kind         SBOMResourceKind
+	identifier   string
+	resourcePath string
+	sourcePath   string
+}
 
-	if len(p.Pkg.Documentation) == 0 {
-		return fmt.Errorf("no documentation files found in package")
-	}
-
-	tarPath := filepath.Join(p.dirPath, DocumentationTar)
-	if _, err := os.Stat(tarPath); os.IsNotExist(err) {
-		return fmt.Errorf("documentation.tar not found in package")
-	}
-
-	keysToExtract := maps.Clone(p.Pkg.Documentation)
+func (p *PackageLayout) sbomResources(keys []string) ([]sbomResource, error) {
+	var requested map[string]struct{}
+	var imageReferences map[string]struct{}
 	if len(keys) > 0 {
-		keysToExtract = make(map[string]string)
+		requested = make(map[string]struct{}, len(keys))
 		for _, key := range keys {
-			if filePath, ok := p.Pkg.Documentation[key]; ok {
-				keysToExtract[key] = filePath
-			} else {
-				return fmt.Errorf("key %s not found in package documentation", key)
+			requested[key] = struct{}{}
+		}
+		imageReferences = SBOMImageReferenceSet(p.pkg)
+	}
+	foundRequested := make(map[string]struct{}, len(requested))
+	resourceRoot := filepath.Join(p.dirPath, SBOMResourcesDir)
+	resources := []sbomResource{}
+	err := filepath.WalkDir(resourceRoot, func(sourcePath string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if entry.IsDir() {
+			return nil
+		}
+		resourcePath, err := filepath.Rel(p.dirPath, sourcePath)
+		if err != nil {
+			return fmt.Errorf("calculating SBOM resource path: %w", err)
+		}
+		resourcePath = filepath.ToSlash(resourcePath)
+		kind, identifier, ok := ParseSBOMResourcePath(resourcePath)
+		if !ok {
+			return fmt.Errorf("invalid SBOM resource path %q", resourcePath)
+		}
+		if len(requested) > 0 {
+			selected := false
+			for key := range requested {
+				if !SBOMKeyMatchesResource(kind, identifier, key, imageReferences) {
+					continue
+				}
+				foundRequested[key] = struct{}{}
+				selected = true
+			}
+			if !selected {
+				return nil
 			}
 		}
-	}
-
-	// Extract tar to temp directory
-	tmpDir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
+		resources = append(resources, sbomResource{
+			kind:         kind,
+			identifier:   identifier,
+			resourcePath: resourcePath,
+			sourcePath:   sourcePath,
+		})
+		return nil
+	})
 	if err != nil {
-		return fmt.Errorf("failed to create temp directory: %w", err)
+		return nil, err
+	}
+	for _, key := range keys {
+		if _, found := foundRequested[key]; !found {
+			return nil, fmt.Errorf("SBOM key %q not found in package", key)
+		}
+	}
+	return resources, nil
+}
+
+func sbomResourceOutputPaths(resources []sbomResource) ([]string, error) {
+	outputPaths := make([]string, len(resources))
+	resourcePathsByOutputPath := make(map[string]string, len(resources))
+	for index, resource := range resources {
+		outputPath, err := sbomResourceOutputPath(resource)
+		if err != nil {
+			return nil, err
+		}
+		if conflictingPath, exists := resourcePathsByOutputPath[outputPath]; exists && conflictingPath != resource.resourcePath {
+			return nil, fmt.Errorf("SBOM resources %q and %q both normalize to %q", conflictingPath, resource.resourcePath, filepath.ToSlash(outputPath))
+		}
+		resourcePathsByOutputPath[outputPath] = resource.resourcePath
+		outputPaths[index] = outputPath
+	}
+	return outputPaths, nil
+}
+
+func sbomResourceOutputPath(resource sbomResource) (string, error) {
+	switch resource.kind {
+	case SBOMResourceImage:
+		return filepath.Join("images", NormalizeSBOMFilename(resource.identifier+".json")), nil
+	case SBOMResourceComponent:
+		relativePath, found := strings.CutPrefix(resource.resourcePath, SBOMResourcesDir+"/")
+		if !found {
+			return "", fmt.Errorf("SBOM resource path %q is outside resource root", resource.resourcePath)
+		}
+		return filepath.FromSlash(relativePath), nil
+	default:
+		return "", fmt.Errorf("unsupported SBOM resource kind %q", resource.kind)
+	}
+}
+
+func copyResourceFile(sourcePath string, destinationRoot *os.Root, outputPath string) (err error) {
+	info, err := os.Lstat(sourcePath)
+	if err != nil {
+		return fmt.Errorf("stating package resource: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("package resource %q is not a regular file", sourcePath)
+	}
+	if dir := filepath.Dir(outputPath); dir != "." {
+		if err := destinationRoot.MkdirAll(dir, helpers.ReadWriteExecuteUser); err != nil {
+			return fmt.Errorf("creating SBOM output directory: %w", err)
+		}
+	}
+	source, err := os.Open(sourcePath)
+	if err != nil {
+		return fmt.Errorf("opening package resource: %w", err)
 	}
 	defer func() {
-		err = errors.Join(err, os.RemoveAll(tmpDir))
+		err = errors.Join(err, source.Close())
 	}()
-
-	err = archive.Decompress(ctx, tarPath, tmpDir, archive.DecompressOpts{})
+	destination, err := destinationRoot.OpenFile(outputPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, helpers.ReadAllWriteUser)
 	if err != nil {
-		return fmt.Errorf("failed to extract documentation.tar: %w", err)
+		return fmt.Errorf("opening SBOM output file: %w", err)
+	}
+	defer func() {
+		err = errors.Join(err, destination.Close())
+	}()
+	_, err = io.Copy(destination, source)
+	return err
+}
+
+// GetAttachments extracts attachment files (documentation in v1alpha1) to the given destination path.
+// If keys is empty, all attachments are extracted.
+// If keys are provided, only those specific attachments are extracted.
+func (p *PackageLayout) GetAttachments(ctx context.Context, destPath string, keys []string) (err error) {
+	l := logger.From(ctx)
+	if len(p.pkg.Attachments) == 0 {
+		return fmt.Errorf("no attachments found in package")
+	}
+
+	fileNames, err := GetAttachmentFileNames(p.pkg.Attachments, keys)
+	if err != nil {
+		return err
+	}
+
+	sourceDir := filepath.Join(p.dirPath, AttachmentsDir)
+	if !UsesGranularResourceLayout(p.pkg) {
+		tarPath := filepath.Join(p.dirPath, DocumentationTar)
+		if _, err := os.Stat(tarPath); err != nil {
+			if os.IsNotExist(err) {
+				return fmt.Errorf("documentation.tar not found in package")
+			}
+			return err
+		}
+		sourceDir, err = utils.MakeTempDir(config.CommonOptions.TempDirectory)
+		if err != nil {
+			return fmt.Errorf("failed to create temp directory: %w", err)
+		}
+		defer func() {
+			err = errors.Join(err, os.RemoveAll(sourceDir))
+		}()
+		if err := archive.Decompress(ctx, tarPath, sourceDir, archive.DecompressOpts{}); err != nil {
+			return fmt.Errorf("failed to extract documentation.tar: %w", err)
+		}
 	}
 
 	if err := os.MkdirAll(destPath, helpers.ReadWriteExecuteUser); err != nil {
 		return fmt.Errorf("failed to create output directory %s: %w", destPath, err)
 	}
 
-	fileNames := GetDocumentationFileNames(p.Pkg.Documentation)
+	sourceRoot, err := os.OpenRoot(sourceDir)
+	if err != nil {
+		return fmt.Errorf("opening package attachment root: %w", err)
+	}
+	defer func() {
+		err = errors.Join(err, sourceRoot.Close())
+	}()
 
-	for key, file := range keysToExtract {
-		docFileName := fileNames[key]
-
-		srcPath := filepath.Join(tmpDir, docFileName)
-		dstPath := filepath.Join(destPath, docFileName)
-		if err := helpers.CreatePathAndCopy(srcPath, dstPath); err != nil {
-			return fmt.Errorf("failed to copy documentation file %s: %w", file, err)
+	destinationRoot, err := os.OpenRoot(destPath)
+	if err != nil {
+		return fmt.Errorf("failed to open attachment output root: %w", err)
+	}
+	defer func() {
+		err = errors.Join(err, destinationRoot.Close())
+	}()
+	for key, attachmentFileName := range fileNames {
+		if err := copyAttachmentFile(sourceRoot, destinationRoot, attachmentFileName); err != nil {
+			return fmt.Errorf("failed to copy attachment file %s: %w", p.pkg.Attachments[key], err)
 		}
 	}
 
-	l.Info("documentation successfully extracted", "path", destPath)
+	l.Info("attachments successfully extracted", "path", destPath)
 	return nil
 }
 
-// FormatDocumentFileName for storing the document in the package or presenting it to the user
-func FormatDocumentFileName(key, file string) string {
+func copyAttachmentFile(sourceRoot, destinationRoot *os.Root, name string) error {
+	info, err := sourceRoot.Lstat(name)
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() {
+		return fmt.Errorf("attachment file %q is not a regular file", name)
+	}
+
+	source, err := sourceRoot.Open(name)
+	if err != nil {
+		return err
+	}
+
+	destination, err := destinationRoot.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, helpers.ReadAllWriteUser)
+	if err != nil {
+		return errors.Join(err, source.Close())
+	}
+
+	_, err = io.Copy(destination, source)
+	return errors.Join(err, source.Close(), destination.Close())
+}
+
+// FormatAttachmentFileName returns the stored filename for an attachment whose basename collides with another attachment.
+func FormatAttachmentFileName(key, file string) string {
 	return fmt.Sprintf("%s-%s", key, filepath.Base(file))
 }
 
-// GetDocumentationFileNames returns a map of documentation keys to their final filenames.
-// Filenames are deconflicted: if multiple keys have the same basename, they get prefixed with the key.
-func GetDocumentationFileNames(documentation map[string]string) map[string]string {
-	basenameCounts := make(map[string]int)
-	for _, file := range documentation {
+// GetAttachmentFileNames returns validated stored filenames for the requested attachment keys.
+// Filenames are deconflicted before selection: if multiple keys have the same basename, they are prefixed with the key.
+func GetAttachmentFileNames(attachments map[string]string, keys []string) (map[string]string, error) {
+	basenameCounts := make(map[string]int, len(attachments))
+	basenames := make(map[string]string, len(attachments))
+	for key, file := range attachments {
+		if !isCleanAttachmentKey(key) {
+			return nil, fmt.Errorf("attachment key %q would result in an invalid path", key)
+		}
+		if strings.Contains(key, " ") {
+			return nil, fmt.Errorf("attachment key %q must not contain spaces", key)
+		}
 		basename := filepath.Base(file)
+		if !isCleanAttachmentFileName(basename) {
+			return nil, fmt.Errorf("attachment file %q would result in an invalid path", file)
+		}
+		if strings.Contains(basename, " ") {
+			return nil, fmt.Errorf("attachment file %q produces final filename %q, which must not contain spaces", file, basename)
+		}
+		basenames[key] = basename
 		basenameCounts[basename]++
 	}
 
-	result := make(map[string]string)
-	for key, file := range documentation {
-		basename := filepath.Base(file)
+	fileNames := make(map[string]string, len(attachments))
+	for key, file := range attachments {
+		basename := basenames[key]
 		if basenameCounts[basename] == 1 {
-			result[key] = basename
+			fileNames[key] = basename
 		} else {
-			result[key] = FormatDocumentFileName(key, file)
+			fileNames[key] = FormatAttachmentFileName(key, file)
 		}
 	}
-	return result
+	if len(keys) == 0 {
+		return fileNames, nil
+	}
+
+	selected := make(map[string]string, len(keys))
+	for _, key := range keys {
+		fileName, found := fileNames[key]
+		if !found {
+			return nil, fmt.Errorf("attachment key %s not found in package", key)
+		}
+		selected[key] = fileName
+	}
+	return selected, nil
 }
 
 // GetComponentDir returns a path to the directory in the given component.
@@ -536,6 +893,11 @@ func (p *PackageLayout) GetComponentDir(ctx context.Context, destPath, component
 func (p *PackageLayout) GetImageDirPath() string {
 	// Use the manifest within the index.json to load the specific image we want
 	return filepath.Join(p.dirPath, ImagesDir)
+}
+
+// HasImageIndex reports whether the package layout has a multi-platform image
+func (p *PackageLayout) HasImageIndex() (bool, error) {
+	return HasImageIndex(p.GetImageDirPath())
 }
 
 // Archive creates a tarball from the package layout and returns the path to that tarball
@@ -606,37 +968,41 @@ func (p *PackageLayout) Files() (map[string]string, error) {
 
 // FileName returns the name of the Zarf package should have when exported to the file system
 func (p *PackageLayout) FileName() (string, error) {
-	if p.Pkg.Build.Architecture == "" {
+	pkg := p.pkg
+	if pkg.Build.Architecture == "" {
 		return "", errors.New("package must include a build architecture")
 	}
-	arch := p.Pkg.Build.Architecture
+	arch := pkg.Build.Architecture
 
 	var name string
-	switch p.Pkg.Kind {
-	case v1alpha1.ZarfInitConfig:
+	switch pkg.Kind {
+	case api.ZarfInitConfig:
 		name = fmt.Sprintf("zarf-init-%s", arch)
-	case v1alpha1.ZarfPackageConfig:
-		name = fmt.Sprintf("zarf-package-%s-%s", p.Pkg.Metadata.Name, arch)
+	case api.ZarfPackageConfig:
+		name = fmt.Sprintf("zarf-package-%s-%s", pkg.Metadata.Name, arch)
 	default:
-		name = fmt.Sprintf("zarf-%s-%s", strings.ToLower(string(p.Pkg.Kind)), arch)
+		name = fmt.Sprintf("zarf-%s-%s", strings.ToLower(string(pkg.Kind)), arch)
 	}
-	if p.Pkg.Build.Differential {
+	if pkg.Build.Differential != nil {
 		name = fmt.Sprintf("%s-%s-differential-%s",
-			name, p.Pkg.Build.DifferentialPackageVersion, p.Pkg.Metadata.Version)
-	} else if p.Pkg.Metadata.Version != "" {
-		name = fmt.Sprintf("%s-%s", name, p.Pkg.Metadata.Version)
+			name, pkg.Build.Differential.FromVersion, pkg.Metadata.Version)
+	} else if pkg.Metadata.Version != "" {
+		name = fmt.Sprintf("%s-%s", name, pkg.Metadata.Version)
 	}
-	if p.Pkg.Build.Flavor != "" {
-		name = fmt.Sprintf("%s-%s", name, p.Pkg.Build.Flavor)
+	if pkg.Build.Flavor != "" {
+		name = fmt.Sprintf("%s-%s", name, pkg.Build.Flavor)
 	}
 
-	if p.Pkg.Metadata.Uncompressed {
+	name = filepath.Base(name)
+
+	if pkg.Metadata.Uncompressed {
 		return name + ".tar", nil
 	}
 	return name + ".tar.zst", nil
 }
 
 func validatePackageIntegrity(pkgLayout *PackageLayout, isPartial bool) error {
+	pkg := pkgLayout.pkg
 	_, err := os.Stat(filepath.Join(pkgLayout.dirPath, ZarfYAML))
 	if err != nil {
 		return err
@@ -645,7 +1011,7 @@ func validatePackageIntegrity(pkgLayout *PackageLayout, isPartial bool) error {
 	if err != nil {
 		return err
 	}
-	err = helpers.SHAsMatch(filepath.Join(pkgLayout.dirPath, Checksums), pkgLayout.Pkg.Metadata.AggregateChecksum)
+	err = checksum.VerifyFile(filepath.Join(pkgLayout.dirPath, Checksums), api.ChecksumSHA256, pkg.Build.AggregateChecksum)
 	if err != nil {
 		return err
 	}
@@ -666,42 +1032,30 @@ func validatePackageIntegrity(pkgLayout *PackageLayout, isPartial bool) error {
 	// This enables forward compatibility — new files added by future CLI versions
 	// are excluded from the strict check without requiring code changes.
 	if pkgLayout.IsSigned() {
-		for _, f := range pkgLayout.Pkg.Build.ProvenanceFiles {
+		for _, f := range pkg.Build.ProvenanceFiles {
 			delete(packageFiles, filepath.Join(pkgLayout.dirPath, f))
 		}
 	}
 
-	b, err := os.ReadFile(filepath.Join(pkgLayout.dirPath, Checksums))
+	checksums, err := os.ReadFile(filepath.Join(pkgLayout.dirPath, Checksums))
 	if err != nil {
 		return err
 	}
-	lines := strings.Split(string(b), "\n")
-	for _, line := range lines {
-		// If the line is empty (i.e. there is no checksum) simply skip it, this can result from a package with no images/components.
-		if line == "" {
-			continue
-		}
-
-		split := strings.Split(line, " ")
-		if len(split) != 2 {
-			return fmt.Errorf("invalid checksum line: %s", line)
-		}
-		sha := split[0]
-		rel := split[1]
-		if sha == "" || rel == "" {
-			return fmt.Errorf("invalid checksum line: %s", line)
-		}
-
-		path := filepath.Join(pkgLayout.dirPath, rel)
+	checksumEntries, err := checksum.Parse(checksums)
+	if err != nil {
+		return err
+	}
+	for _, entry := range checksumEntries {
+		path := filepath.Join(pkgLayout.dirPath, entry.Path)
 		_, ok := packageFiles[path]
 		if !ok && isPartial {
 			delete(packageFiles, path)
 			continue
 		}
 		if !ok {
-			return fmt.Errorf("file %s from checksum missing in layout", rel)
+			return fmt.Errorf("file %s from checksum missing in layout", entry.Path)
 		}
-		err = helpers.SHAsMatch(path, sha)
+		err = checksum.VerifyFile(path, api.ChecksumSHA256, entry.Digest)
 		if err != nil {
 			return err
 		}
@@ -713,5 +1067,58 @@ func validatePackageIntegrity(pkgLayout *PackageLayout, isPartial bool) error {
 		return fmt.Errorf("package contains additional files not present in the checksum %s", strings.Join(filePaths, ", "))
 	}
 
+	return ValidatePackagePaths(pkg)
+}
+
+// ValidatePackagePaths checks that package config fields used as filesystem
+// path components do not contain path traversal sequences or separators.
+func ValidatePackagePaths(pkg api.Package) error {
+	if !isCleanPath(pkg.Metadata.Name) {
+		return fmt.Errorf("package metadata name %q would result in an invalid path", pkg.Metadata.Name)
+	}
+	if !isCleanPath(pkg.Metadata.Version) {
+		return fmt.Errorf("package metadata version %q would result in an invalid path", pkg.Metadata.Version)
+	}
+	if !isCleanPath(pkg.Build.Flavor) {
+		return fmt.Errorf("package build flavor %q would result in an invalid path", pkg.Build.Flavor)
+	}
+	if pkg.Build.Differential != nil && !isCleanPath(pkg.Build.Differential.FromVersion) {
+		return fmt.Errorf("package build differential package version %q would result in an invalid path", pkg.Build.Differential.FromVersion)
+	}
+	for _, comp := range pkg.Components {
+		if !isCleanPath(comp.Name) {
+			return fmt.Errorf("component name %q would result in an invalid path", comp.Name)
+		}
+		for _, chart := range comp.Charts {
+			if !isCleanPath(chart.Name) {
+				return fmt.Errorf("chart name %q in component %q would result in an invalid path", chart.Name, comp.Name)
+			}
+			if !isCleanPath(chart.LegacyVersion) {
+				return fmt.Errorf("chart version %q in component %q would result in an invalid path", chart.LegacyVersion, comp.Name)
+			}
+		}
+		for _, manifest := range comp.Manifests {
+			if !isCleanPath(manifest.Name) {
+				return fmt.Errorf("manifest name %q in component %q would result in an invalid path", manifest.Name, comp.Name)
+			}
+		}
+	}
+	if _, err := GetAttachmentFileNames(pkg.Attachments, nil); err != nil {
+		return err
+	}
 	return nil
+}
+
+// isCleanPath returns true if s is safe to embed in a file path:
+// it must not be ".." and must not contain path separators.
+func isCleanPath(s string) bool {
+	return s != ".." && !strings.ContainsAny(s, `/\`)
+}
+
+func isCleanAttachmentKey(key string) bool {
+	return key != "" && key != "." && isCleanPath(key)
+}
+
+func isCleanAttachmentFileName(fileName string) bool {
+	return fileName != "" && fileName != "." && isCleanPath(fileName)
 }

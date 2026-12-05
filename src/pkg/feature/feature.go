@@ -203,10 +203,13 @@ func featuresToMap(fs []Feature) map[Name]Feature {
 // List of feature names
 const (
 	// AxolotlMode declares the "axolotl-mode" feature
-	AxolotlMode     Name = "axolotl-mode"
-	RegistryProxy   Name = "registry-proxy"
-	Values          Name = "values"
-	BundleSignature Name = "bundle-signature"
+	AxolotlMode            Name = "axolotl-mode"
+	RegistryProxy          Name = "registry-proxy"
+	Values                 Name = "values"
+	DockerDaemonDirectPull Name = "docker-daemon-direct-pull"
+	SBOMViewer             Name = "sbom-viewer"
+	ArtifactServer         Name = "artifact-server"
+	V1Beta1                Name = "v1beta1"
 )
 
 func init() {
@@ -240,16 +243,39 @@ func init() {
 			Description: "Enabling \"values\" allows for Helm-like values files to be imported. Values are intended to" +
 				"be used for advanced configuration of Zarf components and offer a simple and more flexible " +
 				"alternative to Variables .",
-			Enabled: false,
+			Enabled: true,
 			Since:   "v0.64.0",
-			Stage:   Alpha,
+			Stage:   Beta,
 		},
 		{
-			Name:        BundleSignature,
-			Description: "Enables Sigstore bundle format signatures. When disabled, only legacy signature format is produced.",
+			Name:        DockerDaemonDirectPull,
+			Description: "Saves daemon source through direct Docker API interactions. Disabling once enabled Crane daemon pulls, but no longer has any effect",
+			Enabled:     true,
+			Since:       "v0.80.0",
+			Stage:       GA,
+		},
+		{
+			Name:        SBOMViewer,
+			Description: "Retired: Enabled deprecated SBOM viewer HTML generation during package creation",
 			Enabled:     false,
-			Since:       "v0.72.0",
-			Stage:       Alpha,
+			Since:       "v0.86.0",
+			Until:       "v1.0.0",
+			Stage:       Deprecated,
+		},
+		{
+			Name:        ArtifactServer,
+			Description: "Retired: Created the artifact server during Zarf init",
+			Enabled:     false,
+			Since:       "v0.87.0",
+			Until:       "v1.0.0",
+			Stage:       Deprecated,
+		},
+		{
+			Name:        V1Beta1,
+			Description: "Enables package creation and component publishing using the zarf.dev/v1beta1 API version.",
+			Enabled:     true,
+			Since:       "v0.88.0",
+			Stage:       Beta,
 		},
 	}
 

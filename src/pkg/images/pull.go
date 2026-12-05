@@ -6,26 +6,23 @@ package images
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/Masterminds/semver/v3"
 	retry "github.com/avast/retry-go/v4"
 	"github.com/docker/cli/cli/command"
 	"github.com/docker/cli/cli/context/docker"
 	"github.com/docker/cli/cli/flags"
-	"github.com/google/go-containerregistry/pkg/name"
-	cranev1 "github.com/google/go-containerregistry/pkg/v1"
-	"github.com/google/go-containerregistry/pkg/v1/daemon"
-	"github.com/google/go-containerregistry/pkg/v1/empty"
-	clayout "github.com/google/go-containerregistry/pkg/v1/layout"
+	"github.com/mholt/archives"
 	"github.com/moby/moby/client"
+	"github.com/moby/moby/client/pkg/versions"
+	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"golang.org/x/sync/errgroup"
@@ -33,15 +30,16 @@ import (
 	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry"
 
-	"github.com/defenseunicorns/pkg/helpers/v2"
-	orasCache "github.com/defenseunicorns/pkg/oci/cache"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/internal/dns"
+	"github.com/zarf-dev/zarf/src/pkg/archive"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	orasCache "github.com/zarf-dev/zarf/src/pkg/oci/cache"
+	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	orasRemote "oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
-	"oras.land/oras-go/v2/registry/remote/credentials"
 )
 
 // PullOptions is the configuration for pulling images.
@@ -50,32 +48,60 @@ type PullOptions struct {
 	Arch                  string
 	RegistryOverrides     []RegistryOverride
 	CacheDirectory        string
-	PlainHTTP             bool
 	InsecureSkipTLSVerify bool
 	ResponseHeaderTimeout time.Duration
+	// PlainHTTP is not applied directly to these (third-party) image references — it
+	// gates whether transport is negotiated per host at all.
+	PlainHTTP bool
+}
+
+// ImageRequest pairs an image with its source. An empty Source means registry.
+type ImageRequest struct {
+	Image  transform.Image
+	Source api.ImageSource
 }
 
 type imagePullInfo struct {
+	request             ImageRequest
 	registryOverrideRef string
 	ref                 string
 	manifestDesc        ocispec.Descriptor
 	byteSize            int64
+	// platforms is populated only when the image resolves to an OCI image index; one entry per
+	// leaf manifest in "arch[/variant]" form. Empty for single-platform manifests.
+	platforms []string
+	// plainHTTP is the transport scheme negotiated for this image's registry during the
+	// metadata-fetch pass
+	plainHTTP bool
 }
 
 type imageWithOverride struct {
 	overridden transform.Image
-	original   transform.Image
+	request    ImageRequest
 }
 
 // Pull pulls all images to the destination directory.
-func Pull(ctx context.Context, imageList []transform.Image, destinationDirectory string, opts PullOptions) ([]ImageWithManifest, error) {
+func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory string, opts PullOptions) ([]PulledImage, error) {
 	if len(imageList) == 0 {
 		return nil, fmt.Errorf("image list is required")
 	}
 	if destinationDirectory == "" {
 		return nil, fmt.Errorf("destination directory is required")
 	}
-	imageList = helpers.Unique(imageList)
+	uniqueImages := make([]ImageRequest, 0, len(imageList))
+	seenSources := make(map[string]api.ImageSource, len(imageList))
+	for _, request := range imageList {
+		request.Source = request.Source.GetSource()
+		if previous, exists := seenSources[request.Image.Reference]; exists {
+			if previous != request.Source {
+				return nil, fmt.Errorf("image %q has conflicting sources %q and %q", request.Image.Reference, previous, request.Source)
+			}
+			continue
+		}
+		seenSources[request.Image.Reference] = request.Source
+		uniqueImages = append(uniqueImages, request)
+	}
+	imageList = uniqueImages
 	l := logger.From(ctx)
 	pullStart := time.Now()
 
@@ -94,78 +120,65 @@ func Pull(ctx context.Context, imageList []transform.Image, destinationDirectory
 
 	imagesWithOverride := []imageWithOverride{}
 	// Iterate over all images, marking each one as overridden.
-	for _, img := range imageList {
-		overriddenImage := img
-		for _, v := range opts.RegistryOverrides {
-			if strings.HasPrefix(img.Reference, v.Source) {
-				// If we have an override, the first override wins.
-				// Doing so allows earlier, longer prefixes (such as docker.io/library)
-				// to supersede shorter prefixes (such as docker.io).
-				overriddenImage.Reference = strings.Replace(img.Reference, v.Source, v.Override, 1)
-				break
+	for _, request := range imageList {
+		overriddenImage := request.Image
+		if request.Source != api.ImageSourceDaemon {
+			for _, v := range opts.RegistryOverrides {
+				if strings.HasPrefix(request.Image.Reference, v.Source) {
+					// If we have an override, the first override wins.
+					// Doing so allows earlier, longer prefixes (such as docker.io/library)
+					// to supersede shorter prefixes (such as docker.io).
+					overriddenImage.Reference = strings.Replace(request.Image.Reference, v.Source, v.Override, 1)
+					break
+				}
 			}
 		}
 		imagesWithOverride = append(imagesWithOverride, imageWithOverride{
-			original:   img,
 			overridden: overriddenImage,
+			request:    request,
 		})
 	}
 
 	imageFetchStart := time.Now()
 	l.Info("fetching info for images", "count", imageCount, "destination", destinationDirectory)
-	storeOpts := credentials.StoreOptions{}
-	credStore, err := credentials.NewStoreFromDocker(storeOpts)
-	if err != nil {
-		return nil, fmt.Errorf("failed to get credentials: %w", err)
+
+	uniqueHosts := map[string]struct{}{}
+	for _, v := range imagesWithOverride {
+		if v.request.Source != api.ImageSourceDaemon {
+			ref, err := registry.ParseReference(v.overridden.Reference)
+			if err != nil {
+				return nil, fmt.Errorf("invalid image reference %q: %w", v.overridden.Reference, err)
+			}
+			uniqueHosts[ref.Host()] = struct{}{}
+		}
 	}
-	transport, err := orasTransport(opts.InsecureSkipTLSVerify, opts.ResponseHeaderTimeout)
+	client, err := NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, opts.ResponseHeaderTimeout, uniqueHosts)
 	if err != nil {
 		return nil, err
 	}
-	client := &auth.Client{
-		Client: &http.Client{
-			Transport: transport,
-		},
-		Cache:      auth.NewCache(),
-		Credential: credentials.Credential(credStore),
-	}
-	uniqueHosts := map[string]struct{}{}
-	for _, v := range imagesWithOverride {
-		uniqueHosts[v.overridden.Host] = struct{}{}
-	}
-	// We ping registries to pre-authenticate as some auth mechanisms open up a browser.
-	// When this happens concurrently a browser tab is opened for each image from that host and authenticating to one tab will not propagate creds
-	// Instead we auth synchronously with ping so the auth is cached before concurrent fetch.
-	if credStore.IsAuthConfigured() {
-		for host := range uniqueHosts {
-			registry, err := orasRemote.NewRegistry(host)
-			if err != nil {
-				return nil, fmt.Errorf("failed to create registry: %w", err)
-			}
-			registry.Client = client
-			// we can't error here because there may be a faked registry used for the docker fallback mechanism
-			_ = registry.Ping(ctx) //nolint: errcheck
-		}
-	}
 
-	l.Debug("gathering credentials from default Docker config file", "credentials_configured", credStore.IsAuthConfigured())
 	platform := &ocispec.Platform{
 		Architecture: opts.Arch,
 		// TODO: in the future we could support Windows images
 		OS: "linux",
 	}
-	imagesWithManifests := []ImageWithManifest{}
+	pulledImages := []PulledImage{}
 	imagesInfo := []imagePullInfo{}
 	dockerFallBackImages := []imageWithOverride{}
 	var imageListLock sync.Mutex
 
 	// This loop pulls the metadata from images with three goals
 	// - Get all the manifests from images that will be pulled so they can be returned to the function
-	// - discover if any images are sha'd to an index, if so error and inform user on the different available platforms
 	// - Mark any images that don't resolve so we can attempt to pull them from the daemon
 	eg, ectx := errgroup.WithContext(ctx)
 	eg.SetLimit(10)
 	for _, image := range imagesWithOverride {
+		if image.request.Source == api.ImageSourceDaemon {
+			imageListLock.Lock()
+			dockerFallBackImages = append(dockerFallBackImages, image)
+			imageListLock.Unlock()
+			continue
+		}
 		eg.Go(func() error {
 			repo := &orasRemote.Repository{}
 
@@ -176,22 +189,32 @@ func Pull(ctx context.Context, imageList []transform.Image, destinationDirectory
 			repo.Reference = ref
 			repo.Client = client
 
-			repo.PlainHTTP = opts.PlainHTTP
-			if dns.IsLocalhost(repo.Reference.Host()) && !opts.PlainHTTP {
-				repo.PlainHTTP, err = ShouldUsePlainHTTP(ctx, repo.Reference.Host(), client)
-				// If the pings to localhost fail, it could be an image on the daemon
+			// Only verify per-host when the flag is set, or when the host is
+			// localhost: a local dev/test registry is commonly plain HTTP even
+			// when --plain-http wasn't passed for that specific purpose.
+			var plainHTTP bool
+			if opts.PlainHTTP || dns.IsLocalOrPrivate(repo.Reference.Host()) {
+				plainHTTP, err = ocischeme.From(ctx).UsePlainHTTP(ctx, repo.Reference.Host(), ocischeme.ProbeOptions{InsecureSkipTLSVerify: opts.InsecureSkipTLSVerify})
 				if err != nil {
-					l.Warn("unable to authenticate to host, attempting pull from docker daemon as fallback", "image", image.overridden.Reference, "err", err)
+					if image.request.Source == api.ImageSourceRegistry {
+						return fmt.Errorf("unable to reach registry for image %q: %w", image.overridden.Reference, err)
+					}
+					// It could be an image on the daemon instead of a registry.
+					l.Warn("unable to reach registry, attempting pull from docker daemon as fallback", "image", image.overridden.Reference, "err", err)
 					imageListLock.Lock()
 					defer imageListLock.Unlock()
 					dockerFallBackImages = append(dockerFallBackImages, image)
 					return nil
 				}
 			}
+			repo.PlainHTTP = plainHTTP
 
 			fetchOpts := oras.DefaultFetchBytesOptions
 			desc, b, err := oras.FetchBytes(ectx, repo, image.overridden.Reference, fetchOpts)
 			if err != nil {
+				if image.request.Source == api.ImageSourceRegistry {
+					return fmt.Errorf("unable to fetch registry image %q: %w", image.overridden.Reference, err)
+				}
 				// TODO we could use the k8s library for backoffs here - https://github.com/kubernetes/kubernetes/blob/master/staging/src/k8s.io/apimachinery/pkg/util/wait/backoff.go
 				if strings.Contains(err.Error(), "toomanyrequests") {
 					return fmt.Errorf("rate limited by registry: %w", err)
@@ -203,19 +226,10 @@ func Pull(ctx context.Context, imageList []transform.Image, destinationDirectory
 				return nil
 			}
 
-			// If the image sha points to an index then error
-			if image.original.Digest != "" && isIndex(desc.MediaType) {
-				// Both index types can be marshalled into an ocispec.Index
-				// https://github.com/oras-project/oras-go/blob/853e0125ccad32ff691e4ed70e156c7619021bfd/internal/manifestutil/parser.go#L55
-				var idx ocispec.Index
-				if err := json.Unmarshal(b, &idx); err != nil {
-					return fmt.Errorf("unable to unmarshal index.json: %w", err)
-				}
-				return constructIndexError(idx, image.overridden)
-			}
+			isIndexSha := image.request.Image.Digest != "" && IsIndex(desc.MediaType)
 			// If a manifest was returned from FetchBytes, either it's a tag with only one image or it's a non container image
 			// If it's not a manifest then we received an index and need to pull the manifest by platform
-			if !isManifest(desc.MediaType) {
+			if !IsManifest(desc.MediaType) && !isIndexSha {
 				fetchOpts.FetchOptions.TargetPlatform = platform
 				desc, b, err = oras.FetchBytes(ectx, repo, image.overridden.Reference, fetchOpts)
 				if err != nil {
@@ -223,30 +237,34 @@ func Pull(ctx context.Context, imageList []transform.Image, destinationDirectory
 				}
 			}
 
-			// extra validation before we marshall, this should never be true
-			if !isManifest(desc.MediaType) {
+			var size int64
+			var platforms []string
+			switch {
+			case IsIndex(desc.MediaType):
+				size, platforms, err = inspectIndex(ectx, repo, desc, b)
+				if err != nil {
+					return fmt.Errorf("failed to inspect index %s: %w", image.overridden.Reference, err)
+				}
+			case IsManifest(desc.MediaType):
+				size, err = getSizeOfManifest(desc, b)
+				if err != nil {
+					return err
+				}
+			default:
 				return fmt.Errorf("received unexpected mediatype %s", desc.MediaType)
 			}
-			// Both oci and docker manifest types can be marshalled into a manifest
-			// https://github.com/oras-project/oras-go/blob/853e0125ccad32ff691e4ed70e156c7619021bfd/internal/manifestutil/parser.go#L37
-			var manifest ocispec.Manifest
-			if err := json.Unmarshal(b, &manifest); err != nil {
-				return err
-			}
-			size := getSizeOfImage(desc, manifest)
 			imageListLock.Lock()
 			defer imageListLock.Unlock()
 			imagesInfo = append(imagesInfo, imagePullInfo{
+				request:             image.request,
 				registryOverrideRef: image.overridden.Reference,
-				ref:                 image.original.Reference,
+				ref:                 image.request.Image.Reference,
 				byteSize:            size,
 				manifestDesc:        desc,
+				platforms:           platforms,
+				plainHTTP:           plainHTTP,
 			})
-			imagesWithManifests = append(imagesWithManifests, ImageWithManifest{
-				Image:    image.original,
-				Manifest: manifest,
-			})
-			l.Debug("pulled manifest for image", "name", image.overridden.Reference)
+			l.Debug("pulled image", "name", image.overridden.Reference)
 			return nil
 		})
 	}
@@ -262,37 +280,28 @@ func Pull(ctx context.Context, imageList []transform.Image, destinationDirectory
 		return nil, fmt.Errorf("failed to create oci layout: %w", err)
 	}
 
-	if len(dockerFallBackImages) > 0 {
-		daemonImagesWithManifests, err := pullFromDockerDaemon(ctx, dockerFallBackImages, dst, opts.Arch, opts.OCIConcurrency)
+	// Daemon fallbacks and registry images are two halves of the same pull, so they share a single
+	// index counted against imageCount. Daemon images go first, offsetting the registry images below.
+	daemonImageCount := len(dockerFallBackImages)
+	if daemonImageCount > 0 {
+		daemonImagesWithManifests, err := pullFromDockerDaemon(ctx, dockerFallBackImages, dst, opts.Arch, opts.OCIConcurrency, imageCount)
 		if err != nil {
 			return nil, fmt.Errorf("failed to pull images from docker: %w", err)
 		}
-		imagesWithManifests = append(imagesWithManifests, daemonImagesWithManifests...)
+		pulledImages = append(pulledImages, daemonImagesWithManifests...)
 	}
 
-	for _, imageInfo := range imagesInfo {
-		err = orasSave(ctx, imageInfo, opts, dst, client)
+	for index, imageInfo := range imagesInfo {
+		err = orasSave(ctx, imageInfo, daemonImageCount+index+1, imageCount, opts, dst, client)
 		if err != nil {
 			return nil, fmt.Errorf("failed to save images: %w", err)
 		}
+		pulledImages = append(pulledImages, PulledImage{Image: imageInfo.request.Image})
 	}
 
 	l.Info("done pulling images", "count", imageCount, "duration", time.Since(pullStart).Round(time.Millisecond*100))
 
-	return imagesWithManifests, nil
-}
-
-func constructIndexError(idx ocispec.Index, image transform.Image) error {
-	lines := []string{"The following images are available in the index:"}
-	name := image.Name
-	if image.Tag != "" {
-		name += ":" + image.Tag
-	}
-	for _, desc := range idx.Manifests {
-		lines = append(lines, fmt.Sprintf("image - %s@%s with platform %s", name, desc.Digest, desc.Platform))
-	}
-	imageOptions := strings.Join(lines, "\n")
-	return fmt.Errorf("%s resolved to an OCI image index which is not supported by Zarf, select a specific platform to use: %s", image.Reference, imageOptions)
+	return pulledImages, nil
 }
 
 func getDockerEndpointHost() (string, error) {
@@ -317,9 +326,8 @@ func getDockerEndpointHost() (string, error) {
 	return endpoint.Host, nil
 }
 
-func pullFromDockerDaemon(ctx context.Context, daemonImages []imageWithOverride, dst *oci.Store, arch string, concurrency int) (_ []ImageWithManifest, err error) {
-	l := logger.From(ctx)
-	imagesWithManifests := []ImageWithManifest{}
+func pullFromDockerDaemon(ctx context.Context, daemonImages []imageWithOverride, dst *oci.Store, arch string, concurrency, count int) (_ []PulledImage, err error) {
+	pulledImages := []PulledImage{}
 	dockerEndPointHost, err := getDockerEndpointHost()
 	if err != nil {
 		return nil, err
@@ -335,116 +343,90 @@ func pullFromDockerDaemon(ctx context.Context, daemonImages []imageWithOverride,
 	defer func() {
 		err = errors.Join(err, cli.Close())
 	}()
-	for _, daemonImage := range daemonImages {
-		err := func() error {
-			// Pull the image into a Crane directory as the logic for extracting the earlier Docker formats is quite complex
-			// Docker starting saving images to the OCI layout format in Feb 2024 in engine version 25
-			// Once we feel the user base has updated we can remove Crane here by pulling from the daemon directly then calling oras.Copy
-			tmpDir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
-			if err != nil {
-				return fmt.Errorf("failed to make temp directory: %w", err)
-			}
-			defer func() {
-				err = errors.Join(err, os.RemoveAll(tmpDir))
-			}()
-			reference, err := name.ParseReference(daemonImage.overridden.Reference)
-			if err != nil {
-				return fmt.Errorf("failed to parse reference: %w", err)
-			}
-			// Use unbuffered opener to avoid OOM Kill issues https://github.com/zarf-dev/zarf/issues/1214.
-			// This will also take forever to load large images.
-			img, err := daemon.Image(reference, daemon.WithUnbufferedOpener(), daemon.WithClient(cli))
-			if err != nil {
-				return fmt.Errorf("failed to load from docker daemon: %w", err)
-			}
-			cranePath, err := clayout.Write(tmpDir, empty.Index)
-			if err != nil {
-				return fmt.Errorf("failed to create OCI layout: %w", err)
-			}
-			if err := cranePath.WriteImage(img); err != nil {
-				return fmt.Errorf("failed to write docker image: %w", err)
-			}
-			annotations := map[string]string{
-				ocispec.AnnotationBaseImageName: daemonImage.original.Reference,
-				ocispec.AnnotationRefName:       daemonImage.original.Reference,
-			}
-			platform := &ocispec.Platform{
-				Architecture: arch,
-				OS:           "linux",
-			}
-			cranePlatform := cranev1.Platform{
-				OS:           platform.OS,
-				Architecture: platform.Architecture,
-			}
-			err = cranePath.AppendImage(img, clayout.WithAnnotations(annotations), clayout.WithPlatform(cranePlatform))
-			if err != nil {
-				return fmt.Errorf("failed to write image: %w", err)
-			}
-
-			// Needed because when pulling from the local docker daemon, while using the docker containerd runtime
-			// Crane incorrectly names the blob of the docker image config to a sha that does not match the contents
-			// https://github.com/zarf-dev/zarf/issues/2584
-			// This is a band aid fix while we wait for crane and or docker to create the permanent fix
-			blobDir := filepath.Join(tmpDir, "blobs", "sha256")
-			err = filepath.Walk(blobDir, func(path string, fi os.FileInfo, err error) error {
-				if err != nil {
-					return err
-				}
-				if fi.IsDir() {
-					return nil
-				}
-				hash, err := helpers.GetSHA256OfFile(path)
-				if err != nil {
-					return err
-				}
-				newFile := filepath.Join(blobDir, hash)
-				return os.Rename(path, newFile)
-			})
-			if err != nil {
-				return err
-			}
-
-			dockerImageSrc, err := oci.NewWithContext(ctx, tmpDir)
-			if err != nil {
-				return fmt.Errorf("failed to create OCI store: %w", err)
-			}
-			fetchBytesOpts := oras.DefaultFetchBytesOptions
-			fetchBytesOpts.TargetPlatform = platform
-			desc, b, err := oras.FetchBytes(ctx, dockerImageSrc, daemonImage.original.Reference, fetchBytesOpts)
-			if err != nil {
-				return fmt.Errorf("failed to get manifest from docker image source: %w", err)
-			}
-			if !isManifest(desc.MediaType) {
-				return fmt.Errorf("expected to find image manifest instead found %s", desc.MediaType)
-			}
-			var manifest ocispec.Manifest
-			if err := json.Unmarshal(b, &manifest); err != nil {
-				return err
-			}
-			imagesWithManifests = append(imagesWithManifests, ImageWithManifest{
-				Image:    daemonImage.original,
-				Manifest: manifest,
-			})
-			size := getSizeOfImage(desc, manifest)
-			l.Info("pulling image from docker daemon", "name", daemonImage.overridden.Reference, "size", utils.ByteFormat(float64(size), 2))
-			copyOpts := oras.DefaultCopyOptions
-			copyOpts.WithTargetPlatform(platform)
-			copyOpts.Concurrency = concurrency
-			_, err = oras.Copy(ctx, dockerImageSrc, daemonImage.original.Reference, dst, "", copyOpts)
-			if err != nil {
-				return fmt.Errorf("failed to copy: %w", err)
-			}
-			return nil
-		}()
-		if err != nil {
+	if err := checkDaemonOCIExportSupport(ctx, cli); err != nil {
+		return nil, err
+	}
+	for index, daemonImage := range daemonImages {
+		if err := saveImageFromDockerDaemon(ctx, cli, dst, daemonImage, arch, concurrency, index+1, count); err != nil {
 			return nil, err
 		}
+		pulledImages = append(pulledImages, PulledImage{Image: daemonImage.request.Image})
 	}
 
-	return imagesWithManifests, nil
+	return pulledImages, nil
 }
 
-func orasSave(ctx context.Context, imageInfo imagePullInfo, opts PullOptions, dst *oci.Store, client *auth.Client) error {
+// minDockerVersionForOCIExport is the first Docker engine version to export images in OCI layout format via ImageSave.
+var minDockerVersionForOCIExport = semver.MustParse("25.0.0")
+
+func checkDaemonOCIExportSupport(ctx context.Context, cli *client.Client) error {
+	v, err := cli.ServerVersion(ctx, client.ServerVersionOptions{})
+	if err != nil {
+		return fmt.Errorf("failed to get Docker server version: %w", err)
+	}
+	ver, err := semver.NewVersion(v.Version)
+	if err != nil {
+		return fmt.Errorf("failed to parse Docker server version %q: %w", v.Version, err)
+	}
+	if ver.LessThan(minDockerVersionForOCIExport) {
+		return fmt.Errorf("pulling images from the Docker daemon requires Docker >=%s; found %s", minDockerVersionForOCIExport, v.Version)
+	}
+	return nil
+}
+
+// saveImageFromDockerDaemon exports a single image from the Docker daemon via the engine's OCI image export
+// (the equivalent of `docker save`) and copies it into dst.
+func saveImageFromDockerDaemon(ctx context.Context, cli *client.Client, dst *oci.Store, daemonImage imageWithOverride, arch string, concurrency, index, count int) (err error) {
+	l := logger.From(ctx)
+	l.Debug("pulling image from the Docker Daemon using Docker SDK")
+	tmpDir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
+	if err != nil {
+		return fmt.Errorf("failed to make temp directory: %w", err)
+	}
+	defer func() {
+		err = errors.Join(err, os.RemoveAll(tmpDir))
+	}()
+
+	// Passing a platform only has an effect on multi-platform images and requires client API version 1.48 (released
+	// Feb 2025); ImageSave errors if we send it to older clients, so we only set it when the negotiated version
+	// supports it.
+	var saveOpts []client.ImageSaveOption
+	if versions.GreaterThanOrEqualTo(cli.ClientVersion(), "1.48") {
+		saveOpts = append(saveOpts, client.ImageSaveWithPlatforms(ocispec.Platform{Architecture: arch, OS: "linux"}))
+	}
+	imageReader, err := cli.ImageSave(ctx, []string{daemonImage.overridden.Reference}, saveOpts...)
+	if err != nil {
+		return fmt.Errorf("failed to save image %s from docker daemon: %w", daemonImage.overridden.Reference, err)
+	}
+	defer func() {
+		err = errors.Join(err, imageReader.Close())
+	}()
+
+	// ImageSave returns an uncompressed tar, so we extract the stream straight into an OCI
+	// layout rather than materializing the full image as an intermediate file on disk.
+	dockerImageOCILayoutPath := filepath.Join(tmpDir, "docker-image-oci-layout")
+	if err := archive.DecompressStream(ctx, imageReader, dockerImageOCILayoutPath, archive.DecompressOpts{Extractor: archives.Tar{}}); err != nil {
+		return fmt.Errorf("failed to extract image from docker daemon: %w", err)
+	}
+	manifests, err := getManifestsFromOCILayout(dockerImageOCILayoutPath)
+	if err != nil {
+		return err
+	}
+	// The export of a single image should always contain exactly one manifest.
+	if len(manifests) != 1 {
+		return fmt.Errorf("expected exactly one manifest in image export, found %d", len(manifests))
+	}
+
+	dockerImageSrc, err := oci.NewWithContext(ctx, dockerImageOCILayoutPath)
+	if err != nil {
+		return fmt.Errorf("failed to create OCI store: %w", err)
+	}
+	l.Info("pulling image from docker daemon", "name", daemonImage.overridden.Reference, "count", fmt.Sprintf("%d/%d", index, count))
+	_, err = copyImageFromOCILayout(ctx, dockerImageSrc, dst, manifests[0].Digest.String(), daemonImage.request.Image, arch, concurrency)
+	return err
+}
+
+func orasSave(ctx context.Context, imageInfo imagePullInfo, index, count int, opts PullOptions, dst *oci.Store, client *auth.Client) error {
 	l := logger.From(ctx)
 	var pullSrc oras.ReadOnlyTarget
 	var err error
@@ -453,22 +435,23 @@ func orasSave(ctx context.Context, imageInfo imagePullInfo, opts PullOptions, ds
 	if err != nil {
 		return fmt.Errorf("failed to parse image reference %s: %w", imageInfo.registryOverrideRef, err)
 	}
-	repo.PlainHTTP = opts.PlainHTTP
-	if dns.IsLocalhost(repo.Reference.Host()) && !opts.PlainHTTP {
-		repo.PlainHTTP, err = ShouldUsePlainHTTP(ctx, repo.Reference.Host(), client)
-		if err != nil {
-			return fmt.Errorf("unable to connect to the registry %s: %w", repo.Reference.Host(), err)
-		}
-	}
+	// The transport scheme was already negotiated for this host during the metadata-fetch
+	// pass (the host is known-reachable at this point); reuse it rather than re-probing.
+	repo.PlainHTTP = imageInfo.plainHTTP
 	repo.Client = client
 
 	copyOpts := oras.DefaultCopyOptions
 	copyOpts.Concurrency = opts.OCIConcurrency
 	copyOpts.WithTargetPlatform(imageInfo.manifestDesc.Platform)
-	l.Info("saving image", "name", imageInfo.registryOverrideRef, "size", utils.ByteFormat(float64(imageInfo.byteSize), 2))
-	localCache, err := oci.NewWithContext(ctx, opts.CacheDirectory)
+	logArgs := []any{"name", imageInfo.registryOverrideRef, "size", utils.ByteFormat(float64(imageInfo.byteSize), 2)}
+	if len(imageInfo.platforms) > 0 {
+		logArgs = append(logArgs, "platforms", strings.Join(imageInfo.platforms, ","))
+	}
+	logArgs = append(logArgs, "count", fmt.Sprintf("%d/%d", index, count))
+	l.Info("saving image", logArgs...)
+	localCache, err := oci.NewStorage(opts.CacheDirectory)
 	if err != nil {
-		return fmt.Errorf("failed to create oci formatted directory: %w", err)
+		return fmt.Errorf("failed to create oci cache storage: %w", err)
 	}
 	pullSrc = orasCache.New(repo, localCache)
 	var desc ocispec.Descriptor
@@ -478,7 +461,7 @@ func orasSave(ctx context.Context, imageInfo imagePullInfo, opts PullOptions, ds
 			trackedDst.StartReporting(ctx)
 			defer trackedDst.StopReporting()
 			var copyErr error
-			desc, copyErr = oras.Copy(ctx, pullSrc, imageInfo.registryOverrideRef, trackedDst, imageInfo.ref, copyOpts)
+			desc, copyErr = oras.Copy(ctx, pullSrc, imageInfo.registryOverrideRef, trackedDst.CopyTarget(), imageInfo.ref, copyOpts)
 			return copyErr
 		},
 		retry.Attempts(uint(config.ZarfDefaultRetries)),
@@ -491,7 +474,7 @@ func orasSave(ctx context.Context, imageInfo imagePullInfo, opts PullOptions, ds
 			if config.ZarfDefaultRetries > 1 && n+1 < uint(config.ZarfDefaultRetries) {
 				l.Warn("retrying image pull",
 					"attempt", n+1,
-					"max_attempts", config.ZarfDefaultRetries,
+					"maxAttempts", config.ZarfDefaultRetries,
 					"image", imageInfo.registryOverrideRef,
 					"error", err,
 				)

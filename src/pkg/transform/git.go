@@ -6,14 +6,14 @@ package transform
 
 import (
 	"fmt"
+	"hash/crc32"
 	"net/url"
 	"regexp"
 
-	"github.com/defenseunicorns/pkg/helpers/v2"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
 )
 
-// For further explanation: https://regex101.com/r/YxpfhC/5
-var gitURLRegex = regexp.MustCompile(`^(?P<proto>[a-z]+:\/\/)(?P<hostPath>.+?)\/(?P<repo>[\w\-\.]+?)?(?P<git>\.git)?(\/)?(?P<atRef>@(?P<force>\+)?(?P<ref>[\/\+\w\-\.]+))?(?P<gitPath>\/(?P<gitPathId>info\/.*|git-upload-pack|git-receive-pack))?$`)
+var gitURLRegex = regexp.MustCompile(`^(?P<proto>[a-z]+:\/\/)(?P<hostPath>.+?)\/(?P<repo>[\w\-\.]+?)?(?P<git>\.git)?(\/)?(?P<atRef>@(?P<force>\+)?(?P<ref>[\/\+\w\-\.]+))?$`)
 
 // MutateGitURLsInText changes the gitURL hostname to use the repository Zarf is configured to use.
 func MutateGitURLsInText(logger Log, targetBaseURL string, text string, pushUser string) string {
@@ -57,7 +57,7 @@ func GitURLtoFolderName(sourceURL string) (string, error) {
 	// Add crc32 hash of the repoName to the end of the repo
 	gitURL := fmt.Sprintf("%s%s/%s%s%s", get("proto"), get("hostPath"), get("repo"), get("git"), get("atRef"))
 
-	checksum := helpers.GetCRCHash(gitURL)
+	checksum := crc32.ChecksumIEEE([]byte(gitURL))
 
 	newRepoName := fmt.Sprintf("%s-%d", repoName, checksum)
 
@@ -79,7 +79,7 @@ func GitURLtoRepoName(sourceURL string) (string, error) {
 	sanitizedURL := fmt.Sprintf("%s/%s", get("hostPath"), repoName)
 
 	// Add crc32 hash of the repoName to the end of the repo
-	checksum := helpers.GetCRCHash(sanitizedURL)
+	checksum := crc32.ChecksumIEEE([]byte(sanitizedURL))
 
 	newRepoName := fmt.Sprintf("%s-%d", repoName, checksum)
 
@@ -102,6 +102,6 @@ func GitURL(targetBaseURL string, sourceURL string, pushUser string) (*url.URL, 
 		return nil, fmt.Errorf("unable to extract the airgap target url from the url %s", sourceURL)
 	}
 
-	output := fmt.Sprintf("%s/%s/%s%s%s", targetBaseURL, pushUser, repoName, matches[idx("git")], matches[idx("gitPath")])
+	output := fmt.Sprintf("%s/%s/%s%s", targetBaseURL, pushUser, repoName, matches[idx("git")])
 	return url.Parse(output)
 }

@@ -9,25 +9,37 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/zarf-dev/zarf/src/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/api"
 )
 
 // SetVariableMap represents a map of variable names to their set values
-type SetVariableMap map[string]*v1alpha1.SetVariable
+type SetVariableMap map[string]*SetVariable
+
+// SetVariable is the runtime value of a package variable.
+type SetVariable struct {
+	api.Variable
+	Value string
+}
 
 // GetSetVariable gets a variable set within a VariableConfig by its name
-func (vc *VariableConfig) GetSetVariable(name string) (*v1alpha1.SetVariable, bool) {
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
+func (vc *VariableConfig) GetSetVariable(name string) (*SetVariable, bool) {
 	variable, ok := vc.setVariableMap[strings.ToUpper(name)]
 	return variable, ok
 }
 
 // GetSetVariableMap retrieves all SetVariables
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func (vc *VariableConfig) GetSetVariableMap() SetVariableMap {
 	return vc.setVariableMap
 }
 
 // PopulateVariables handles setting the active variables within a VariableConfig's SetVariableMap
-func (vc *VariableConfig) PopulateVariables(variables []v1alpha1.InteractiveVariable, presetVariables map[string]string) error {
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
+func (vc *VariableConfig) PopulateVariables(variables []api.InteractiveVariable, presetVariables map[string]string) error {
 	for name, value := range presetVariables {
 		vc.SetVariable(name, value, false, false, "")
 	}
@@ -71,10 +83,12 @@ func (vc *VariableConfig) PopulateVariables(variables []v1alpha1.InteractiveVari
 }
 
 // SetVariable sets a variable in a VariableConfig's SetVariableMap
-func (vc *VariableConfig) SetVariable(name, value string, sensitive bool, autoIndent bool, varType v1alpha1.VariableType) {
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
+func (vc *VariableConfig) SetVariable(name, value string, sensitive bool, autoIndent bool, varType api.VariableType) {
 	name = strings.ToUpper(name)
-	vc.setVariableMap[name] = &v1alpha1.SetVariable{
-		Variable: v1alpha1.Variable{
+	vc.setVariableMap[name] = &SetVariable{
+		Variable: api.Variable{
 			Name:       name,
 			Sensitive:  sensitive,
 			AutoIndent: autoIndent,
@@ -85,6 +99,8 @@ func (vc *VariableConfig) SetVariable(name, value string, sensitive bool, autoIn
 }
 
 // CheckVariablePattern checks to see if a current variable is set to a value that matches its pattern
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func (vc *VariableConfig) CheckVariablePattern(name, pattern string) error {
 	if variable, ok := vc.setVariableMap[name]; ok {
 		r, err := regexp.Compile(pattern)

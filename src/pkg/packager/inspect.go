@@ -10,15 +10,20 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/defenseunicorns/pkg/helpers/v2"
+	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/config"
+	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/internal/packager/helm"
 	"github.com/zarf-dev/zarf/src/internal/packager/template"
-	tmpl "github.com/zarf-dev/zarf/src/internal/template"
+	"github.com/zarf-dev/zarf/src/pkg/feature"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
+	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
 	"github.com/zarf-dev/zarf/src/pkg/state"
+	tmpl "github.com/zarf-dev/zarf/src/pkg/template"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/pkg/value"
 	"github.com/zarf-dev/zarf/src/pkg/variables"
@@ -46,7 +51,11 @@ type Resource struct {
 // InspectPackageResourcesOptions are the optional parameters to InspectPackageResources
 type InspectPackageResourcesOptions struct {
 	SetVariables map[string]string
-	KubeVersion  string
+	// Values merge on top of the package's values.yaml and feed chart overrides and manifest Go-templates.
+	Values      value.Values
+	KubeVersion string
+	// SkipValuesSchemaValidation skips validation of the merged package values against the package schema.
+	SkipValuesSchemaValidation bool
 	// IsInteractive decides if Zarf can interactively prompt users through the CLI
 	IsInteractive bool
 	types.RemoteOptions
@@ -58,10 +67,31 @@ func InspectPackageResources(ctx context.Context, pkgLayout *layout.PackageLayou
 	if err != nil {
 		return nil, err
 	}
+	pkg := pkgLayout.Definition()
+	internalv1alpha1.WarnIfDeprecated(ctx, pkg)
 
-	variableConfig, err := getPopulatedVariableConfig(ctx, pkgLayout.Pkg, opts.SetVariables, opts.IsInteractive)
+	if !feature.IsEnabled(feature.Values) && (len(pkg.Values.Files) > 0 || len(opts.Values) > 0) {
+		return nil, fmt.Errorf("package-level values passed in but \"%s\" feature is not enabled."+
+			" Run again with --features=\"%s=true\"", feature.Values, feature.Values)
+	}
+
+	variableConfig, err := getPopulatedVariableConfig(ctx, pkg, opts.SetVariables, opts.IsInteractive)
 	if err != nil {
 		return nil, err
+	}
+
+	valuesPath := filepath.Join(pkgLayout.DirPath(), layout.ValuesYAML)
+	vals, err := value.ParseLocalFile(ctx, valuesPath)
+	if err != nil {
+		return nil, err
+	}
+	vals.DeepMerge(opts.Values)
+
+	if pkgLayout.HasValuesSchema() && !opts.SkipValuesSchemaValidation {
+		schemaPath := filepath.Join(pkgLayout.DirPath(), layout.ValuesSchema)
+		if err := vals.Validate(ctx, schemaPath, value.ValidateOptions{SkipRequired: true}); err != nil {
+			return nil, fmt.Errorf("inspect values validation failed: %w", err)
+		}
 	}
 
 	tmpPackagePath, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
@@ -74,14 +104,14 @@ func InspectPackageResources(ctx context.Context, pkgLayout *layout.PackageLayou
 	}(tmpPackagePath)
 
 	var resources []Resource
-	for _, component := range pkgLayout.Pkg.Components {
+	for _, component := range pkg.Components {
 		tmpComponentPath := filepath.Join(tmpPackagePath, component.Name)
 		err := os.MkdirAll(tmpComponentPath, helpers.ReadWriteExecuteUser)
 		if err != nil {
 			return nil, err
 		}
 
-		applicationTemplates, err := template.GetZarfTemplates(ctx, component.Name, s)
+		applicationTemplates, err := template.GetZarfTemplates(ctx, pkg.GetAPIVersion(), component.Service.Name, s)
 		if err != nil {
 			return nil, err
 		}
@@ -100,15 +130,22 @@ func InspectPackageResources(ctx context.Context, pkgLayout *layout.PackageLayou
 			for _, chart := range component.Charts {
 				chartOverrides, err := generateValuesOverrides(ctx, chart, component.Name, overrideOpts{
 					variableConfig: variableConfig,
+					values:         vals,
 				})
 				if err != nil {
 					return nil, err
 				}
-				if err := templateValuesFiles(chart, valuesDir, variableConfig); err != nil {
+				if err := templateValuesFiles(ctx, chart, valuesDir, templateValuesFilesOpts{
+					variableConfig: variableConfig,
+					pkg:            pkg,
+					vals:           vals,
+					s:              s,
+					stateAccess:    component.StateAccess,
+				}); err != nil {
 					return nil, err
 				}
 
-				helmChart, values, err := helm.LoadChartData(chart, chartDir, valuesDir, chartOverrides)
+				helmChart, values, err := helm.LoadChartData(chart, layout.ChartPaths{ChartsDir: chartDir, ValuesDir: valuesDir}, chartOverrides)
 				if err != nil {
 					return nil, fmt.Errorf("failed to load chart data: %w", err)
 				}
@@ -138,27 +175,45 @@ func InspectPackageResources(ctx context.Context, pkgLayout *layout.PackageLayou
 			if err != nil {
 				return nil, fmt.Errorf("failed to get package manifests: %w", err)
 			}
-			manifestFiles, err := os.ReadDir(manifestDir)
-			if err != nil {
-				return nil, fmt.Errorf("failed to read manifest directory: %w", err)
-			}
-			for _, file := range manifestFiles {
-				path := filepath.Join(manifestDir, file.Name())
-				if file.IsDir() {
-					continue
+			for _, manifest := range component.Manifests {
+				kustomizeFiles := manifest.Kustomize.Files
+				files := make([]string, 0, len(manifest.Files)+len(kustomizeFiles))
+				for idx := range manifest.Files {
+					files = append(files, layout.ManifestFileName(manifest.Name, idx))
 				}
-				if err := variableConfig.ReplaceTextTemplate(path); err != nil {
-					return nil, fmt.Errorf("error templating the manifest: %w", err)
+				for idx := range kustomizeFiles {
+					files = append(files, layout.KustomizationFileName(manifest.Name, idx))
 				}
-				contents, err := os.ReadFile(path)
-				if err != nil {
-					return nil, fmt.Errorf("could not read the file %s: %w", path, err)
+				for _, file := range files {
+					path := filepath.Join(manifestDir, file)
+					if pkg.GetAPIVersion() == v1alpha1.APIVersion {
+						if err := variableConfig.ReplaceTextTemplate(path); err != nil {
+							return nil, fmt.Errorf("error templating the manifest: %w", err)
+						}
+					}
+					if manifest.EnableTemplating {
+						objs, err := tmpl.NewObjects(vals).
+							WithPackage(pkg).
+							WithVariables(variableConfig.GetSetVariableMap()).
+							WithConstants(variableConfig.GetConstants()).
+							WithState(tmpl.StateAccess{State: s, AccessKeys: component.StateAccess})
+						if err != nil {
+							return nil, fmt.Errorf("error building state template objects: %w", err)
+						}
+						if err := tmpl.ApplyToFile(ctx, path, path, objs); err != nil {
+							return nil, fmt.Errorf("error applying Go templates to manifest: %w", err)
+						}
+					}
+					contents, err := os.ReadFile(path)
+					if err != nil {
+						return nil, fmt.Errorf("could not read the file %s: %w", path, err)
+					}
+					resources = append(resources, Resource{
+						Content:      string(contents),
+						Name:         file,
+						ResourceType: ManifestResource,
+					})
 				}
-				resources = append(resources, Resource{
-					Content:      string(contents),
-					Name:         file.Name(),
-					ResourceType: ManifestResource,
-				})
 			}
 		}
 	}
@@ -166,24 +221,77 @@ func InspectPackageResources(ctx context.Context, pkgLayout *layout.PackageLayou
 	return resources, nil
 }
 
-func templateValuesFiles(chart v1alpha1.ZarfChart, valuesDir string, variableConfig *variables.VariableConfig) error {
-	for idx := range chart.ValuesFiles {
-		valueFilePath := helm.StandardValuesName(valuesDir, chart, idx)
-		if err := variableConfig.ReplaceTextTemplate(valueFilePath); err != nil {
-			return fmt.Errorf("error templating values file %s: %w", valueFilePath, err)
+type templateValuesFilesOpts struct {
+	variableConfig *variables.VariableConfig
+	pkg            api.Package
+	vals           value.Values
+	s              *state.State
+	stateAccess    []api.StateAccessKey
+}
+
+func hasTemplatedValuesFile(chart api.Chart) bool {
+	for _, valuesFile := range chart.ValuesFiles {
+		if valuesFile.EnableTemplating {
+			return true
 		}
 	}
+	return false
+}
+
+func templateValuesFiles(ctx context.Context, chart api.Chart, valuesDir string, opts templateValuesFilesOpts) error {
+	if !hasTemplatedValuesFile(chart) {
+		if opts.pkg.GetAPIVersion() != v1alpha1.APIVersion {
+			return nil
+		}
+		for i := range chart.ValuesFiles {
+			valueFilePath := filepath.Join(valuesDir, layout.ChartValuesFileName(chart.Name, chart.LegacyVersion, i))
+			if err := opts.variableConfig.ReplaceTextTemplate(valueFilePath); err != nil {
+				return fmt.Errorf("error templating values file %s: %w", valueFilePath, err)
+			}
+		}
+		return nil
+	}
+
+	// Build objs once — inputs don't vary per file and WithState may invoke bcrypt.
+	objs, err := tmpl.NewObjects(opts.vals).
+		WithPackage(opts.pkg).
+		WithVariables(opts.variableConfig.GetSetVariableMap()).
+		WithConstants(opts.variableConfig.GetConstants()).
+		WithState(tmpl.StateAccess{State: opts.s, AccessKeys: opts.stateAccess})
+	if err != nil {
+		return fmt.Errorf("error building template objects: %w", err)
+	}
+
+	for i, valuesFile := range chart.ValuesFiles {
+		valueFilePath := filepath.Join(valuesDir, layout.ChartValuesFileName(chart.Name, chart.LegacyVersion, i))
+		if opts.pkg.GetAPIVersion() == v1alpha1.APIVersion {
+			if err := opts.variableConfig.ReplaceTextTemplate(valueFilePath); err != nil {
+				return fmt.Errorf("error templating values file %s: %w", valueFilePath, err)
+			}
+		}
+		if valuesFile.EnableTemplating {
+			if err := tmpl.ApplyToFile(ctx, valueFilePath, valueFilePath, objs); err != nil {
+				return fmt.Errorf("error applying Go templates to values file %s: %w", valueFilePath, err)
+			}
+		}
+	}
+
 	return nil
 }
 
 // InspectDefinitionResourcesOptions are the optional parameters to InspectDefinitionResources
 type InspectDefinitionResourcesOptions struct {
-	CreateSetVariables map[string]string
-	DeploySetVariables map[string]string
+	// Architecture overrides package metadata; standalone components use their declared variant.
+	Architecture string
+	// EnableKustomizePlugins allows plugins enabled in the package definition to execute arbitrary commands.
+	EnableKustomizePlugins bool
+	CreateSetVariables     map[string]string
+	DeploySetVariables     map[string]string
 	// Values are values passed in at inspect time. They can come from the CLI, user configuration, or set directly by
 	// API callers.
 	Values      value.Values
 	Flavor      string
+	Components  string
 	KubeVersion string
 	// CachePath is used to cache layers from skeleton package pulls
 	CachePath string
@@ -194,35 +302,58 @@ type InspectDefinitionResourcesOptions struct {
 
 // InspectDefinitionResources templates and returns the manifests and Helm chart manifests found in the definition at the given path
 func InspectDefinitionResources(ctx context.Context, packagePath string, opts InspectDefinitionResourcesOptions) (_ []Resource, err error) {
+	opts.CachePath, err = utils.ResolveCachePath(opts.CachePath)
+	if err != nil {
+		return nil, err
+	}
+
 	s, err := state.Default()
 	if err != nil {
 		return nil, err
 	}
-	loadOpts := load.DefinitionOptions{
-		Flavor:           opts.Flavor,
-		SetVariables:     opts.CreateSetVariables,
-		CachePath:        opts.CachePath,
-		IsInteractive:    opts.IsInteractive,
-		SkipVersionCheck: true,
-		RemoteOptions:    opts.RemoteOptions,
+	loadOpts := load.PackageOptions{
+		DefinitionOptions: load.DefinitionOptions{
+			Architecture:     opts.Architecture,
+			Flavor:           opts.Flavor,
+			SetVariables:     opts.CreateSetVariables,
+			CachePath:        opts.CachePath,
+			IsInteractive:    opts.IsInteractive,
+			SkipVersionCheck: true,
+			RemoteOptions:    opts.RemoteOptions,
+		},
 	}
-	pkg, err := load.PackageDefinition(ctx, packagePath, loadOpts)
+	loaded, err := loadDefinition(ctx, packagePath, loadOpts)
 	if err != nil {
 		return nil, err
+	}
+	defer func() {
+		err = errors.Join(err, loaded.Close())
+	}()
+	pkg := loaded.Definition
+	internalv1alpha1.WarnAuthorIfDeprecated(ctx, pkg)
+	selectedComponents := pkg.Components
+	if opts.Components != "" {
+		filteredPkg, err := filters.Apply(pkg, filters.BySelectState(opts.Components))
+		if err != nil {
+			return nil, err
+		}
+		if len(filteredPkg.Components) == 0 {
+			return nil, fmt.Errorf("no components matched %q", opts.Components)
+		}
+		selectedComponents = filteredPkg.Components
 	}
 	variableConfig, err := getPopulatedVariableConfig(ctx, pkg, opts.DeploySetVariables, opts.IsInteractive)
 	if err != nil {
 		return nil, err
 	}
 
-	pkgPath, err := layout.ResolvePackagePath(packagePath)
-	if err != nil {
-		return nil, fmt.Errorf("unable to access package path %q: %w", packagePath, err)
-	}
+	vals := loaded.Values.DeepCopy()
+	vals.DeepMerge(opts.Values)
 
-	vals, err := loadPackageValues(ctx, pkg, pkgPath.BaseDir, opts.Values)
-	if err != nil {
-		return nil, err
+	if loaded.ValuesSchema != nil {
+		if err := vals.ValidateAgainstSchema(ctx, loaded.ValuesSchema, "resolved package values schema", value.ValidateOptions{SkipRequired: true}); err != nil {
+			return nil, fmt.Errorf("inspect values validation failed: %w", err)
+		}
 	}
 
 	tmpPackagePath, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
@@ -235,8 +366,8 @@ func InspectDefinitionResources(ctx context.Context, packagePath string, opts In
 	}(tmpPackagePath)
 
 	var resources []Resource
-	for _, component := range pkg.Components {
-		applicationTemplates, err := template.GetZarfTemplates(ctx, component.Name, s)
+	for _, component := range selectedComponents {
+		applicationTemplates, err := template.GetZarfTemplates(ctx, pkg.GetAPIVersion(), component.Service.Name, s)
 		if err != nil {
 			return nil, err
 		}
@@ -249,7 +380,7 @@ func InspectDefinitionResources(ctx context.Context, packagePath string, opts In
 		}
 
 		for _, zarfChart := range component.Charts {
-			chartResource, values, err := getTemplatedChart(ctx, zarfChart, component.Name, pkgPath.BaseDir, compBuildPath, variableConfig, vals, opts.KubeVersion, opts.IsInteractive, opts.CachePath, opts.RemoteOptions)
+			chartResource, values, err := getTemplatedChart(ctx, zarfChart, component.Name, loaded.Resources, compBuildPath, variableConfig, vals, pkg, s, component.StateAccess, opts.KubeVersion, opts.IsInteractive, opts.CachePath, opts.RemoteOptions)
 			if err != nil {
 				return nil, err
 			}
@@ -273,7 +404,7 @@ func InspectDefinitionResources(ctx context.Context, packagePath string, opts In
 			}
 		}
 		for _, manifest := range component.Manifests {
-			manifestResources, err := getTemplatedManifests(ctx, manifest, pkgPath.BaseDir, compBuildPath, variableConfig, vals, pkg)
+			manifestResources, err := getTemplatedManifests(ctx, manifest, loaded.Resources, compBuildPath, variableConfig, vals, pkg, tmpl.StateAccess{State: s, AccessKeys: component.StateAccess}, opts.EnableKustomizePlugins)
 			if err != nil {
 				return nil, err
 			}
@@ -284,8 +415,11 @@ func InspectDefinitionResources(ctx context.Context, packagePath string, opts In
 	return resources, nil
 }
 
-func getTemplatedManifests(ctx context.Context, manifest v1alpha1.ZarfManifest, packagePath string, baseComponentDir string, variableConfig *variables.VariableConfig, vals value.Values, pkg v1alpha1.ZarfPackage) (_ []Resource, err error) {
-	if err := layout.PackageManifest(ctx, manifest, baseComponentDir, packagePath); err != nil {
+func getTemplatedManifests(ctx context.Context, manifest api.Manifest, resourceSet *load.ResourceSet, baseComponentDir string, variableConfig *variables.VariableConfig, vals value.Values, pkg api.Package, stateAccess tmpl.StateAccess, enableKustomizePlugins bool) (_ []Resource, err error) {
+	if manifest.Kustomize.EnablePlugins && !enableKustomizePlugins {
+		return nil, fmt.Errorf("manifest %q enables Kustomize plugin which can execute arbitrary commands, this requires explicit opt-in", manifest.Name)
+	}
+	if err := assemble.PackageManifest(ctx, manifest, baseComponentDir, resourceSet); err != nil {
 		return nil, err
 	}
 
@@ -301,17 +435,24 @@ func getTemplatedManifests(ctx context.Context, manifest v1alpha1.ZarfManifest, 
 		}
 
 		// First apply ###ZARF_VAR_*### and ###ZARF_CONST_*### templating
-		if err := variableConfig.ReplaceTextTemplate(manifestFile); err != nil {
-			return fmt.Errorf("error templating the manifest: %w", err)
+		if pkg.GetAPIVersion() == v1alpha1.APIVersion {
+			if err := variableConfig.ReplaceTextTemplate(manifestFile); err != nil {
+				return fmt.Errorf("error templating the manifest: %w", err)
+			}
 		}
 
 		// Then apply Go template templating if manifest.Template is enabled
 		var content []byte
-		if manifest.IsTemplate() {
+		if manifest.EnableTemplating {
 			// Create template objects with values, metadata, build, constants, and variables
-			objs := tmpl.NewObjects(vals).
+			objs, err := tmpl.NewObjects(vals).
 				WithPackage(pkg).
-				WithVariables(variableConfig.GetSetVariableMap())
+				WithVariables(variableConfig.GetSetVariableMap()).
+				WithConstants(variableConfig.GetConstants()).
+				WithState(stateAccess)
+			if err != nil {
+				return fmt.Errorf("error building state template objects: %w", err)
+			}
 
 			// Create a temp file for the output
 			tmpDir, err := os.MkdirTemp("", "zarf-inspect-*")
@@ -354,11 +495,11 @@ func getTemplatedManifests(ctx context.Context, manifest v1alpha1.ZarfManifest, 
 }
 
 // getTemplatedChart returns a templated chart.yaml as a string after templating
-func getTemplatedChart(ctx context.Context, zarfChart v1alpha1.ZarfChart, componentName string, packagePath string,
-	baseComponentDir string, variableConfig *variables.VariableConfig, vals value.Values, kubeVersion string, isInteractive bool, cachePath string, remoteOptions types.RemoteOptions) (Resource, common.Values, error) {
+func getTemplatedChart(ctx context.Context, zarfChart api.Chart, componentName string, resources *load.ResourceSet,
+	baseComponentDir string, variableConfig *variables.VariableConfig, vals value.Values, pkg api.Package, s *state.State, stateAccess []api.StateAccessKey, kubeVersion string, isInteractive bool, cachePath string, remoteOptions types.RemoteOptions) (Resource, common.Values, error) {
 	chartPath := filepath.Join(baseComponentDir, string(layout.ChartsComponentDir))
 	valuesFilePath := filepath.Join(baseComponentDir, string(layout.ValuesComponentDir))
-	if err := layout.PackageChart(ctx, zarfChart, packagePath, chartPath, valuesFilePath, cachePath, remoteOptions); err != nil {
+	if err := assemble.PackageChart(ctx, zarfChart, resources, layout.ChartPaths{ChartsDir: chartPath, ValuesDir: valuesFilePath}, cachePath, remoteOptions); err != nil {
 		return Resource{}, common.Values{}, err
 	}
 
@@ -372,18 +513,17 @@ func getTemplatedChart(ctx context.Context, zarfChart v1alpha1.ZarfChart, compon
 		return Resource{}, common.Values{}, err
 	}
 
-	valuesFilePaths, err := helpers.RecursiveFileList(valuesFilePath, nil, false)
-	if err != nil && !errors.Is(err, os.ErrNotExist) {
-		return Resource{}, common.Values{}, fmt.Errorf("failed to list values files: %w", err)
-	}
-	for _, valueFilePath := range valuesFilePaths {
-		err := variableConfig.ReplaceTextTemplate(valueFilePath)
-		if err != nil {
-			return Resource{}, common.Values{}, fmt.Errorf("error templating the values file: %w", err)
-		}
+	if err := templateValuesFiles(ctx, zarfChart, valuesFilePath, templateValuesFilesOpts{
+		variableConfig: variableConfig,
+		pkg:            pkg,
+		vals:           vals,
+		s:              s,
+		stateAccess:    stateAccess,
+	}); err != nil {
+		return Resource{}, common.Values{}, err
 	}
 
-	chart, values, err := helm.LoadChartData(zarfChart, chartPath, valuesFilePath, chartOverrides)
+	chart, values, err := helm.LoadChartData(zarfChart, layout.ChartPaths{ChartsDir: chartPath, ValuesDir: valuesFilePath}, chartOverrides)
 	if err != nil {
 		return Resource{}, common.Values{}, fmt.Errorf("failed to load chart data: %w", err)
 	}

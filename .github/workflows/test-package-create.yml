@@ -16,9 +16,9 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
-        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@4b73464bb391d4059bd26b0524d20df3927bd417 # v6.3.0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: go.mod
 
@@ -34,11 +34,12 @@ jobs:
 
           # Any component tar files in a package will have the same permissions as the files included in them
           # Therefore to before building a package to replace a file in hack/examples-checksums/ checksums you must run `chmod -R g-w in zarf/examples`
+          # SBOM contents vary between builds. Exclude both legacy archives and v1beta1 resources.
           for f in hack/examples-checksums/*.txt
           do
             NAME=$(basename $f .txt)
-            CHECKSUM=$(tar Oxf build/$NAME.tar.zst checksums.txt | grep -v sboms.tar)
-            EXPECTED_CHECKSUM=$(cat $f | grep -v sboms.tar)
+            CHECKSUM=$(tar Oxf build/$NAME.tar.zst checksums.txt | awk '$2 != "sboms.tar" && $2 !~ /^sboms\//')
+            EXPECTED_CHECKSUM=$(awk '$2 != "sboms.tar" && $2 !~ /^sboms\//' "$f")
             if [[ "$CHECKSUM" != "$EXPECTED_CHECKSUM" ]]
             then
               echo "Package $f does not have expected checksum."

@@ -21,57 +21,62 @@ func TestCreateSBOM(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.TestContext(t)
 
-	outSbomPath := filepath.Join(t.TempDir(), ".sbom-location")
-	buildPath := t.TempDir()
-	tarPath := filepath.Join(buildPath, fmt.Sprintf("zarf-package-dos-games-%s-1.3.0.tar.zst", e2e.Arch))
+	const (
+		imageSBOM   = "images/ghcr.io_zarf-dev_doom-game_0.0.1.json"
+		packageName = "dos-games"
+	)
 
-	expectedFiles := []string{
-		"sbom-viewer-ghcr.io_zarf-dev_doom-game_0.0.1.html",
-		"compare.html",
-		"ghcr.io_zarf-dev_doom-game_0.0.1.json",
+	defaultSBOMPath := t.TempDir()
+	defaultBuildPath := t.TempDir()
+	defaultTarPath := filepath.Join(defaultBuildPath, fmt.Sprintf("zarf-package-%s-%s-1.3.0.tar.zst", packageName, e2e.Arch))
+
+	_, _, err := e2e.Zarf(t, "package", "create", "examples/dos-games", "-o", defaultBuildPath, "--sbom-out", defaultSBOMPath, "--confirm")
+	require.NoError(t, err)
+
+	defaultPkgLayout, err := layout.LoadFromTar(ctx, defaultTarPath, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	defaultExtractPath := t.TempDir()
+	err = defaultPkgLayout.GetSBOM(ctx, defaultExtractPath, nil)
+	require.NoError(t, err)
+	for _, sbomPath := range []string{defaultExtractPath, filepath.Join(defaultSBOMPath, packageName)} {
+		require.FileExists(t, filepath.Join(sbomPath, imageSBOM))
 	}
 
-	_, _, err := e2e.Zarf(t, "package", "create", "examples/dos-games", "-o", buildPath, "--sbom-out", outSbomPath, "--confirm")
+	fileSBOMPath := t.TempDir()
+	fileBuildPath := t.TempDir()
+	_, _, err = e2e.Zarf(t, "package", "create", "src/test/packages/04-file-folders-templating-sbom", "-o", fileBuildPath, "--sbom-out", fileSBOMPath, "--confirm")
 	require.NoError(t, err)
 
-	pkgLayout, err := layout.LoadFromTar(ctx, tarPath, layout.PackageLayoutOptions{})
+	fileSBOMDir := filepath.Join(fileSBOMPath, "file-folders-templating-sbom")
+	foldersJSON, err := os.ReadFile(filepath.Join(fileSBOMDir, "zarf-component-folders.json"))
 	require.NoError(t, err)
-	getSbomPath := t.TempDir()
-	err = pkgLayout.GetSBOM(ctx, getSbomPath)
+	require.Contains(t, string(foldersJSON), "numpy")
+	filesJSON, err := os.ReadFile(filepath.Join(fileSBOMDir, "zarf-component-files.json"))
 	require.NoError(t, err)
-	for _, expectedFile := range expectedFiles {
-		require.FileExists(t, filepath.Join(getSbomPath, expectedFile))
-		require.FileExists(t, filepath.Join(outSbomPath, "dos-games", expectedFile))
-	}
+	require.Contains(t, string(filesJSON), "pandas")
 
-	// Clean the SBOM path so it is force to be recreated
-	err = os.RemoveAll(outSbomPath)
+	// Clean the SBOM path so it is forced to be recreated by inspect.
+	err = os.RemoveAll(defaultSBOMPath)
 	require.NoError(t, err)
-
-	_, _, err = e2e.Zarf(t, "package", "inspect", "sbom", tarPath, "--output", outSbomPath)
+	_, _, err = e2e.Zarf(t, "package", "inspect", "sbom", defaultTarPath, "--output", defaultSBOMPath)
 	require.NoError(t, err)
 
-	for _, expectedFile := range expectedFiles {
-		require.FileExists(t, filepath.Join(outSbomPath, "dos-games", expectedFile))
-	}
+	// Test that we preserve the package-name directory.
+	require.FileExists(t, filepath.Join(defaultSBOMPath, packageName, imageSBOM))
 
-	stdOut, _, err := e2e.Zarf(t, "package", "inspect", "images", tarPath)
+	stdOut, _, err := e2e.Zarf(t, "package", "inspect", "images", defaultTarPath)
 	require.NoError(t, err)
 	require.Contains(t, stdOut, "- ghcr.io/zarf-dev/doom-game:0.0.1\n")
 
-	// Pull the current zarf binary version to find the corresponding init package
+	// Pull the current zarf binary version to find the corresponding init package.
 	version, _, err := e2e.Zarf(t, "version")
 	require.NoError(t, err)
 
 	initName := fmt.Sprintf("build/zarf-init-%s-%s.tar.zst", e2e.Arch, strings.TrimSpace(version))
-	_, _, err = e2e.Zarf(t, "package", "inspect", "sbom", initName, "--output", outSbomPath)
+	_, _, err = e2e.Zarf(t, "package", "inspect", "sbom", initName, "--output", defaultSBOMPath)
 	require.NoError(t, err)
 
-	// Test that we preserve the filepath
-	require.FileExists(t, filepath.Join(outSbomPath, "dos-games", "sbom-viewer-ghcr.io_zarf-dev_doom-game_0.0.1.html"))
-	require.FileExists(t, filepath.Join(outSbomPath, "init", "sbom-viewer-ghcr.io_go-gitea_gitea_1.24.6-rootless.html"))
-	require.FileExists(t, filepath.Join(outSbomPath, "init", "ghcr.io_go-gitea_gitea_1.24.6-rootless.json"))
-	require.FileExists(t, filepath.Join(outSbomPath, "init", "sbom-viewer-zarf-component-k3s.html"))
-	require.FileExists(t, filepath.Join(outSbomPath, "init", "zarf-component-k3s.json"))
-	require.FileExists(t, filepath.Join(outSbomPath, "init", "compare.html"))
+	require.FileExists(t, filepath.Join(defaultSBOMPath, packageName, imageSBOM))
+	require.FileExists(t, filepath.Join(defaultSBOMPath, "init", "ghcr.io_go-gitea_gitea_1.27.3-rootless.json"))
+	require.FileExists(t, filepath.Join(defaultSBOMPath, "init", "zarf-component-k3s.json"))
 }

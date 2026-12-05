@@ -13,6 +13,7 @@ import (
 
 	goyaml "github.com/goccy/go-yaml"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 )
 
@@ -25,50 +26,35 @@ func TestComposabilityExample(t *testing.T) {
 	}
 
 	tmpDir := t.TempDir()
-	composeExample := filepath.Join("examples", "composable-packages")
-	_, _, err := e2e.Zarf(t, "package", "create", composeExample, "-o", tmpDir, "--no-color", "--confirm", "--zarf-cache", tmpDir)
+	composeTest := filepath.Join("src", "test", "packages", "09-composable-v1beta1")
+	stdOut, stdErr, err := e2e.Zarf(t, "package", "create", composeTest, "-o", tmpDir, "--no-color", "--confirm")
+	require.NoError(t, err, stdOut, stdErr)
+
+	tarPath := filepath.Join(tmpDir, fmt.Sprintf("zarf-package-test-compose-v1beta1-%s.tar.zst", e2e.Arch))
+	pkgLayout, err := layout.LoadFromTar(t.Context(), tarPath, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
+
+	components := convert.PackageToV1beta1(pkgLayout.Definition()).Components
+	require.Len(t, components, 2)
+	b, err := goyaml.Marshal(components)
 	require.NoError(t, err)
 
-	tarPath := filepath.Join(tmpDir, fmt.Sprintf("zarf-package-composable-packages-%s.tar.zst", e2e.Arch))
-	pkgLayout, err := layout.LoadFromTar(context.Background(), tarPath, layout.PackageLayoutOptions{})
-	require.NoError(t, err)
-
-	require.Len(t, pkgLayout.Pkg.Components, 2)
-	b, err := goyaml.Marshal(pkgLayout.Pkg.Components)
-	require.NoError(t, err)
-
-	absComposeExample, err := filepath.Abs(composeExample)
-	require.NoError(t, err)
-
-	rel, err := filepath.Rel(absComposeExample, tmpDir)
-	require.NoError(t, err)
-
-	expectedYaml := fmt.Sprintf(`- name: local-games-path
-  description: Example of a local composed package with a unique description for this component
-  required: true
+	expectedYaml := `- name: local-import
+  description: Import and customize a component
   manifests:
-  - name: multi-games
-    namespace: dos-games
+  - name: config
+    namespace: overridden
     files:
-    - ../dos-games/manifests/deployment.yaml
-    - ../dos-games/manifests/service.yaml
-    - quake-service.yaml
-  images:
-  - ghcr.io/zarf-dev/doom-game:0.0.1
-- name: oci-games-url
+    - components/config.yaml
+    - extra.yaml
+- name: second-import
   manifests:
-  - name: multi-games
-    namespace: dos-games
+  - name: config
+    namespace: original
     files:
-    - %s/oci/dirs/f1ca184d563e3ad29355ce14797e3ac68b7ef31e22461e494a27510c449949cf/manifests/multi-games-0.yaml
-    - %s/oci/dirs/f1ca184d563e3ad29355ce14797e3ac68b7ef31e22461e494a27510c449949cf/manifests/multi-games-1.yaml
-  images:
-  - ghcr.io/zarf-dev/doom-game:0.0.1
-  actions:
-    onDeploy:
-      before:
-      - cmd: ./zarf tools kubectl get -n dos-games deployment -o jsonpath={.items[0].metadata.creationTimestamp}
-`, rel, rel)
+    - components/config.yaml
+`
 	require.YAMLEq(t, expectedYaml, string(b))
 }
 
@@ -89,8 +75,8 @@ func TestFullComposability(t *testing.T) {
 	pkgLayout, err := layout.LoadFromTar(context.Background(), tarPath, layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	require.Len(t, pkgLayout.Pkg.Components, 1)
-	b, err := goyaml.Marshal(pkgLayout.Pkg.Components)
+	require.Len(t, pkgLayout.Definition().Components, 1)
+	b, err := goyaml.Marshal(convert.PackageToV1alpha1(pkgLayout.Definition()).Components)
 	require.NoError(t, err)
 
 	expectedYaml := `- name: test-compose-package
@@ -101,6 +87,7 @@ func TestFullComposability(t *testing.T) {
   manifests:
   - name: connect-service
     namespace: podinfo-override
+    template: false
     files:
     - files/service.yaml
     - files/service.yaml
@@ -109,6 +96,7 @@ func TestFullComposability(t *testing.T) {
     - files/
   - name: connect-service-two
     namespace: podinfo-compose-two
+    template: false
     files:
     - files/service.yaml
     kustomizations:
@@ -119,6 +107,7 @@ func TestFullComposability(t *testing.T) {
     url: oci://ghcr.io/stefanprodan/charts/podinfo
     namespace: podinfo-override
     releaseName: podinfo-override
+    schemaValidation: true
     valuesFiles:
     - files/test-values.yaml
     - files/test-values.yaml
@@ -127,6 +116,7 @@ func TestFullComposability(t *testing.T) {
     url: oci://ghcr.io/stefanprodan/charts/podinfo
     namespace: podinfo-compose-two
     releaseName: podinfo-compose-two
+    schemaValidation: true
     valuesFiles:
     - files/test-values.yaml
   dataInjections:
@@ -145,8 +135,10 @@ func TestFullComposability(t *testing.T) {
   files:
   - source: files/coffee-ipsum.txt
     target: coffee-ipsum.txt
+    template: false
   - source: files/coffee-ipsum.txt
     target: coffee-ipsum.txt
+    template: false
   images:
   - ghcr.io/stefanprodan/podinfo:6.4.0
   - ghcr.io/stefanprodan/podinfo:6.4.1
@@ -158,16 +150,20 @@ func TestFullComposability(t *testing.T) {
       before:
       - dir: sub-package
         cmd: ls
+        template: false
       - cmd: ls
+        template: false
     onDeploy:
       after:
       - cmd: cat coffee-ipsum.txt
+        template: false
       - wait:
           cluster:
             kind: deployment
             name: podinfo-compose-two
             namespace: podinfo-compose-two
             condition: available
+        template: false
 `
 	require.YAMLEq(t, expectedYaml, string(b))
 }

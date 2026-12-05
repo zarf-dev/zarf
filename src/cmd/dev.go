@@ -6,6 +6,7 @@ package cmd
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -16,16 +17,21 @@ import (
 	"time"
 
 	"github.com/AlecAivazis/survey/v2"
-	"github.com/defenseunicorns/pkg/helpers/v2"
 	goyaml "github.com/goccy/go-yaml"
 	"github.com/pterm/pterm"
 	"github.com/sergi/go-diff/diffmatchpatch"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"github.com/zarf-dev/zarf/src/api"
+	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/config/lang"
+	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/internal/checksum"
 	"github.com/zarf-dev/zarf/src/pkg/archive"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/lint"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
@@ -39,7 +45,8 @@ import (
 
 var defaultRegistry = fmt.Sprintf("%s:%d", helpers.IPV4Localhost, state.ZarfInClusterContainerRegistryNodePort)
 
-// parseValues parses values from file paths and applies set-values overrides on top.
+// parseValues parses values from file paths and applies key.path=value overrides on top. Each
+// override value is type-inferred; see value.InferType for the rules.
 func parseValues(ctx context.Context, valuesFiles []string, setValues map[string]string) (value.Values, error) {
 	values, err := value.ParseFiles(ctx, valuesFiles, value.ParseFilesOptions{})
 	if err != nil {
@@ -50,14 +57,14 @@ func parseValues(ctx context.Context, valuesFiles []string, setValues map[string
 		if !strings.HasPrefix(key, ".") {
 			path = value.Path("." + key)
 		}
-		if err := values.Set(path, val); err != nil {
+		if err := values.Set(path, value.InferType(val)); err != nil {
 			return nil, fmt.Errorf("unable to set value at path %s: %w", key, err)
 		}
 	}
 	return values, nil
 }
 
-func newDevCommand() *cobra.Command {
+func newDevCommand(architecture *architectureOptions) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "dev",
 		Aliases: []string{"prepare", "prep"},
@@ -66,43 +73,108 @@ func newDevCommand() *cobra.Command {
 
 	v := getViper()
 
-	cmd.AddCommand(newDevDeployCommand(v))
+	cmd.AddCommand(newDevDeployCommand(v, architecture))
 	cmd.AddCommand(newDevGenerateCommand())
 	cmd.AddCommand(newDevPatchGitCommand())
 	cmd.AddCommand(newDevSha256SumCommand())
-	cmd.AddCommand(newDevInspectCommand(v))
-	cmd.AddCommand(newDevFindImagesCommand(v))
+	cmd.AddCommand(newDevInspectCommand(v, architecture))
+	cmd.AddCommand(newDevFindImagesCommand(v, architecture))
 	cmd.AddCommand(newDevGenerateConfigCommand())
-	cmd.AddCommand(newDevLintCommand(v))
+	cmd.AddCommand(newDevGenerateSchemaCommand(v, architecture))
+	cmd.AddCommand(newDevLintCommand(v, architecture))
+	cmd.AddCommand(newDevUpgradeSchemaCommand())
+	cmd.AddCommand(newDevTemplateCommand(v))
 
 	return cmd
 }
 
-func newDevInspectCommand(v *viper.Viper) *cobra.Command {
+type devGenerateSchemaOptions struct {
+	*architectureOptions
+	flavor         string
+	setPkgTmpl     map[string]string
+	update         bool
+	deleteNotFound bool
+}
+
+func newDevGenerateSchemaCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
+	o := &devGenerateSchemaOptions{architectureOptions: architecture}
+
 	cmd := &cobra.Command{
-		Use:   "inspect",
-		Short: "Commands to gather information about a Zarf package using its package definition",
+		Use:   "generate-schema [ PATH ]",
+		Args:  cobra.MaximumNArgs(1),
+		Short: "Generates a JSON schema for Zarf values based on the package definition, chart defaults, and chart schemas",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return o.run(cmd.Context(), args)
+		},
 	}
 
-	cmd.AddCommand(newDevInspectDefinitionCommand(v))
-	cmd.AddCommand(newDevInspectManifestsCommand(v))
-	cmd.AddCommand(newDevInspectValuesFilesCommand(v))
+	cmd.Flags().StringVarP(&o.flavor, "flavor", "f", "", lang.CmdPackageCreateFlagFlavor)
+	cmd.Flags().StringToStringVar(&o.setPkgTmpl, "set", v.GetStringMapString(VPkgCreateSet), lang.CmdPackageCreateFlagSetPkgTmpl)
+	cmd.Flags().BoolVarP(&o.update, "update", "u", false, lang.CmdDevFlagGenerateSchemaUpdate)
+	cmd.Flags().BoolVar(&o.deleteNotFound, "delete-not-found", false, lang.CmdDevFlagGenerateSchemaDeleteNotFound)
+
+	return cmd
+}
+
+func (o *devGenerateSchemaOptions) run(ctx context.Context, args []string) error {
+	basePath, err := setBaseDirectory(args)
+	if err != nil {
+		return err
+	}
+	cachePath, err := getCachePath(ctx)
+	if err != nil {
+		return err
+	}
+	schema, err := packager.GenerateValuesSchema(ctx, basePath, packager.GenerateValuesSchemaOptions{
+		DefinitionOptions: load.DefinitionOptions{
+			Architecture:     o.selectedArchitecture(),
+			Flavor:           o.flavor,
+			SetVariables:     o.setPkgTmpl,
+			IsInteractive:    true,
+			SkipVersionCheck: true,
+			CachePath:        cachePath,
+			RemoteOptions:    defaultRemoteOptions(),
+		},
+		Update:         o.update,
+		DeleteNotFound: o.deleteNotFound,
+	})
+	if err != nil {
+		return err
+	}
+	b, err := json.MarshalIndent(schema, "", "  ")
+	if err != nil {
+		return fmt.Errorf("unable to marshal schema to JSON: %w", err)
+	}
+	fmt.Println(string(b))
+	return nil
+}
+
+func newDevInspectCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "inspect",
+		Short: "Commands to gather information about a Zarf package from its definition",
+	}
+
+	cmd.AddCommand(newDevInspectDefinitionCommand(v, architecture))
+	cmd.AddCommand(newDevInspectManifestsCommand(v, architecture))
+	cmd.AddCommand(newDevInspectValuesFilesCommand(v, architecture))
 	return cmd
 }
 
 type devInspectDefinitionOptions struct {
+	*architectureOptions
 	flavor     string
 	setPkgTmpl map[string]string
 }
 
-func newDevInspectDefinitionCommand(v *viper.Viper) *cobra.Command {
-	o := &devInspectDefinitionOptions{}
+func newDevInspectDefinitionCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
+	o := &devInspectDefinitionOptions{architectureOptions: architecture}
 
 	cmd := &cobra.Command{
-		Use:   "definition [ DIRECTORY ]",
+		Use:   "definition [ PATH ]",
 		Args:  cobra.MaximumNArgs(1),
 		Short: "Displays the fully rendered package definition",
-		Long:  "Displays the 'zarf.yaml' definition of a Zarf after package templating, flavors, and component imports are applied",
+		Long:  "Displays a package definition after package templating, flavor selection, and component imports are applied",
 		RunE:  o.run,
 	}
 
@@ -122,6 +194,7 @@ func (o *devInspectDefinitionOptions) run(cmd *cobra.Command, args []string) err
 		return err
 	}
 	loadOpts := load.DefinitionOptions{
+		Architecture:     o.selectedArchitecture(),
 		Flavor:           o.flavor,
 		SetVariables:     o.setPkgTmpl,
 		CachePath:        cachePath,
@@ -129,26 +202,69 @@ func (o *devInspectDefinitionOptions) run(cmd *cobra.Command, args []string) err
 		SkipVersionCheck: true,
 		RemoteOptions:    defaultRemoteOptions(),
 	}
-	pkg, err := load.PackageDefinition(ctx, setBaseDirectory(args), loadOpts)
+	basePath, err := setBaseDirectory(args)
 	if err != nil {
 		return err
 	}
+	path, err := layout.ResolvePackagePath(basePath)
+	if err != nil {
+		return err
+	}
+	contents, err := os.ReadFile(path.ManifestFile)
+	if err != nil {
+		return err
+	}
+	header, err := load.ParseDefinitionHeader(contents)
+	if err != nil {
+		return err
+	}
+	printLintFindings := func(err error) {
+		var lintErr *lint.LintError
+		if errors.As(err, &lintErr) {
+			PrintFindings(ctx, lintErr)
+		}
+	}
+	if header.Kind == string(v1beta1.ZarfComponentConfig) {
+		component, err := load.ComponentDefinition(ctx, path.ManifestFile, load.ComponentOptions{
+			CachePath:     cachePath,
+			RemoteOptions: defaultRemoteOptions(),
+		})
+		if err != nil {
+			printLintFindings(err)
+			return err
+		}
+		component.PublishData = v1beta1.ComponentPublishData{}
+		return utils.ColorPrintYAML(component, nil, false)
+	}
+	definition, err := load.PackageDefinition(ctx, basePath, loadOpts)
+	if err != nil {
+		printLintFindings(err)
+		return err
+	}
+
+	internalv1alpha1.WarnAuthorIfDeprecated(ctx, definition)
+
+	// The definition is printed in the apiVersion it was authored in.
+	if definition.APIVersion == v1beta1.APIVersion {
+		pkg := convert.PackageToV1beta1(definition)
+		pkg.Build = v1beta1.BuildData{}
+		return utils.ColorPrintYAML(pkg, nil, false)
+	}
+	pkg := convert.PackageToV1alpha1(definition)
 	pkg.Build = v1alpha1.ZarfBuildData{}
-	err = utils.ColorPrintYAML(pkg, nil, false)
-	if err != nil {
-		return err
-	}
-	return nil
+	return utils.ColorPrintYAML(pkg, nil, false)
 }
 
 type devInspectManifestsOptions struct {
-	flavor             string
-	createSetPkgTmpl   map[string]string
-	deploySetVariables map[string]string
-	valuesFiles        []string
-	setValues          map[string]string
-	kubeVersion        string
-	outputWriter       io.Writer
+	*architectureOptions
+	enableKustomizePlugins bool
+	flavor                 string
+	createSetPkgTmpl       map[string]string
+	deploySetVariables     map[string]string
+	valuesFiles            []string
+	setValues              map[string]string
+	kubeVersion            string
+	outputWriter           io.Writer
 }
 
 func newDevInspectManifestsOptions() devInspectManifestsOptions {
@@ -157,13 +273,14 @@ func newDevInspectManifestsOptions() devInspectManifestsOptions {
 	}
 }
 
-func newDevInspectManifestsCommand(v *viper.Viper) *cobra.Command {
+func newDevInspectManifestsCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
 	o := newDevInspectManifestsOptions()
+	o.architectureOptions = architecture
 
 	cmd := &cobra.Command{
-		Use:   "manifests [ DIRECTORY ]",
+		Use:   "manifests [ PATH ]",
 		Args:  cobra.MaximumNArgs(1),
-		Short: "Template and output all manifests and charts referenced by the package definition",
+		Short: "Template and output manifests and charts referenced by a package",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return o.run(cmd.Context(), args)
 		},
@@ -171,12 +288,12 @@ func newDevInspectManifestsCommand(v *viper.Viper) *cobra.Command {
 
 	cmd.Flags().StringVarP(&o.flavor, "flavor", "f", "", lang.CmdPackageCreateFlagFlavor)
 	cmd.Flags().StringToStringVar(&o.createSetPkgTmpl, "create-set", v.GetStringMapString(VPkgCreateSet), lang.CmdPackageCreateFlagSetPkgTmpl)
-	cmd.Flags().StringToStringVar(&o.deploySetVariables, "deploy-set", v.GetStringMapString(VPkgDeploySet), "Alias for --deploy-set-variables")
-	_ = cmd.Flags().MarkDeprecated("deploy-set", "Use --deploy-set-variables instead")
 	cmd.Flags().StringToStringVar(&o.deploySetVariables, "deploy-set-variables", v.GetStringMapString(VPkgDeploySet), lang.CmdPackageDeployFlagSetVariables)
 	cmd.Flags().StringSliceVar(&o.valuesFiles, "values", []string{}, lang.CmdPackageDeployFlagValuesFiles)
 	cmd.Flags().StringToStringVar(&o.setValues, "set-values", v.GetStringMapString(VPkgDeploySetValues), lang.CmdPackageDeployFlagSetValues)
 	cmd.Flags().StringVar(&o.kubeVersion, "kube-version", "", lang.CmdDevFlagKubeVersion)
+
+	cmd.Flags().BoolVar(&o.enableKustomizePlugins, "enable-kustomize-plugins", false, lang.CmdDevFlagEnableKustomizePlugins)
 
 	return cmd
 }
@@ -187,29 +304,34 @@ func (o *devInspectManifestsOptions) run(ctx context.Context, args []string) err
 		v.GetStringMapString(VPkgCreateSet), o.createSetPkgTmpl, strings.ToUpper)
 	o.deploySetVariables = helpers.TransformAndMergeMap(
 		v.GetStringMapString(VPkgDeploySet), o.deploySetVariables, strings.ToUpper)
-	o.setValues = helpers.TransformAndMergeMap(
-		v.GetStringMapString(VPkgDeploySetValues), o.setValues, func(s string) string { return s })
 	cachePath, err := getCachePath(ctx)
 	if err != nil {
 		return err
 	}
 
+	o.setValues = mergeMap(v.GetStringMapString(VPkgDeploySetValues), o.setValues)
 	values, err := parseValues(ctx, o.valuesFiles, o.setValues)
 	if err != nil {
 		return err
 	}
 
 	opts := packager.InspectDefinitionResourcesOptions{
-		CreateSetVariables: o.createSetPkgTmpl,
-		DeploySetVariables: o.deploySetVariables,
-		Values:             values,
-		Flavor:             o.flavor,
-		KubeVersion:        o.kubeVersion,
-		CachePath:          cachePath,
-		IsInteractive:      true,
-		RemoteOptions:      defaultRemoteOptions(),
+		Architecture:           o.selectedArchitecture(),
+		EnableKustomizePlugins: o.enableKustomizePlugins,
+		CreateSetVariables:     o.createSetPkgTmpl,
+		DeploySetVariables:     o.deploySetVariables,
+		Values:                 values,
+		Flavor:                 o.flavor,
+		KubeVersion:            o.kubeVersion,
+		CachePath:              cachePath,
+		IsInteractive:          true,
+		RemoteOptions:          defaultRemoteOptions(),
 	}
-	resources, err := packager.InspectDefinitionResources(ctx, setBaseDirectory(args), opts)
+	basePath, err := setBaseDirectory(args)
+	if err != nil {
+		return err
+	}
+	resources, err := packager.InspectDefinitionResources(ctx, basePath, opts)
 	var lintErr *lint.LintError
 	if errors.As(err, &lintErr) {
 		PrintFindings(ctx, lintErr)
@@ -235,13 +357,16 @@ func (o *devInspectManifestsOptions) run(ctx context.Context, args []string) err
 }
 
 type devInspectValuesFilesOptions struct {
-	flavor             string
-	createSetPkgTmpl   map[string]string
-	deploySetVariables map[string]string
-	valuesFiles        []string
-	setValues          map[string]string
-	kubeVersion        string
-	outputWriter       io.Writer
+	*architectureOptions
+	enableKustomizePlugins bool
+	flavor                 string
+	components             string
+	createSetPkgTmpl       map[string]string
+	deploySetVariables     map[string]string
+	valuesFiles            []string
+	setValues              map[string]string
+	kubeVersion            string
+	outputWriter           io.Writer
 }
 
 func newDevInspectValuesFilesOptions() devInspectValuesFilesOptions {
@@ -250,27 +375,29 @@ func newDevInspectValuesFilesOptions() devInspectValuesFilesOptions {
 	}
 }
 
-func newDevInspectValuesFilesCommand(v *viper.Viper) *cobra.Command {
+func newDevInspectValuesFilesCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
 	o := newDevInspectValuesFilesOptions()
+	o.architectureOptions = architecture
 
 	cmd := &cobra.Command{
-		Use:   "values-files [ DIRECTORY ]",
+		Use:   "values-files [ PATH ]",
 		Args:  cobra.MaximumNArgs(1),
-		Short: "Creates, templates, and outputs the values-files to be sent to each chart",
-		Long:  "Creates, templates, and outputs the values-files to be sent to each chart. Does not consider values files builtin to charts",
+		Short: "Creates, templates, and outputs chart values files from a package definition",
+		Long:  "Creates, templates, and outputs the values files to be sent to each chart. Does not consider values files builtin to charts",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return o.run(cmd.Context(), args)
 		},
 	}
 
 	cmd.Flags().StringVarP(&o.flavor, "flavor", "f", "", lang.CmdPackageCreateFlagFlavor)
+	cmd.Flags().StringVar(&o.components, "components", "", "comma separated list of components to show values files for")
 	cmd.Flags().StringToStringVar(&o.createSetPkgTmpl, "create-set", v.GetStringMapString(VPkgCreateSet), lang.CmdPackageCreateFlagSetPkgTmpl)
-	cmd.Flags().StringToStringVar(&o.deploySetVariables, "deploy-set", v.GetStringMapString(VPkgDeploySet), "Alias for --deploy-set-variables")
-	_ = cmd.Flags().MarkDeprecated("deploy-set", "Use --deploy-set-variables instead")
 	cmd.Flags().StringToStringVar(&o.deploySetVariables, "deploy-set-variables", v.GetStringMapString(VPkgDeploySet), lang.CmdPackageDeployFlagSetVariables)
 	cmd.Flags().StringSliceVar(&o.valuesFiles, "values", []string{}, lang.CmdPackageDeployFlagValuesFiles)
 	cmd.Flags().StringToStringVar(&o.setValues, "set-values", v.GetStringMapString(VPkgDeploySetValues), lang.CmdPackageDeployFlagSetValues)
 	cmd.Flags().StringVar(&o.kubeVersion, "kube-version", "", lang.CmdDevFlagKubeVersion)
+
+	cmd.Flags().BoolVar(&o.enableKustomizePlugins, "enable-kustomize-plugins", false, lang.CmdDevFlagEnableKustomizePlugins)
 
 	return cmd
 }
@@ -281,29 +408,35 @@ func (o *devInspectValuesFilesOptions) run(ctx context.Context, args []string) e
 		v.GetStringMapString(VPkgCreateSet), o.createSetPkgTmpl, strings.ToUpper)
 	o.deploySetVariables = helpers.TransformAndMergeMap(
 		v.GetStringMapString(VPkgDeploySet), o.deploySetVariables, strings.ToUpper)
-	o.setValues = helpers.TransformAndMergeMap(
-		v.GetStringMapString(VPkgDeploySetValues), o.setValues, func(s string) string { return s })
 	cachePath, err := getCachePath(ctx)
 	if err != nil {
 		return err
 	}
 
+	o.setValues = mergeMap(v.GetStringMapString(VPkgDeploySetValues), o.setValues)
 	values, err := parseValues(ctx, o.valuesFiles, o.setValues)
 	if err != nil {
 		return err
 	}
 
 	opts := packager.InspectDefinitionResourcesOptions{
-		CreateSetVariables: o.createSetPkgTmpl,
-		DeploySetVariables: o.deploySetVariables,
-		Values:             values,
-		Flavor:             o.flavor,
-		KubeVersion:        o.kubeVersion,
-		CachePath:          cachePath,
-		IsInteractive:      true,
-		RemoteOptions:      defaultRemoteOptions(),
+		Architecture:           o.selectedArchitecture(),
+		EnableKustomizePlugins: o.enableKustomizePlugins,
+		CreateSetVariables:     o.createSetPkgTmpl,
+		DeploySetVariables:     o.deploySetVariables,
+		Values:                 values,
+		Flavor:                 o.flavor,
+		Components:             o.components,
+		KubeVersion:            o.kubeVersion,
+		CachePath:              cachePath,
+		IsInteractive:          true,
+		RemoteOptions:          defaultRemoteOptions(),
 	}
-	resources, err := packager.InspectDefinitionResources(ctx, setBaseDirectory(args), opts)
+	basePath, err := setBaseDirectory(args)
+	if err != nil {
+		return err
+	}
+	resources, err := packager.InspectDefinitionResources(ctx, basePath, opts)
 	var lintErr *lint.LintError
 	if errors.As(err, &lintErr) {
 		PrintFindings(ctx, lintErr)
@@ -325,22 +458,26 @@ func (o *devInspectValuesFilesOptions) run(ctx context.Context, args []string) e
 }
 
 type devDeployOptions struct {
-	createSetPkgTmpl       map[string]string
-	deploySetVariables     map[string]string
-	registryOverrides      []string
-	flavor                 string
-	registryURL            string
-	adoptExistingResources bool
-	timeout                time.Duration
-	retries                int
-	optionalComponents     string
-	noYOLO                 bool
-	ociConcurrency         int
-	skipVersionCheck       bool
+	*architectureOptions
+	createSetPkgTmpl      map[string]string
+	deploySetVariables    map[string]string
+	valuesFiles           []string
+	setValues             map[string]string
+	registryOverrides     []string
+	flavor                string
+	registryURL           string
+	takeOwnership         bool
+	timeout               time.Duration
+	retries               int
+	optionalComponents    string
+	connected             bool
+	ociConcurrency        int
+	skipVersionCheck      bool
+	skipArchitectureCheck bool
 }
 
-func newDevDeployCommand(v *viper.Viper) *cobra.Command {
-	o := &devDeployOptions{}
+func newDevDeployCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
+	o := &devDeployOptions{architectureOptions: architecture}
 
 	cmd := &cobra.Command{
 		Use:   "deploy",
@@ -360,18 +497,19 @@ func newDevDeployCommand(v *viper.Viper) *cobra.Command {
 		logger.Default().Debug("unable to mark dev-deploy flag as hidden", "error", err)
 	}
 
-	cmd.Flags().StringToStringVar(&o.deploySetVariables, "deploy-set", v.GetStringMapString(VPkgDeploySet), "Alias for --deploy-set-variables")
-	_ = cmd.Flags().MarkDeprecated("deploy-set", "Use --deploy-set-variables instead")
 	cmd.Flags().StringToStringVar(&o.deploySetVariables, "deploy-set-variables", v.GetStringMapString(VPkgDeploySet), lang.CmdPackageDeployFlagSetVariables)
+	cmd.Flags().StringSliceVarP(&o.valuesFiles, "values", "v", GetStringSlice(v, VPkgDeployValues), lang.CmdPackageDeployFlagValuesFiles)
+	cmd.Flags().StringToStringVar(&o.setValues, "set-values", v.GetStringMapString(VPkgDeploySetValues), lang.CmdPackageDeployFlagSetValues)
 
-	// Always require adopt-existing-resources flag (no viper)
-	cmd.Flags().BoolVar(&o.adoptExistingResources, "adopt-existing-resources", false, lang.CmdPackageDeployFlagAdoptExistingResources)
+	// Always require take-ownership flag (no viper)
+	cmd.Flags().BoolVar(&o.takeOwnership, "take-ownership", false, lang.CmdPackageDeployFlagTakeOwnership)
 	cmd.Flags().DurationVar(&o.timeout, "timeout", v.GetDuration(VPkgDeployTimeout), lang.CmdPackageDeployFlagTimeout)
 
 	cmd.Flags().IntVar(&o.retries, "retries", v.GetInt(VPkgRetries), lang.CmdPackageFlagRetries)
 	cmd.Flags().StringVar(&o.optionalComponents, "components", v.GetString(VPkgDeployComponents), lang.CmdPackageDeployFlagComponents)
 
-	cmd.Flags().BoolVar(&o.noYOLO, "no-yolo", v.GetBool(VDevDeployNoYolo), lang.CmdDevDeployFlagNoYolo)
+	cmd.Flags().BoolVar(&o.connected, "connected", v.GetBool(VDevDeployConnected), lang.CmdDevDeployFlagConnected)
+	cmd.Flags().BoolVar(&o.skipArchitectureCheck, "skip-architecture-check", false, lang.CmdPackageDeployFlagSkipArchitectureCheck+" Only applies when --connected=false.")
 
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
 	cmd.Flags().BoolVar(&o.skipVersionCheck, "skip-version-check", false, "Ignore version requirements when deploying the package")
@@ -382,7 +520,10 @@ func newDevDeployCommand(v *viper.Viper) *cobra.Command {
 
 func (o *devDeployOptions) run(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	basePath := setBaseDirectory(args)
+	basePath, err := setBaseDirectory(args)
+	if err != nil {
+		return err
+	}
 
 	v := getViper()
 	o.createSetPkgTmpl = helpers.TransformAndMergeMap(
@@ -390,6 +531,11 @@ func (o *devDeployOptions) run(cmd *cobra.Command, args []string) error {
 
 	o.deploySetVariables = helpers.TransformAndMergeMap(
 		v.GetStringMapString(VPkgDeploySet), o.deploySetVariables, strings.ToUpper)
+	o.setValues = mergeMap(v.GetStringMapString(VPkgDeploySetValues), o.setValues)
+	values, err := parseValues(ctx, o.valuesFiles, o.setValues)
+	if err != nil {
+		return err
+	}
 
 	cachePath, err := getCachePath(ctx)
 	if err != nil {
@@ -401,19 +547,23 @@ func (o *devDeployOptions) run(cmd *cobra.Command, args []string) error {
 	}
 
 	err = packager.DevDeploy(ctx, basePath, packager.DevDeployOptions{
-		AirgapMode:         o.noYOLO,
-		Flavor:             o.flavor,
-		RegistryURL:        o.registryURL,
-		RegistryOverrides:  overrides,
-		CreateSetVariables: o.createSetPkgTmpl,
-		DeploySetVariables: o.deploySetVariables,
-		OptionalComponents: o.optionalComponents,
-		Timeout:            o.timeout,
-		Retries:            o.retries,
-		OCIConcurrency:     o.ociConcurrency,
-		RemoteOptions:      defaultRemoteOptions(),
-		CachePath:          cachePath,
-		SkipVersionCheck:   o.skipVersionCheck,
+		Architecture:          o.selectedArchitecture(),
+		AirgapMode:            v.GetBool(VDevDeployNoYolo) || !o.connected,
+		Flavor:                o.flavor,
+		RegistryURL:           o.registryURL,
+		RegistryOverrides:     overrides,
+		CreateSetVariables:    o.createSetPkgTmpl,
+		DeploySetVariables:    o.deploySetVariables,
+		Values:                values,
+		OptionalComponents:    o.optionalComponents,
+		Timeout:               o.timeout,
+		Retries:               o.retries,
+		OCIConcurrency:        o.ociConcurrency,
+		RemoteOptions:         defaultRemoteOptions(),
+		CachePath:             cachePath,
+		SkipVersionCheck:      o.skipVersionCheck,
+		SkipArchitectureCheck: o.skipArchitectureCheck,
+		TakeOwnership:         o.takeOwnership,
 	})
 	var lintErr *lint.LintError
 	if errors.As(err, &lintErr) {
@@ -466,7 +616,7 @@ func (o *devGenerateOptions) run(cmd *cobra.Command, args []string) (err error) 
 	if !helpers.InvalidPath(generatedZarfYAMLPath) {
 		prefixed := filepath.Join(o.output, fmt.Sprintf("%s-%s", name, layout.ZarfYAML))
 		l.Warn("using a prefixed name since zarf.yaml already exists in the output directory",
-			"output-directory", o.output,
+			"outputDirectory", o.output,
 			"name", prefixed)
 		generatedZarfYAMLPath = prefixed
 		if !helpers.InvalidPath(generatedZarfYAMLPath) {
@@ -505,6 +655,7 @@ func (o *devGenerateOptions) run(cmd *cobra.Command, args []string) (err error) 
 
 type devPatchGitOptions struct {
 	gitPushUsername string
+	confirm         bool
 }
 
 func newDevPatchGitCommand() *cobra.Command {
@@ -519,6 +670,8 @@ func newDevPatchGitCommand() *cobra.Command {
 	}
 
 	cmd.Flags().StringVar(&o.gitPushUsername, "git-account", state.ZarfGitPushUser, lang.CmdDevFlagGitAccount)
+	// Always require the confirm flag to be passed explicitly (no viper)
+	cmd.Flags().BoolVar(&o.confirm, "confirm", false, "Confirm the overwrite of FILE without prompting")
 
 	return cmd
 }
@@ -543,13 +696,15 @@ func (o *devPatchGitOptions) run(cmd *cobra.Command, args []string) error {
 	diffs = dmp.DiffCleanupSemantic(diffs)
 	pterm.Println(dmp.DiffPrettyText(diffs))
 
-	// Ask the user before this destructive action
-	confirm := false
-	prompt := &survey.Confirm{
-		Message: fmt.Sprintf(lang.CmdDevPatchGitOverwritePrompt, fileName),
-	}
-	if err := survey.AskOne(prompt, &confirm); err != nil {
-		return fmt.Errorf("confirm overwrite canceled: %w", err)
+	// Ask the user before this destructive action, unless --confirm was passed
+	confirm := o.confirm
+	if !confirm {
+		prompt := &survey.Confirm{
+			Message: fmt.Sprintf(lang.CmdDevPatchGitOverwritePrompt, fileName),
+		}
+		if err := survey.AskOne(prompt, &confirm); err != nil {
+			return fmt.Errorf("confirm overwrite canceled: %w", err)
+		}
 	}
 
 	if confirm {
@@ -583,21 +738,32 @@ func newDevSha256SumCommand() *cobra.Command {
 	return cmd
 }
 
-func (o *devSha256SumOptions) run(cmd *cobra.Command, args []string) (err error) {
-	hashErr := errors.New("unable to compute the SHA256SUM hash")
-	ctx := cmd.Context()
+func (o *devSha256SumOptions) run(cmd *cobra.Command, args []string) error {
+	out, err := o.compute(cmd.Context(), args[0])
+	// compute returns "" on every failure path, so a non-empty hash is still
+	// worth printing even when tmp dir cleanup joined an error onto err.
+	if out != "" {
+		fmt.Println(out)
+	}
+	return err
+}
 
-	fileName := args[0]
+// compute assumes source is non-empty; the command's cobra.ExactArgs(1)
+// guarantees that at the CLI boundary.
+func (o *devSha256SumOptions) compute(ctx context.Context, source string) (output string, err error) {
+	hashErr := errors.New("unable to compute the SHA256SUM hash")
+
+	fileName := source
 
 	var tmp string
 	var data io.ReadCloser
 
 	if helpers.IsURL(fileName) {
-		logger.From(cmd.Context()).Warn("this is a remote source. If a published checksum is available you should use that rather than calculating it directly from the remote link")
+		logger.From(ctx).Warn("this is a remote source. If a published checksum is available you should use that rather than calculating it directly from the remote link")
 
 		fileBase, err := helpers.ExtractBasePathFromURL(fileName)
 		if err != nil {
-			return errors.Join(hashErr, err)
+			return "", errors.Join(hashErr, err)
 		}
 
 		if fileBase == "" {
@@ -606,43 +772,41 @@ func (o *devSha256SumOptions) run(cmd *cobra.Command, args []string) (err error)
 
 		tmp, err = utils.MakeTempDir(config.CommonOptions.TempDirectory)
 		if err != nil {
-			return errors.Join(hashErr, err)
+			return "", errors.Join(hashErr, err)
 		}
-
-		downloadPath := filepath.Join(tmp, fileBase)
-		err = utils.DownloadToFile(ctx, fileName, downloadPath)
-		if err != nil {
-			return errors.Join(hashErr, err)
-		}
-
-		fileName = downloadPath
-
 		defer func(path string) {
 			errRemove := os.RemoveAll(path)
 			err = errors.Join(err, errRemove)
 		}(tmp)
+
+		downloadPath := filepath.Join(tmp, fileBase)
+		err = utils.DownloadToFile(ctx, fileName, downloadPath)
+		if err != nil {
+			return "", errors.Join(hashErr, err)
+		}
+
+		fileName = downloadPath
 	}
 
 	if o.extractPath != "" {
-		if tmp == "" {
-			tmp, err = utils.MakeTempDir(config.CommonOptions.TempDirectory)
-			if err != nil {
-				return errors.Join(hashErr, err)
-			}
-			defer func(path string) {
-				errRemove := os.RemoveAll(path)
-				err = errors.Join(err, errRemove)
-			}(tmp)
+		tmp, err = utils.MakeTempDir(config.CommonOptions.TempDirectory)
+		if err != nil {
+			return "", errors.Join(hashErr, err)
 		}
+		defer func(path string) {
+			errRemove := os.RemoveAll(path)
+			err = errors.Join(err, errRemove)
+		}(tmp)
 
 		extractedFile := filepath.Join(tmp, o.extractPath)
 
 		decompressOpts := archive.DecompressOpts{
-			Files: []string{extractedFile},
+			// We want to extract the file relative to the tar ball
+			Files: []string{o.extractPath},
 		}
 		err = archive.Decompress(ctx, fileName, tmp, decompressOpts)
 		if err != nil {
-			return errors.Join(hashErr, err)
+			return "", errors.Join(hashErr, err)
 		}
 
 		fileName = extractedFile
@@ -650,40 +814,41 @@ func (o *devSha256SumOptions) run(cmd *cobra.Command, args []string) (err error)
 
 	data, err = os.Open(fileName)
 	if err != nil {
-		return errors.Join(hashErr, err)
+		return "", errors.Join(hashErr, err)
 	}
 	defer func(data io.ReadCloser) {
 		errClose := data.Close()
 		err = errors.Join(err, errClose)
 	}(data)
 
-	hash, err := helpers.GetSHA256Hash(data)
+	hash, err := checksum.GetSHA256Hash(data)
 	if err != nil {
-		return errors.Join(hashErr, err)
+		return "", errors.Join(hashErr, err)
 	}
-	fmt.Println(hash)
-	return nil
+	return hash, nil
 }
 
 type devFindImagesOptions struct {
-	repoHelmChartPath   string
-	createSetPkgTmpl    map[string]string
-	flavor              string
-	deploySetVariables  map[string]string
-	valuesFiles         []string
-	setValues           map[string]string
-	kubeVersionOverride string
-	why                 string
-	skipCosign          bool
-	registryURL         string
-	update              bool
+	*architectureOptions
+	enableKustomizePlugins bool
+	repoHelmChartPath      string
+	createSetPkgTmpl       map[string]string
+	flavor                 string
+	deploySetVariables     map[string]string
+	valuesFiles            []string
+	setValues              map[string]string
+	kubeVersionOverride    string
+	why                    string
+	skipCosign             bool
+	registryURL            string
+	update                 bool
 }
 
-func newDevFindImagesCommand(v *viper.Viper) *cobra.Command {
-	o := &devFindImagesOptions{}
+func newDevFindImagesCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
+	o := &devFindImagesOptions{architectureOptions: architecture}
 
 	cmd := &cobra.Command{
-		Use:     "find-images [ DIRECTORY ]",
+		Use:     "find-images [ PATH ]",
 		Aliases: []string{"f"},
 		Args:    cobra.MaximumNArgs(1),
 		Short:   lang.CmdDevFindImagesShort,
@@ -692,21 +857,8 @@ func newDevFindImagesCommand(v *viper.Viper) *cobra.Command {
 	}
 
 	cmd.Flags().StringVarP(&o.repoHelmChartPath, "repo-chart-path", "p", "", lang.CmdDevFlagRepoChartPath)
-	// use the package create config for this and reset it here to avoid overwriting the config.CreateOptions.SetVariables
-	cmd.Flags().StringToStringVar(&o.createSetPkgTmpl, "set", v.GetStringMapString(VPkgCreateSet), lang.CmdDevFlagSetPkgTmpl)
-
-	err := cmd.Flags().MarkDeprecated("set", "this field is replaced by create-set")
-	if err != nil {
-		logger.Default().Debug("unable to mark dev-find-images flag as set", "error", err)
-	}
-	err = cmd.Flags().MarkHidden("set")
-	if err != nil {
-		logger.Default().Debug("unable to mark dev-find-images flag as hidden", "error", err)
-	}
 	cmd.Flags().StringVarP(&o.flavor, "flavor", "f", v.GetString(VPkgCreateFlavor), lang.CmdPackageCreateFlagFlavor)
 	cmd.Flags().StringToStringVar(&o.createSetPkgTmpl, "create-set", v.GetStringMapString(VPkgCreateSet), lang.CmdDevFlagSetPkgTmpl)
-	cmd.Flags().StringToStringVar(&o.deploySetVariables, "deploy-set", v.GetStringMapString(VPkgDeploySet), "Alias for --deploy-set-variables")
-	_ = cmd.Flags().MarkDeprecated("deploy-set", "Use --deploy-set-variables instead")
 	cmd.Flags().StringToStringVar(&o.deploySetVariables, "deploy-set-variables", v.GetStringMapString(VPkgDeploySet), lang.CmdPackageDeployFlagSetVariables)
 	cmd.Flags().StringSliceVar(&o.valuesFiles, "values", []string{}, lang.CmdPackageDeployFlagValuesFiles)
 	cmd.Flags().StringToStringVar(&o.setValues, "set-values", v.GetStringMapString(VPkgDeploySetValues), lang.CmdPackageDeployFlagSetValues)
@@ -721,12 +873,17 @@ func newDevFindImagesCommand(v *viper.Viper) *cobra.Command {
 
 	cmd.Flags().StringVar(&o.registryURL, "registry-url", defaultRegistry, lang.CmdDevFlagRegistry)
 
+	cmd.Flags().BoolVar(&o.enableKustomizePlugins, "enable-kustomize-plugins", false, lang.CmdDevFlagEnableKustomizePlugins)
+
 	return cmd
 }
 
 func (o *devFindImagesOptions) run(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	basePath := setBaseDirectory(args)
+	basePath, err := setBaseDirectory(args)
+	if err != nil {
+		return err
+	}
 
 	v := getViper()
 
@@ -734,43 +891,44 @@ func (o *devFindImagesOptions) run(cmd *cobra.Command, args []string) error {
 		v.GetStringMapString(VPkgCreateSet), o.createSetPkgTmpl, strings.ToUpper)
 	o.deploySetVariables = helpers.TransformAndMergeMap(
 		v.GetStringMapString(VPkgDeploySet), o.deploySetVariables, strings.ToUpper)
-	o.setValues = helpers.TransformAndMergeMap(
-		v.GetStringMapString(VPkgDeploySetValues), o.setValues, func(s string) string { return s })
 
 	cachePath, err := getCachePath(ctx)
 	if err != nil {
 		return err
 	}
 
+	o.setValues = mergeMap(v.GetStringMapString(VPkgDeploySetValues), o.setValues)
 	values, err := parseValues(ctx, o.valuesFiles, o.setValues)
 	if err != nil {
 		return err
 	}
 
 	findImagesOptions := packager.FindImagesOptions{
-		RepoHelmChartPath:   o.repoHelmChartPath,
-		RegistryURL:         o.registryURL,
-		KubeVersionOverride: o.kubeVersionOverride,
-		CreateSetVariables:  o.createSetPkgTmpl,
-		DeploySetVariables:  o.deploySetVariables,
-		Values:              values,
-		Flavor:              o.flavor,
-		Why:                 o.why,
-		SkipCosign:          o.skipCosign,
-		CachePath:           cachePath,
-		IsInteractive:       true,
-		RemoteOptions:       defaultRemoteOptions(),
-	}
-	imagesScans, err := packager.FindImages(ctx, basePath, findImagesOptions)
-	var lintErr *lint.LintError
-	if errors.As(err, &lintErr) {
-		PrintFindings(ctx, lintErr)
-	}
-	if err != nil {
-		return fmt.Errorf("unable to find images: %w", err)
+		Architecture:           o.selectedArchitecture(),
+		EnableKustomizePlugins: o.enableKustomizePlugins,
+		RepoHelmChartPath:      o.repoHelmChartPath,
+		RegistryURL:            o.registryURL,
+		KubeVersionOverride:    o.kubeVersionOverride,
+		CreateSetVariables:     o.createSetPkgTmpl,
+		DeploySetVariables:     o.deploySetVariables,
+		Values:                 values,
+		Flavor:                 o.flavor,
+		Why:                    o.why,
+		SkipCosign:             o.skipCosign,
+		CachePath:              cachePath,
+		IsInteractive:          true,
+		RemoteOptions:          defaultRemoteOptions(),
 	}
 
 	if o.why != "" {
+		imagesScans, err := packager.FindImages(ctx, basePath, findImagesOptions)
+		var lintErr *lint.LintError
+		if errors.As(err, &lintErr) {
+			PrintFindings(ctx, lintErr)
+		}
+		if err != nil {
+			return fmt.Errorf("unable to find images: %w", err)
+		}
 		var foundWhyResource bool
 		for _, scan := range imagesScans {
 			for _, whyResource := range scan.WhyResources {
@@ -785,38 +943,106 @@ func (o *devFindImagesOptions) run(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
+	definitionImageResults, err := packager.FindDefinitionImages(ctx, basePath, findImagesOptions)
+	var lintErr *lint.LintError
+	if errors.As(err, &lintErr) {
+		PrintFindings(ctx, lintErr)
+	}
+	if err != nil {
+		return fmt.Errorf("unable to filter images included in imageArchives: %w", err)
+	}
+	definitionPath, err := layout.ResolvePackagePath(basePath)
+	if err != nil {
+		return err
+	}
+	definitionBytes, err := os.ReadFile(definitionPath.ManifestFile)
+	if err != nil {
+		return err
+	}
+	definitionHeader, err := load.ParseDefinitionHeader(definitionBytes)
+	if err != nil {
+		return err
+	}
+	isBeta := definitionHeader.APIVersion == v1beta1.APIVersion
+	isComponentConfig := definitionHeader.Kind == string(v1beta1.ZarfComponentConfig)
+
 	componentDefinition := "\ncomponents:\n"
-	for _, finding := range imagesScans {
-		if len(finding.Matches)+len(finding.PotentialMatches)+len(finding.CosignArtifacts) > 0 {
-			componentDefinition += fmt.Sprintf("  - name: %s\n    images:\n", finding.ComponentName)
+	if isComponentConfig {
+		componentDefinition = "\ncomponent:\n"
+	}
+	for _, finding := range definitionImageResults {
+		if !isComponentConfig && len(finding.Matches)+len(finding.ImageArchives) > 0 {
+			componentDefinition += fmt.Sprintf("  - name: %s\n", finding.ComponentName)
 		}
+		indent := "    "
+		imageIndent := "      "
+		if isComponentConfig {
+			indent = "  "
+			imageIndent = "    "
+		}
+
 		if len(finding.Matches) > 0 {
-			for _, image := range finding.Matches {
-				componentDefinition += fmt.Sprintf("      - %s\n", image)
+			componentDefinition += indent + "images:\n"
+		}
+		for _, matchType := range []packager.MatchType{packager.MatchDefinite, packager.MatchPossible, packager.MatchCosign} {
+			commentPrinted := false
+			for _, match := range finding.Matches {
+				if match.MatchType != matchType {
+					continue
+				}
+				if !commentPrinted {
+					switch matchType {
+					case packager.MatchPossible:
+						componentDefinition += indent + fmt.Sprintf("# Possible images - %s\n", finding.ComponentName)
+					case packager.MatchCosign:
+						componentDefinition += indent + fmt.Sprintf("# Cosign artifacts for images - %s\n", finding.ComponentName)
+					}
+					commentPrinted = true
+				}
+				componentDefinition += formatFoundImage(imageIndent, match.Image, isBeta)
 			}
 		}
-		if len(finding.PotentialMatches) > 0 {
-			componentDefinition += fmt.Sprintf("      # Possible images - %s\n", finding.ComponentName)
-			for _, image := range finding.PotentialMatches {
-				componentDefinition += fmt.Sprintf("      - %s\n", image)
-			}
+		if len(finding.ImageArchives) > 0 {
+			componentDefinition += indent + fmt.Sprintf("# Archive images - %s\n", finding.ComponentName)
+			componentDefinition += indent + "imageArchives:\n"
 		}
-		if len(finding.CosignArtifacts) > 0 {
-			componentDefinition += fmt.Sprintf("      # Cosign artifacts for images - %s\n", finding.ComponentName)
-			for _, cosignArtifact := range finding.CosignArtifacts {
-				componentDefinition += fmt.Sprintf("      - %s\n", cosignArtifact)
+		for _, archive := range finding.ImageArchives {
+			componentDefinition += imageIndent + fmt.Sprintf("- path: %s\n", archive.Path)
+			if len(archive.Images) > 0 {
+				componentDefinition += imageIndent + "  images:\n"
+				for _, image := range archive.Images {
+					componentDefinition += formatFoundImage(imageIndent+"    ", api.Image{Name: image.Name, ID: image.ID}, isBeta)
+				}
+				continue
 			}
+			componentDefinition += imageIndent + "  images: []\n"
 		}
 	}
+
 	fmt.Println(componentDefinition)
 
 	if o.update {
-		if err := packager.UpdateImages(ctx, basePath, imagesScans); err != nil {
+		if err := packager.UpdateImages(ctx, basePath, definitionImageResults); err != nil {
 			return fmt.Errorf("unable to create update: %w", err)
 		}
 	}
 
 	return nil
+}
+
+func formatFoundImage(indent string, image api.Image, beta bool) string {
+	if !beta {
+		return fmt.Sprintf("%s- %s\n", indent, image.Name)
+	}
+
+	formatted := fmt.Sprintf("%s- name: %s\n", indent, image.Name)
+	if image.ID != "" {
+		formatted += fmt.Sprintf("%s  id: %q\n", indent, image.ID)
+	}
+	if image.Source != "" {
+		formatted += fmt.Sprintf("%s  source: %s\n", indent, image.Source)
+	}
+	return formatted
 }
 
 type devGenerateConfigOptions struct{}
@@ -843,9 +1069,10 @@ func (o *devGenerateConfigOptions) run(_ *cobra.Command, args []string) error {
 		fileName = args[0]
 	}
 
+	if err := validateConfigFormat(strings.TrimPrefix(filepath.Ext(fileName), ".")); err != nil {
+		return err
+	}
 	v := getViper()
-	// TODO once other formats are fully deprecated move this to the global viper config
-	viper.SupportedExts = []string{"toml", "yaml", "yml"}
 	if err := v.SafeWriteConfigAs(fileName); err != nil {
 		return fmt.Errorf("unable to write the config file %s, make sure the file doesn't already exist: %w", fileName, err)
 	}
@@ -853,15 +1080,16 @@ func (o *devGenerateConfigOptions) run(_ *cobra.Command, args []string) error {
 }
 
 type devLintOptions struct {
+	*architectureOptions
 	setPkgTmpl map[string]string
 	flavor     string
 }
 
-func newDevLintCommand(v *viper.Viper) *cobra.Command {
-	o := &devLintOptions{}
+func newDevLintCommand(v *viper.Viper, architecture *architectureOptions) *cobra.Command {
+	o := &devLintOptions{architectureOptions: architecture}
 
 	cmd := &cobra.Command{
-		Use:     "lint [ DIRECTORY ]",
+		Use:     "lint [ PATH ]",
 		Args:    cobra.MaximumNArgs(1),
 		Aliases: []string{"l"},
 		Short:   lang.CmdDevLintShort,
@@ -877,7 +1105,10 @@ func newDevLintCommand(v *viper.Viper) *cobra.Command {
 
 func (o *devLintOptions) run(cmd *cobra.Command, args []string) error {
 	ctx := cmd.Context()
-	basePath := setBaseDirectory(args)
+	basePath, err := setBaseDirectory(args)
+	if err != nil {
+		return err
+	}
 	v := getViper()
 	o.setPkgTmpl = helpers.TransformAndMergeMap(
 		v.GetStringMapString(VPkgCreateSet), o.setPkgTmpl, strings.ToUpper)
@@ -886,6 +1117,7 @@ func (o *devLintOptions) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	err = packager.Lint(ctx, basePath, packager.LintOptions{
+		Architecture:  o.selectedArchitecture(),
 		Flavor:        o.flavor,
 		SetVariables:  o.setPkgTmpl,
 		CachePath:     cachePath,

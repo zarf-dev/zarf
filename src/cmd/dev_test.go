@@ -5,23 +5,70 @@
 package cmd
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/pkg/feature"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 )
 
+func TestParseValuesCoercesSetValues(t *testing.T) {
+	t.Parallel()
+	vals, err := parseValues(context.Background(), nil, map[string]string{
+		"myBooleanVar":   "true",
+		"app.replicas":   "3",
+		"site.name":      "my-site",
+		"app.version":    "1.0.0",
+		"nested.enabled": "false",
+	})
+	require.NoError(t, err)
+	app, ok := vals["app"].(map[string]any)
+	require.True(t, ok)
+	site, ok := vals["site"].(map[string]any)
+	require.True(t, ok)
+	nested, ok := vals["nested"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, true, vals["myBooleanVar"])
+	require.Equal(t, int64(3), app["replicas"])
+	require.Equal(t, "my-site", site["name"])
+	require.Equal(t, "1.0.0", app["version"])
+	require.Equal(t, false, nested["enabled"])
+}
+
+func TestParseValuesMergesConfigBaseWithCLI(t *testing.T) {
+	t.Parallel()
+	v := viper.New()
+	v.Set(VPkgRemoveSetValues, map[string]string{"app.name": "fromConfig", "app.replicas": "1"})
+
+	// Mirror the merge every set-values command performs: config set_values are the base,
+	// CLI --set-values are applied after so they win per-key.
+	cliSetValues := map[string]string{"app.replicas": "5", "app.tag": "latest"}
+	setValues := mergeMap(v.GetStringMapString(VPkgRemoveSetValues), cliSetValues)
+
+	vals, err := parseValues(context.Background(), nil, setValues)
+	require.NoError(t, err)
+	app, ok := vals["app"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "fromConfig", app["name"], "config-only key must survive when CLI values are provided")
+	require.Equal(t, int64(5), app["replicas"], "CLI value must override config base per key")
+	require.Equal(t, "latest", app["tag"], "CLI-only key must be applied")
+}
+
 func TestDevInspectManifests(t *testing.T) {
 	t.Parallel()
 
-	// Enable values feature for tests
-	err := feature.Set([]feature.Feature{{Name: feature.Values, Enabled: true}})
-	require.NoError(t, err)
+	// Enable values feature for tests (ignore error if already set by a sibling test)
+	_ = feature.Set([]feature.Feature{{Name: feature.Values, Enabled: true}}) //nolint:errcheck
 
 	tests := []struct {
 		name               string
@@ -171,12 +218,28 @@ func TestDevInspectValuesFiles(t *testing.T) {
 			packageName:    "chart",
 			definitionDir:  filepath.Join("testdata", "inspect-values-files", "chart"),
 			expectedOutput: filepath.Join("testdata", "inspect-values-files", "chart", "expected.yaml"),
-			components:     "demo-helm-charts,different-values-set",
 			setVariables: map[string]string{
 				"REPLICAS":    "2",
 				"DESCRIPTION": ".chart.variables takes priority",
 				"PORT":        "8080",
 			},
+		},
+		{
+			name:           "chart inspect with one component",
+			definitionDir:  filepath.Join("testdata", "inspect-values-files", "chart"),
+			expectedOutput: filepath.Join("testdata", "inspect-values-files", "chart", "expected-httpd-component.yaml"),
+			components:     "httpd-local",
+			setVariables: map[string]string{
+				"REPLICAS":    "2",
+				"DESCRIPTION": ".chart.variables takes priority",
+				"PORT":        "8080",
+			},
+		},
+		{
+			name:          "unknown component",
+			definitionDir: filepath.Join("testdata", "inspect-values-files", "chart"),
+			components:    "does-not-exist",
+			expectedErr:   "no components matched",
 		},
 		{
 			name:          "manifest inspect -> fail with no values-files",
@@ -212,6 +275,7 @@ func TestDevInspectValuesFiles(t *testing.T) {
 				deploySetVariables: tc.setVariables,
 				valuesFiles:        tc.valuesFiles,
 				setValues:          tc.setValues,
+				components:         tc.components,
 			}
 			err := opts.run(context.Background(), []string{tc.definitionDir})
 			if tc.expectedErr != "" {
@@ -231,4 +295,89 @@ func TestDevInspectValuesFiles(t *testing.T) {
 			require.Equal(t, expectedYAMLs, actualYAMLs)
 		})
 	}
+}
+
+func TestDevSha256Sum(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name        string
+		sourceURL   string
+		extractPath string
+		sha256sum   string
+		expectedErr string
+	}{
+		{
+			name:      "dev sha of tar ball",
+			sourceURL: filepath.Join("..", "pkg", "packager", "assemble", "testdata", "zarf-package", "archive.tar"),
+			sha256sum: "69b50ad92da0d32398fe1e5950ab28991c2220603daa2bce1a470e9afde95687",
+		},
+		{
+			name:        "dev sha of tar ball with extract path",
+			sourceURL:   filepath.Join("..", "pkg", "packager", "assemble", "testdata", "zarf-package", "archive.tar"),
+			sha256sum:   "84ff92691f909a05b224e1c56abb4864f01b4f8e3c854e4bb4c7baf1d3f6d652",
+			extractPath: "archive-data.txt",
+		},
+		{
+			name:        "dev sha file does not exist",
+			sourceURL:   filepath.Join("..", "pkg", "packager", "assemble", "testdata", "zarf-package", "archive.tar.zstd"),
+			expectedErr: "unable to compute the SHA256SUM hash",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := devSha256SumOptions{
+				extractPath: tc.extractPath,
+			}
+			out, err := opts.compute(context.Background(), tc.sourceURL)
+			if tc.expectedErr != "" {
+				require.ErrorContains(t, err, tc.expectedErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.sha256sum, out)
+		})
+	}
+}
+
+// TestDevSha256SumRemoteExtractPathDoesNotCollideWithDownload is a
+// regression test: the download tmp dir and the extract-path tmp dir used to
+// be the same directory, so a remote source whose basename matched
+// extract-path would have the downloaded archive overwritten by its own
+// extracted content mid-read. The archive entry here is named the same as
+// the URL it's served from, reproducing that exact collision; it must now
+// succeed since the two tmp dirs are separate. The archive is built at test
+// time (not committed) to keep no binary fixtures in the repo.
+func TestDevSha256SumRemoteExtractPathDoesNotCollideWithDownload(t *testing.T) {
+	t.Parallel()
+
+	const (
+		entryName = "same.tar"
+		payload   = "regression test payload"
+	)
+
+	archivePath := filepath.Join(t.TempDir(), "outer.tar")
+	outer, err := os.Create(archivePath)
+	require.NoError(t, err)
+	tw := tar.NewWriter(outer)
+	require.NoError(t, tw.WriteHeader(&tar.Header{Name: entryName, Size: int64(len(payload)), Mode: 0o644}))
+	_, err = tw.Write([]byte(payload))
+	require.NoError(t, err)
+	require.NoError(t, tw.Close())
+	require.NoError(t, outer.Close())
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, archivePath)
+	}))
+	t.Cleanup(srv.Close)
+
+	opts := devSha256SumOptions{extractPath: entryName}
+	out, err := opts.compute(context.Background(), srv.URL+"/"+entryName)
+	require.NoError(t, err)
+
+	sum := sha256.Sum256([]byte(payload))
+	require.Equal(t, hex.EncodeToString(sum[:]), out)
 }

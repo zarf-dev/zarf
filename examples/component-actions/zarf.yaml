@@ -1,15 +1,17 @@
+apiVersion: zarf.dev/v1beta1
 kind: ZarfPackageConfig
 metadata:
   name: component-actions
   description: Component actions examples
 
-variables:
-  - name: DOG_SOUND
-    default: ruff
+values:
+  files:
+    - values.yaml
 
 # See the example README.md in this folder or /adrs/0010-scripts-actions.md for more info.
 components:
   - name: on-create
+    optional: true
     actions:
       # runs during "zarf package create"
       onCreate:
@@ -17,9 +19,9 @@ components:
         defaults:
           dir: ""
           env: []
-          maxRetries: 0
+          retries: 0
           maxTotalSeconds: 300
-          mute: false
+          silent: false
           shell:
             darwin: sh
             linux: sh
@@ -35,17 +37,17 @@ components:
             # env sets environment variables for this action only
             env:
               - thing=stuff
-            # maxRetries is the number of times to retry the action if it fails
-            maxRetries: 0
+            # retries is the number of times to retry the action if it fails
+            retries: 0
             # maxTotalSeconds is the maximum amount of times the action can run before it is killed, over all retries
             maxTotalSeconds: 30
-            # mute determine if actions output should be printed to the console
-            mute: false
+            # silent determine if actions output should be printed to the console
+            silent: false
             # shell sets the preferred shell across operating systems, in this case "pwsh" instead of "powershell" on Windows
             shell:
               windows: pwsh
         # runs after the component is created
-        after:
+        onSuccess:
           # actions in a list run in order
           - cmd: touch test-create-after.txt
           - cmd: sleep 0.5
@@ -63,6 +65,7 @@ components:
               sleep 0.5
 
   - name: on-deploy-and-remove
+    optional: true
     actions:
       # runs during "zarf package deploy"
       onDeploy:
@@ -70,7 +73,7 @@ components:
         before:
           - cmd: touch test-deploy-before.txt
         # runs after the component is deployed
-        after:
+        onSuccess:
           - cmd: touch test-deploy-after.txt
       # runs during "zarf package remove"
       onRemove:
@@ -78,67 +81,72 @@ components:
         before:
           - cmd: rm test-deploy-before.txt
         # runs after everything else from the component is removed
-        after:
+        onSuccess:
           - cmd: rm test-deploy-after.txt
 
-  - name: on-deploy-with-variable
+  - name: on-deploy-with-value
+    optional: true
     actions:
       # runs during "zarf package deploy"
       onDeploy:
         # runs before the component is deployed
         before:
-          - cmd: echo "the dog says ${ZARF_VAR_DOG_SOUND}"
+          - cmd: echo "the dog says {{ .Values.sounds.dog }}"
+            enableTemplating: true
 
-  - name: on-deploy-with-dynamic-variable
+  - name: on-deploy-with-dynamic-value
+    optional: true
     actions:
       # runs during "zarf package deploy"
       onDeploy:
         # runs before the component is deployed
         before:
-          # setVariables can be used to set a variable for use in other actions or components
+          # setValues can be used to set a value for use in other actions or components
           - cmd: echo "meow"
-            # the name of the variable to set with the output of the action (only useable onDeploy)
-            setVariables:
-              - name: CAT_SOUND
-          # this action will have access to the variable set in the previous action
-          - cmd: echo "the cat says ${ZARF_VAR_CAT_SOUND}"
+            # the key to set with the output of the action (only useable onDeploy and onRemove)
+            setValues:
+              - key: .sounds.cat
+          # this action will have access to the value set in the previous action
+          - cmd: echo "the cat says {{ .Values.sounds.cat }}"
+            enableTemplating: true
 
-  - name: on-deploy-with-multiple-variables
+  - name: on-deploy-with-multiple-values
+    optional: true
     actions:
       # runs during "zarf package deploy"
       onDeploy:
         # runs before the component is deployed
         before:
-          # setting this variable will allow it to be used in other actions with additional variables
+          # setting this value will allow it to be used in other actions with additional values
           # set in other actions or components
           - cmd: echo "hiss"
-            # setVariables defines a list of variables to set from the `cmd` standard out.
-            setVariables:
-              - name: SNAKE_SOUND
-                # marks this variable as sensitive to prevent it from being output in the Zarf log
-                sensitive: true
-                # autoIndent tells Zarf to maintain spacing for any newlines when templating into a yaml file
-                autoIndent: true
+            # setValues defines a list of values to set from the `cmd` standard out.
+            setValues:
+              - key: .sounds.snake
         # onSuccess will only run if steps in this component are successful
         onSuccess:
-          # this action will print the CAT_SOUND variable that was set in a previous component
-          - cmd: echo "the cat says ${ZARF_VAR_CAT_SOUND}"
-          # this action will print the DOG_SOUND variable set at the top of the zarf.yaml file
-          - cmd: echo "the dog says ${ZARF_VAR_DOG_SOUND}"
-          # this action will print the SNAKE_SOUND variable set within this component
-          # > NOTE: when including a variable in a command output this will be written to the log regardless of the sensitive setting
-          # - use `mute` if you want to silence the command output for sensitive variables
-          - cmd: echo "the snake says ${ZARF_VAR_SNAKE_SOUND}"
+          # this action will print the cat sound value that was set in a previous component
+          - cmd: echo "the cat says {{ .Values.sounds.cat }}"
+            enableTemplating: true
+          # this action will print the dog sound value set in values.yaml
+          - cmd: echo "the dog says {{ .Values.sounds.dog }}"
+            enableTemplating: true
+          # this action will print the snake sound value set within this component
+          - cmd: echo "the snake says {{ .Values.sounds.snake }}"
+            enableTemplating: true
 
-  - name: on-deploy-with-template-use-of-variable
+  - name: on-deploy-with-template-use-of-value
+    optional: true
     files:
       # this file will be copied to the target location and the cat, dog, and snake sounds will be replaced with their values
-      # requires the on-deploy-with-dynamic-variable and on-deploy-with-multiple-variables components
+      # requires the on-deploy-with-dynamic-value and on-deploy-with-multiple-values components
       - source: test.txt
-        target: test-templated.txt
-        shasum: 3c0404e0c767ace905c361fadded6c4b91fdb88aa07d5c42d2a220a87564836d
+        destination: test-templated.txt
+        checksum: sha256:d84fa3f5071b5cee0ffb09989c95b0078f4265ed485b314492a19bab2e3f69f3
+        enableTemplating: true
 
   - name: on-deploy-with-timeout
+    optional: true
     description: This component will fail after 1 second
     actions:
       # runs during "zarf package deploy"
@@ -154,6 +162,7 @@ components:
           - cmd: echo "😭😭😭 this action failed because it took too long to run 😭😭😭"
 
   - name: on-remove
+    optional: true
     # A manifest that we expect to be removed by Zarf
     manifests:
       - name: test-configmap
@@ -165,24 +174,28 @@ components:
         before:
           # because this runs before the manifest is removed this should return our manifest
           - cmd: ./zarf tools kubectl get configmap -n zarf remove-test-configmap || echo "Not Found"
-        after:
+        onSuccess:
           # because this runs after the manifest is removed this should no longer be found
           - cmd: ./zarf tools kubectl get configmap -n zarf remove-test-configmap || echo "Not Found"
 
   - name: on-deploy-with-env-var
+    optional: true
+    target:
+      os: linux
     actions:
       onDeploy:
         before:
-          - cmd: touch $ZARF_VAR_TEST_FILENAME
+          - cmd: touch $TEST_FILENAME
             env:
-              # this will set the env var ZARF_VAR_TEST_FILENAME - useful for passing information into scripts
-              - ZARF_VAR_TEST_FILENAME=test-filename-from-env.txt
+              # this will set the env var TEST_FILENAME - useful for passing information into scripts
+              - TEST_FILENAME=test-filename-from-env.txt
 
   - name: on-create-with-network-wait-action
+    optional: true
     description: This component will wait for 15 seconds for a network resource to be available
     actions:
       onCreate:
-        after:
+        onSuccess:
           - description: Github.com to be available
             maxTotalSeconds: 15
             wait:
@@ -193,6 +206,7 @@ components:
                 code: 200
 
   - name: on-deploy-with-wait-action
+    optional: true
     description: This component will wait for 5 seconds for the test-configmap to be exist
     manifests:
       - name: test-configmap
@@ -200,7 +214,7 @@ components:
           - test-configmap.yaml
     actions:
       onDeploy:
-        after:
+        onSuccess:
           - description: The simple-configmap to exist
             maxTotalSeconds: 5
             wait:
@@ -209,26 +223,18 @@ components:
                 kind: configmap
                 name: simple-configmap
                 namespace: zarf
+                condition: exists
 
   - name: on-deploy-immediate-failure
+    optional: true
     description: This component will fail on the first error instead of continuing execution
    # the default for multi-line commands is set -e
     actions:
       onDeploy:
-        after:
+        onSuccess:
           - cmd: |
               bad_cmd
               echo "this text shouldn't be printed"
 
-# YAML keys starting with `x-` are custom keys that are ignored by the Zarf CLI
-# The `x-mdx` key is used to render the markdown content for https://docs.zarf.dev/ref/examples
-x-mdx: |
-  :::caution
-
-  Component Actions have replaced Component Scripts. Zarf will still read `scripts` entries, but will convert them to `actions`. Component Scripts will be removed in a future release. Please update your package configurations to use Component Actions instead.
-
-  :::
-
-  This example demonstrates how to define actions within your package that can run either on `zarf package create`, `zarf package deploy` or `zarf package remove`. These actions will be executed with the context that the Zarf binary is executed with.
-
-  For more details on component actions, see the [component actions](/ref/actions/) documentation.
+attachments:
+  readme: readme.md

@@ -23,6 +23,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/feature"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 )
 
 var (
@@ -70,6 +71,18 @@ func (o *outputFormat) Type() string {
 
 var rootCmd = NewZarfCommand()
 
+// architectureOptions belongs to one command tree and is shared with its operations.
+type architectureOptions struct {
+	architecture string
+}
+
+func (o *architectureOptions) selectedArchitecture() string {
+	if o == nil {
+		return ""
+	}
+	return o.architecture
+}
+
 func preRun(cmd *cobra.Command, _ []string) error {
 	// This ensures the field manager is set to Zarf during any Helm SDK actions
 	kube.ManagedFieldsManager = cluster.FieldManagerName
@@ -96,6 +109,8 @@ func preRun(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 	ctx := logger.WithContext(cmd.Context(), l)
+	// One negotiator per CLI invocation; decisions never expire (TTL 0) since Zarf is a short-lived process
+	ctx = ocischeme.WithNegotiator(ctx, ocischeme.New(ocischeme.Options{}))
 	cmd.SetContext(ctx)
 
 	// Print enabled features once we have a logger available
@@ -176,6 +191,7 @@ func run(cmd *cobra.Command, _ []string) {
 
 // NewZarfCommand creates the `zarf` command and its nested children.
 func NewZarfCommand() *cobra.Command {
+	architecture := &architectureOptions{}
 	rootCmd := &cobra.Command{
 		Use:          "zarf COMMAND",
 		Short:        lang.RootCmdShort,
@@ -193,45 +209,60 @@ func NewZarfCommand() *cobra.Command {
 	// to ensure the config defaulting doesn't kick in, and inject values
 	// into zart tools update-creds command
 	// see https://github.com/zarf-dev/zarf/pull/3340#discussion_r1889221826
-	rootCmd.AddCommand(newToolsCommand())
+	rootCmd.AddCommand(newToolsCommand(architecture))
 
 	// TODO(soltysh): consider adding command groups
 	rootCmd.AddCommand(newConnectCommand())
 	rootCmd.AddCommand(sayCommand())
 	rootCmd.AddCommand(newDestroyCommand())
-	rootCmd.AddCommand(newDevCommand())
-	rootCmd.AddCommand(newInitCommand())
+	rootCmd.AddCommand(newDevCommand(architecture))
+	rootCmd.AddCommand(newInitCommand(architecture))
 	rootCmd.AddCommand(newInternalCommand(rootCmd))
-	rootCmd.AddCommand(newPackageCommand())
+	rootCmd.AddCommand(newComponentCommand())
+	rootCmd.AddCommand(newPackageCommand(architecture))
 
 	rootCmd.AddCommand(newVersionCommand())
 
 	// Setup flags - skip for vendor-only commands
 	if !checkVendorOnlyFromArgs() {
-		setupRootFlags(rootCmd)
+		setupRootFlags(rootCmd, architecture)
 	}
+
+	setupGroupedFlagUsage(rootCmd)
 
 	return rootCmd
 }
 
 // setupRootFlags sets up the persistent flags for the root command
-func setupRootFlags(rootCmd *cobra.Command) {
-	var showNoProgressDeprecation bool
+func setupRootFlags(rootCmd *cobra.Command, architecture *architectureOptions) {
 	vpr := getViper()
 
 	// Features
-	rootCmd.PersistentFlags().StringToStringVar(&features, "features", vpr.GetStringMapString(VFeatures), "[ALPHA] Provide a comma-separated list of feature names to bools to enable or disable. Ex. --features \"foo=true,bar=false,baz=true\"")
+	rootCmd.PersistentFlags().StringToStringVar(&features, "features", vpr.GetStringMapString(VFeatures), "Provide a comma-separated list of feature names to bools to enable or disable. Ex. --features \"foo=true,bar=false,baz=true\"")
+
+	// A vendored tool defines its own flags, and pflag panics when a shorthand is redefined.
+	// That happens whenever root flags are registered alongside one, i.e. when they are given
+	// before the subcommand: `zarf --log-level info tools helm list`.
+	logShorthand, archShorthand := "l", "a"
+	if vendorCmdInArgs(os.Args) {
+		logShorthand, archShorthand = "", ""
+	}
 
 	// Logs
-	rootCmd.PersistentFlags().StringVarP(&LogLevelCLI, "log-level", "l", vpr.GetString(VLogLevel), lang.RootCmdFlagLogLevel)
+	rootCmd.PersistentFlags().StringVarP(&LogLevelCLI, "log-level", logShorthand, vpr.GetString(VLogLevel), lang.RootCmdFlagLogLevel)
 	rootCmd.PersistentFlags().StringVar(&LogFormat, "log-format", vpr.GetString(VLogFormat), "Select a logging format. Defaults to 'console'. Valid options are: 'console', 'json', 'dev'.")
 	rootCmd.PersistentFlags().BoolVar(&IsColorDisabled, "no-color", vpr.GetBool(VNoColor), "Disable terminal color codes in logging and stdout prints.")
-	rootCmd.PersistentFlags().BoolVar(&showNoProgressDeprecation, "no-progress", v.GetBool("no_progress"), "Disable fancy UI progress bars, spinners, logos, etc")
-	_ = rootCmd.PersistentFlags().MarkDeprecated("no-progress", "Progress bars and spinners were removed with --log-format=legacy, this flag will be removed in a future version of Zarf.")
 
 	// Core functionality
-	rootCmd.PersistentFlags().StringVarP(&config.CLIArch, "architecture", "a", vpr.GetString(VArchitecture), lang.RootCmdFlagArch)
-	rootCmd.PersistentFlags().StringVar(&config.CommonOptions.CachePath, "zarf-cache", vpr.GetString(VZarfCache), lang.RootCmdFlagCachePath)
+	rootCmd.PersistentFlags().StringVarP(&architecture.architecture, "architecture", archShorthand, vpr.GetString(VArchitecture), lang.RootCmdFlagArch)
+	cachePath = vpr.GetString(VCache)
+	if cachePath == "" {
+		cachePath = vpr.GetString(VZarfCache)
+	}
+	if cachePath == "" {
+		cachePath = config.ZarfDefaultCachePath
+	}
+	rootCmd.PersistentFlags().StringVar(&cachePath, "cache", cachePath, lang.RootCmdFlagCachePath)
 	rootCmd.PersistentFlags().StringVar(&config.CommonOptions.TempDirectory, "tmpdir", vpr.GetString(VTmpDir), lang.RootCmdFlagTempDir)
 
 	// Security
@@ -249,7 +280,7 @@ func Execute(ctx context.Context) error {
 	// Check if we need to use the default err printer
 	defaultPrintCmds := []string{"helm", "yq", "kubectl"}
 	comps := strings.Split(cmd.CommandPath(), " ")
-	if len(comps) > 1 && comps[1] == "tools" && slices.Contains(defaultPrintCmds, comps[2]) {
+	if len(comps) > 2 && comps[1] == "tools" && slices.Contains(defaultPrintCmds, comps[2]) {
 		cmd.PrintErrln(cmd.ErrPrefix(), err.Error())
 		os.Exit(1)
 	}

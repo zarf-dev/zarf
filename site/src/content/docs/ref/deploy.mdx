@@ -90,7 +90,7 @@ Zarf provides a few options that can provide control over how a deployment of a 
 
 Zarf normally expects to operate against a Kubernetes cluster that has been [Zarf initialized](/tutorials/1-initializing-a-k8s-cluster/), but there are additional modes that can be configured by package creators including:
 
-- **YOLO Mode** - Yaml-OnLy Online mode allows for a faster deployment without requiring the `zarf init` command to be run beforehand. It can be useful for testing or for environments that manage their own registries and Git servers completely outside of Zarf.  Given this mode does not use the [Zarf Agent](/faq#what-is-the-zarf-agent) any resources specified will need to be manually modified for the environment.
+- **Connected Mode** - Deploying with the `--connected` flag skips the publishing of Git repositories and container images. Deploying directly from an OCI source also skips pulling the package's container images. Connected mode does not require `zarf init` to be run; resources will be labeled with `zarf.dev/agent: ignore` to prevent mutations when the cluster is initialized.
 
 - **Cluster-less** - Zarf normally interacts with clusters and kubernetes resources, but it is possible to have Zarf perform actions before a cluster exists (including [deploying the cluster itself](/tutorials/4-creating-a-k8s-cluster-with-zarf)).  These packages generally have more dependencies on the host or environment that they run within.
 
@@ -160,3 +160,18 @@ If attempts to upgrade a chart fail, Zarf tries to roll the chart back to its la
 
   - Any resources created during the failed upgrade attempt are deleted (`helm rollback --cleanup-on-fail`)
   - Resource updates are forced through delete and recreate if needed (`helm rollback --force`)
+
+## Deploying with Architecture Emulation
+
+By default, Zarf rejects single-architecture image packages when no cluster node reports the package architecture. For development and testing, use `--skip-architecture-check` to allow an application package to deploy to nodes configured to emulate that architecture.
+
+```shell
+zarf package deploy zarf-package-my-app-amd64-1.0.0.tar.zst \
+  --skip-architecture-check --confirm
+```
+
+When deploying from an OCI source, `--architecture` selects the package architecture. Local archives use the architecture recorded in the package. `--architecture` does not override cluster compatibility checks. `--skip-architecture-check` permits a mismatch and logs a warning. Configure emulation on the target nodes first. For example, OrbStack on Apple Silicon can use Rosetta to run amd64 containers while cluster services remain native arm64.
+
+For creating and deploying a package in one step, use [`zarf dev deploy --connected=false`](/ref/dev/#zarf-dev-deploy) with `--skip-architecture-check`.
+
+This option is not recommended for production and is not supported for init packages. Automatic injector selection during node-port bootstrap independently requires a node with the package architecture. Initialize the cluster with its native architecture. Workload node selectors and affinity still apply; an amd64 node selector will not match an arm64 node merely because emulation is enabled.

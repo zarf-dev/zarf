@@ -5,6 +5,7 @@
 package cluster
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -81,7 +82,7 @@ func (c *Cluster) GenerateRegistryPullCreds(ctx context.Context, namespace, name
 			return nil, err
 		}
 		// Build zarf-docker-registry service address and internal dns string
-		svc, port, err := serviceInfoFromNodePortURL(serviceList.Items, registryInfo.Address)
+		svc, port, err := ServiceInfoFromNodePortURL(serviceList.Items, registryInfo.Address)
 		if err == nil {
 			addRegistryAuthEntries(dockerConfigJSON.Auths, &svc, int32(port), authEncodedValue)
 		}
@@ -141,6 +142,11 @@ func (c *Cluster) UpdateZarfManagedImageSecrets(ctx context.Context, s *state.St
 		newRegistrySecret, err := c.GenerateRegistryPullCreds(ctx, namespace.Name, config.ZarfImagePullSecretName, s.RegistryInfo)
 		if err != nil {
 			return err
+		}
+		// Avoid writes when the credentials already match the target registry state.
+		if currentRegistrySecret.Type == corev1.SecretTypeDockerConfigJson &&
+			bytes.Equal(currentRegistrySecret.Data[".dockerconfigjson"], newRegistrySecret.Data[".dockerconfigjson"]) {
+			continue
 		}
 		l.Info("applying Zarf managed registry secret for namespace", "name", namespace.Name)
 		_, err = c.Clientset.CoreV1().Secrets(*newRegistrySecret.Namespace).Apply(ctx, newRegistrySecret, metav1.ApplyOptions{Force: true, FieldManager: FieldManagerName})
@@ -250,7 +256,7 @@ func (c *Cluster) GetServiceInfoFromRegistryAddress(ctx context.Context, registr
 	}
 
 	// If this is an internal service then we need to look it up and
-	svc, port, err := serviceInfoFromNodePortURL(serviceList.Items, registryInfo.Address)
+	svc, port, err := ServiceInfoFromNodePortURL(serviceList.Items, registryInfo.Address)
 	if err != nil {
 		logger.From(ctx).Debug("registry appears to not be a nodeport service, using original address", "address", registryInfo.Address)
 		return registryInfo.Address, "", nil

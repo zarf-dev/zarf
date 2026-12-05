@@ -1,78 +1,51 @@
+apiVersion: zarf.dev/v1beta1
 kind: ZarfPackageConfig
 metadata:
   name: package-flavors
-  description: Simple example to show how to use the `only.flavor` key to build package variants.
+  description: Simple example to show how to use the `selector.flavor` key to build package variants.
   version: 1.0.0
 
 components:
   - name: image
-    required: true
     description: "Sets the Enterprise Linux flavor to Rocky Linux"
-    only:
+    selector:
       flavor: rocky-road
     images:
-      - rockylinux:9-minimal
-    actions:
-      onDeploy:
-        before:
-          - cmd: echo "rockylinux:9-minimal"
-            setVariables:
-              - name: IMAGE
+      - name: rockylinux:9-minimal
+        id: enterprise-linux
 
   - name: image
-    required: true
     description: "Sets the Enterprise Linux flavor to Oracle Linux"
-    only:
+    selector:
       flavor: oracle-cookie-crunch
     images:
-      - oraclelinux:9-slim
-    actions:
-      onDeploy:
-        before:
-          - cmd: echo "oraclelinux:9-slim"
-            setVariables:
-              - name: IMAGE
+      - name: oraclelinux:9-slim
+        id: enterprise-linux
 
   - name: image
-    required: true
     description: "Sets the Enterprise Linux flavor to Alma Linux"
-    only:
+    selector:
       flavor: vanilla-alma-nd
     images:
-      - almalinux:9-minimal
-    actions:
-      onDeploy:
-        before:
-          - cmd: echo "almalinux:9-minimal"
-            setVariables:
-              - name: IMAGE
+      - name: almalinux:9-minimal
+        id: enterprise-linux
 
   - name: image
-    required: true
     description: "Sets the Enterprise Linux flavor to OpenSUSE"
-    only:
+    selector:
       flavor: strawberry-suse
     images:
-      - opensuse/leap:15
-    actions:
-      onDeploy:
-        before:
-          - cmd: echo "opensuse/leap:15"
-            setVariables:
-              - name: IMAGE
+      - name: opensuse/leap:15
+        id: enterprise-linux
 
   - name: pod
     description: "The pod that runs the specified flavor of Enterprise Linux"
-    required: true
     manifests:
       - name: enterprise-linux
+        enableTemplating: true
         namespace: enterprise-linux
         files:
           - pod.yaml
 
-# YAML keys starting with `x-` are custom keys that are ignored by the Zarf CLI
-# The `x-mdx` key is used to render the markdown content for https://docs.zarf.dev/ref/examples
-x-mdx: |
-  This example demonstrates how to define variants of packages within the same package definition.  This can be combined with [Composable Packages](/ref/examples/composable-packages/) to build up packages and include the necessary [merge overrides](/ref/components/#merge-strategies) for each variant.
-
-  Given package flavors are built by specifying the `--flavor` flag on `zarf package create`.  This will include any components that match that flavor or that do not specify a flavor.  If a component specifies a flavor and the package is built without that flavor, the component will be excluded from the package.
+attachments:
+  readme: readme.md

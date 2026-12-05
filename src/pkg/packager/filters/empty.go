@@ -4,7 +4,7 @@
 // Package filters contains core implementations of the ComponentFilterStrategy interface.
 package filters
 
-import "github.com/zarf-dev/zarf/src/api/v1alpha1"
+import "github.com/zarf-dev/zarf/src/api"
 
 // Empty returns a filter that does nothing.
 func Empty() ComponentFilterStrategy {
@@ -15,6 +15,6 @@ func Empty() ComponentFilterStrategy {
 type emptyFilter struct{}
 
 // Apply returns the components unchanged.
-func (f *emptyFilter) Apply(pkg v1alpha1.ZarfPackage) ([]v1alpha1.ZarfComponent, error) {
+func (f *emptyFilter) Apply(pkg api.Package) ([]api.Component, error) {
 	return pkg.Components, nil
 }

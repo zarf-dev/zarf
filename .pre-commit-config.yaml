@@ -1,6 +1,6 @@
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
-    rev: v5.0.0
+    rev: cef0300fd0fc4d2a87a85fa2093c6b283ea36f4b  # v5.0.0
     hooks:
       - id: check-added-large-files
         args: ["--maxkb=1024"]
@@ -9,21 +9,32 @@ repos:
         args:
           - "--allow-missing-credentials"
       - id: detect-private-key
-        exclude: "src/test/e2e/29_config_file_test.go"
+        exclude: |
+            (?x)^(
+                src/test/e2e/29_config_file_test\.go|
+                examples/longhorn/values\.yaml
+            )$
       - id: end-of-file-fixer
         exclude: |
             (?x)^(
+                vendor/.*|
                 src/internal/packager/images/testdata/.*|
                 site/src/content/docs/commands/.*
             )$
       - id: fix-byte-order-marker
+        exclude: vendor/.*
       - id: trailing-whitespace
         args: [--markdown-linebreak-ext=md]
-        exclude: site/src/content/docs/commands/.*
+        exclude: |
+            (?x)^(
+                vendor/.*|
+                site/src/content/docs/commands/.*
+            )$
   - repo: https://github.com/sirosen/texthooks
-    rev: 0.6.4
+    rev: 72a68994497c827ced727b7c6b2567cfc5a96cb2  # 0.6.4
     hooks:
       - id: fix-smartquotes
+        exclude: vendor/.*
   - repo: local
     hooks:
       - id: check-docs-and-schema
@@ -36,11 +47,11 @@ repos:
         name: goimports
         entry: golangci-lint fmt
         types: [go]
-        language: golang
+        language: system
         pass_filenames: false
       - id: lint
         name: golangci-lint go lint
         entry: golangci-lint run
         types: [go]
-        language: golang
+        language: system
         pass_filenames: false

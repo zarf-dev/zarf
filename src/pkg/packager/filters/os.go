@@ -7,7 +7,7 @@ package filters
 import (
 	"errors"
 
-	"github.com/zarf-dev/zarf/src/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/api"
 )
 
 // ByLocalOS creates a new filter that filters components based on local (runtime) OS.
@@ -24,14 +24,14 @@ type localOSFilter struct {
 var ErrLocalOSRequired = errors.New("localOS is required")
 
 // Apply applies the filter.
-func (f *localOSFilter) Apply(pkg v1alpha1.ZarfPackage) ([]v1alpha1.ZarfComponent, error) {
+func (f *localOSFilter) Apply(pkg api.Package) ([]api.Component, error) {
 	if f.localOS == "" {
 		return nil, ErrLocalOSRequired
 	}
 
-	filtered := []v1alpha1.ZarfComponent{}
+	filtered := []api.Component{}
 	for _, component := range pkg.Components {
-		if component.Only.LocalOS == "" || component.Only.LocalOS == f.localOS {
+		if component.Target.OS == "" || component.Target.OS == f.localOS {
 			filtered = append(filtered, component)
 		}
 	}

@@ -10,11 +10,11 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/defenseunicorns/pkg/helpers/v2"
 	goyaml "github.com/goccy/go-yaml"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/config"
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
@@ -29,6 +29,8 @@ type GenerateOptions struct {
 }
 
 // Generate a Zarf package definition using information about a Helm chart.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func Generate(ctx context.Context, packageName, url, version string, opts GenerateOptions) (pkg v1alpha1.ZarfPackage, err error) {
 	if packageName == "" {
 		return v1alpha1.ZarfPackage{}, fmt.Errorf("must provide a package name")
@@ -42,7 +44,7 @@ func Generate(ctx context.Context, packageName, url, version string, opts Genera
 	l := logger.From(ctx)
 	generatedComponent := v1alpha1.ZarfComponent{
 		Name:     packageName,
-		Required: helpers.BoolPtr(true),
+		Required: new(true),
 		Charts: []v1alpha1.ZarfChart{
 			{
 				Name:      packageName,
@@ -89,9 +91,7 @@ func Generate(ctx context.Context, packageName, url, version string, opts Genera
 		l.Error("failed to find images", "error", err.Error())
 	}
 	for i, imageScan := range imagesScans {
-		pkg.Components[i].Images = append(pkg.Components[i].Images, imageScan.Matches...)
-		pkg.Components[i].Images = append(pkg.Components[i].Images, imageScan.PotentialMatches...)
-		pkg.Components[i].Images = append(pkg.Components[i].Images, imageScan.CosignArtifacts...)
+		pkg.Components[i].Images = append(pkg.Components[i].Images, imageMatchNames(imageScan.Matches)...)
 	}
 
 	if err := internalv1alpha1.ValidatePackage(pkg); err != nil {

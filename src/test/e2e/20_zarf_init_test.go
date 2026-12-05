@@ -7,6 +7,7 @@ package test
 import (
 	"encoding/base64"
 	"fmt"
+	"path/filepath"
 	"runtime"
 	"testing"
 
@@ -53,23 +54,13 @@ func TestZarfInit(t *testing.T) {
 		require.NoError(t, err)
 	}
 
-	// Check for any old secrets to ensure that they don't get saved in the init log
-	oldState := state.State{}
-	base64State, _, err := e2e.Kubectl(t, "get", "secret", "zarf-state", "-n", "zarf", "-o", "jsonpath={.data.state}")
-	if err == nil {
-		oldStateJSON, err := base64.StdEncoding.DecodeString(base64State)
-		require.NoError(t, err)
-		err = json.Unmarshal(oldStateJSON, &oldState)
-		require.NoError(t, err)
-	}
-
-	// run `zarf init`
-	_, _, err = e2e.Zarf(t, "init", "--components="+initComponents, "--nodeport", "31337", "--injector-port", "31888", "--confirm")
+	// Run `zarf init`.
+	v1AlphaInitArgs := []string{"init", "--components=" + initComponents, "--registry-port", "31337", "--injector-port", "31888", "--confirm"}
+	_, _, err := e2e.Zarf(t, v1AlphaInitArgs...)
 	require.NoError(t, err)
-
-	// Verify that any state secrets were not included in the log
+	// Load the initialized cluster state.
 	s := state.State{}
-	base64State, _, err = e2e.Kubectl(t, "get", "secret", "zarf-state", "-n", "zarf", "-o", "jsonpath={.data.state}")
+	base64State, _, err := e2e.Kubectl(t, "get", "secret", "zarf-state", "-n", "zarf", "-o", "jsonpath={.data.state}")
 	require.NoError(t, err)
 	stateJSON, err := base64.StdEncoding.DecodeString(base64State)
 	require.NoError(t, err)
@@ -101,19 +92,30 @@ func TestZarfInit(t *testing.T) {
 	verifyZarfPodLabels(t)
 	verifyZarfServiceLabels(t)
 
-	// Special sizing-hacking for reducing resources where Kind + CI eats a lot of free cycles (ignore errors)
+	// Zarf should fail since registry credentials are changing on a subsequent init.
+	v1AlphaReinitArgs := []string{"init", "--components=" + initComponents, "--registry-push-password", "new-password", "--confirm"}
+	_, _, err = e2e.Zarf(t, v1AlphaReinitArgs...)
+	require.Error(t, err)
+
+	// Upgrade the v1alpha1 init installation to the v1beta1 init package.
+	initPackageV1beta1 := filepath.Join("build", "v1beta1-init", fmt.Sprintf("zarf-init-%s-%s.tar.zst", e2e.Arch, initPackageVersion))
+	v1BetaInitArgs := []string{"init", initPackageV1beta1, "--components=" + initComponents, "--features=v1beta1=true,values=true", "--confirm"}
+	stdOut, stdErr, err := e2e.Zarf(t, v1BetaInitArgs...)
+	require.NoError(t, err, stdOut, stdErr)
+	verifyZarfNamespaceLabels(t)
+	verifyZarfSecretLabels(t)
+	verifyZarfPodLabels(t)
+	verifyZarfServiceLabels(t)
+
+	// Reduce CI resource usage after the upgrade so scale field ownership does not conflict with Helm.
 	_, _, _ = e2e.Kubectl(t, "scale", "deploy", "-n", "kube-system", "coredns", "--replicas=1") //nolint:errcheck
 	_, _, _ = e2e.Kubectl(t, "scale", "deploy", "-n", "zarf", "agent-hook", "--replicas=1")     //nolint:errcheck
-
-	// Zarf should fail since registry credentials are changing on a subsequent init
-	_, _, err = e2e.Zarf(t, "init", "--components="+initComponents, "--registry-push-password", "new-password", "--confirm")
-	require.Error(t, err)
 }
 
 func verifyZarfNamespaceLabels(t *testing.T) {
 	t.Helper()
 
-	expectedLabels := `'{"app.kubernetes.io/managed-by":"zarf","kubernetes.io/metadata.name":"zarf"}'`
+	expectedLabels := `'{"app.kubernetes.io/managed-by":"zarf","kubernetes.io/metadata.name":"zarf","zarf.dev/agent":"mutate"}'`
 	actualLabels, _, err := e2e.Kubectl(t, "get", "ns", "zarf", "-o=jsonpath='{.metadata.labels}'")
 	require.NoError(t, err)
 	require.Equal(t, expectedLabels, actualLabels)

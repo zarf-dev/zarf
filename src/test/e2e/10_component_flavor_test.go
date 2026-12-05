@@ -69,7 +69,7 @@ func TestFlavorArchFiltering(t *testing.T) {
 			pkgLayout, err := layout.LoadFromTar(context.Background(), tarPath, layout.PackageLayoutOptions{Filter: tt.Filter})
 			require.NoError(t, err)
 			compIDs := []string{}
-			for _, comp := range pkgLayout.Pkg.Components {
+			for _, comp := range pkgLayout.Definition().Components {
 				compIDs = append(compIDs, comp.Name+"-"+comp.Description)
 			}
 			require.ElementsMatch(t, compIDs, tt.expectedIDs)
@@ -115,4 +115,16 @@ func TestPublishFlavor(t *testing.T) {
 	for i, component := range config.Components {
 		require.Equal(t, expectedIDs[i], component.Name)
 	}
+
+	// Publish with a custom tag, then sign the skeleton in place.
+	privateKeyFlag := "--signing-key=src/test/packages/zarf-test.prv-key"
+	publicKeyFlag := "--key=src/test/packages/zarf-test.pub"
+	_, stdErr, err := e2e.Zarf(t, "package", "publish", flavorTest, "--flavor", "vanilla", "--tag", "signed", "--no-color", "oci://"+ref, "--plain-http")
+	require.NoError(t, err, stdErr)
+
+	_, stdErr, err = e2e.Zarf(t, "package", "sign", "oci://"+ref+"/test-package-flavors:signed", "--plain-http", "-a", "skeleton", privateKeyFlag)
+	require.NoError(t, err, stdErr)
+
+	_, stdErr, err = e2e.Zarf(t, "package", "verify", "oci://"+ref+"/test-package-flavors:signed", "--plain-http", "-a", "skeleton", publicKeyFlag)
+	require.NoError(t, err, stdErr)
 }
