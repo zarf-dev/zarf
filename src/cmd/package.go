@@ -2405,7 +2405,12 @@ func choosePackage(ctx context.Context, args []string) (string, error) {
 	return path, nil
 }
 
-func getPackageCompletionArgs(cmd *cobra.Command, _ []string, _ string) ([]string, cobra.ShellCompDirective) {
+func getPackageCompletionArgs(cmd *cobra.Command, args []string, _ string) ([]string, cobra.ShellCompDirective) {
+	// Commands using this completion accept at most one package.
+	if len(args) > 0 {
+		return nil, cobra.ShellCompDirectiveNoFileComp
+	}
+
 	var pkgCandidates []string
 
 	c, err := cluster.New(cmd.Context())
