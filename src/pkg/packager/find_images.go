@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -18,8 +19,10 @@ import (
 	flux "github.com/fluxcd/source-controller/api/v1"
 	"github.com/goccy/go-yaml"
 	"github.com/google/go-containerregistry/pkg/crane"
-	"github.com/zarf-dev/zarf/src/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/config"
+	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/internal/git"
 	"github.com/zarf-dev/zarf/src/internal/packager/helm"
 	"github.com/zarf-dev/zarf/src/internal/packager/template"
 	"github.com/zarf-dev/zarf/src/pkg/images"
@@ -27,6 +30,8 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
 	"github.com/zarf-dev/zarf/src/pkg/state"
+	itpl "github.com/zarf-dev/zarf/src/pkg/template"
+	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/pkg/value"
 	"github.com/zarf-dev/zarf/src/types"
@@ -44,6 +49,10 @@ var (
 
 // FindImagesOptions declares the parameters to find images.
 type FindImagesOptions struct {
+	// Architecture overrides package metadata; standalone components use their declared variant.
+	Architecture string
+	// EnableKustomizePlugins allows plugins enabled in the package definition to execute arbitrary commands.
+	EnableKustomizePlugins bool
 	// RepoHelmChartPath specifies the path to helm charts in git repos defined in the zarf.yaml
 	RepoHelmChartPath string
 	// RegistryURL specifies the value of the ###ZARF_REGISTRY### variable during templating
@@ -70,37 +79,222 @@ type FindImagesOptions struct {
 	types.RemoteOptions
 }
 
-// ComponentImageScan contains the results of FindImages for a component
+// MatchType identifies how an image was found.
+type MatchType string
+
+const (
+	// MatchDefinite is an image identified directly in a resource or chart annotation.
+	MatchDefinite MatchType = "definite"
+	// MatchPossible is an image inferred from resource text and confirmed in a registry.
+	MatchPossible MatchType = "possible"
+	// MatchCosign is a signature or attestation image found for another match.
+	MatchCosign MatchType = "cosign"
+)
+
+// ImageMatch is an image found in a component's resources.
+type ImageMatch struct {
+	Image     api.Image
+	MatchType MatchType
+}
+
+func imageMatchNames(matches []ImageMatch) []string {
+	names := make([]string, 0, len(matches))
+	for _, match := range matches {
+		names = append(names, match.Image.Name)
+	}
+	return names
+}
+
+// ComponentImageScan contains the results of FindImages for a component.
 type ComponentImageScan struct {
-	// ComponentName is the name of the component where the images were found
 	ComponentName string
-	// Matches contains definitively identified container images, such as those in an image: field
-	Matches []string
-	// PotentialMatches contains potential container images found by a regex
-	PotentialMatches []string
-	// CosignArtifacts contains found cosign artifacts for images
-	CosignArtifacts []string
+	Matches       []ImageMatch
 	// WhyResources contains the resources where specific images were found (when Why option is used)
 	WhyResources []Resource
 }
 
-// FindImages iterates over the manifests and charts within each component to find any container images
-// It returns a FindImageResults which contains a scan result for each component
-func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions) (_ []ComponentImageScan, err error) {
-	l := logger.From(ctx)
-	loadOpts := load.DefinitionOptions{
-		Flavor:           opts.Flavor,
-		SetVariables:     opts.CreateSetVariables,
-		CachePath:        opts.CachePath,
-		IsInteractive:    opts.IsInteractive,
-		SkipVersionCheck: true,
-		RemoteOptions:    opts.RemoteOptions,
+// DefinitionImageResult contains the results of FindDefinitionImages for a component
+type DefinitionImageResult struct {
+	ComponentImageScan
+	ImageArchives []api.ImageArchive
+	Selector      api.ComponentSelector
+}
+
+// FindDefinitionImages finds all images contained in a component and filters them according to images discovered in
+// imageArchives.
+// It returns []DefinitionImageResult
+func FindDefinitionImages(ctx context.Context, packagePath string, opts FindImagesOptions) (_ []DefinitionImageResult, err error) {
+	cachePath, err := utils.ResolveCachePath(opts.CachePath)
+	if err != nil {
+		return nil, err
 	}
-	pkg, err := load.PackageDefinition(ctx, packagePath, loadOpts)
+	loadOpts := load.PackageOptions{
+		DefinitionOptions: load.DefinitionOptions{
+			Architecture:     opts.Architecture,
+			Flavor:           opts.Flavor,
+			SetVariables:     opts.CreateSetVariables,
+			CachePath:        cachePath,
+			IsInteractive:    opts.IsInteractive,
+			SkipVersionCheck: true,
+			RemoteOptions:    opts.RemoteOptions,
+		},
+	}
+	loaded, err := loadDefinition(ctx, packagePath, loadOpts)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		err = errors.Join(err, loaded.Close())
+	}()
+	imageScans, err := findImages(ctx, loaded.Definition, loaded.Resources, loaded.Values, opts)
 	if err != nil {
 		return nil, err
 	}
 
+	return filterImagesFoundInArchives(ctx, loaded.Definition, loaded.Resources, imageScans)
+}
+
+// FindImages iterates over the manifests and charts within each component to find any container images
+// It returns []ComponentImageScan which contains a scan result for each component
+func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions) (_ []ComponentImageScan, err error) {
+	opts.CachePath, err = utils.ResolveCachePath(opts.CachePath)
+	if err != nil {
+		return nil, err
+	}
+
+	loadOpts := load.PackageOptions{
+		DefinitionOptions: load.DefinitionOptions{
+			Architecture:     opts.Architecture,
+			Flavor:           opts.Flavor,
+			SetVariables:     opts.CreateSetVariables,
+			CachePath:        opts.CachePath,
+			IsInteractive:    opts.IsInteractive,
+			SkipVersionCheck: true,
+			RemoteOptions:    opts.RemoteOptions,
+		},
+	}
+	loaded, err := loadDefinition(ctx, packagePath, loadOpts)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		err = errors.Join(err, loaded.Close())
+	}()
+	return findImages(ctx, loaded.Definition, loaded.Resources, loaded.Values, opts)
+}
+
+// filterImagesFoundInArchives merges scan results with each component's imageArchives.
+// An image present in both surfaces only on the archive side
+func filterImagesFoundInArchives(ctx context.Context, pkg api.Package, resources *load.ResourceSet, imageScans []ComponentImageScan) (_ []DefinitionImageResult, err error) {
+	componentNameScanMap := make(map[string]ComponentImageScan)
+	var allScanArtifacts []string
+	for _, scan := range imageScans {
+		componentNameScanMap[scan.ComponentName] = scan
+		for _, match := range scan.Matches {
+			allScanArtifacts = append(allScanArtifacts, match.Image.Name)
+		}
+	}
+
+	var definitionImageResults []DefinitionImageResult
+	var allArchiveImages []string
+	for _, component := range pkg.Components {
+		result := DefinitionImageResult{Selector: component.Selector}
+		result.ComponentName = component.Name
+		if scan, ok := componentNameScanMap[component.Name]; ok {
+			result.ComponentImageScan = scan
+		}
+		for _, archive := range component.ImageArchives {
+			archivePath, err := resources.Path(archive.Path)
+			if err != nil {
+				return nil, err
+			}
+			imageManifests, err := images.GetManifestsFromArchive(ctx, archivePath)
+			if err != nil {
+				return nil, fmt.Errorf("failed to retrieve image manifests from archive %s: %w", archive.Path, err)
+			}
+			archiveImages, err := images.FindImagesInOCIManifests(imageManifests)
+			if err != nil {
+				return nil, fmt.Errorf("failed to find images in archive %s: %w", archive.Path, err)
+			}
+			authored := make(map[string][]api.ArchiveImage, len(archive.Images))
+			for _, image := range archive.Images {
+				ref, err := transform.ParseImageRef(image.Name)
+				if err != nil {
+					return nil, fmt.Errorf("invalid image %q in archive %q: %w", image.Name, archive.Path, err)
+				}
+				authored[ref.Reference] = append(authored[ref.Reference], image)
+			}
+			imageArchive := api.ImageArchive{Path: archive.Path}
+			seen := make(map[string]bool, len(archiveImages))
+			for _, name := range archiveImages {
+				if seen[name] {
+					continue
+				}
+				seen[name] = true
+				if selected := authored[name]; len(selected) > 0 {
+					for _, image := range selected {
+						imageArchive.Images = append(imageArchive.Images, api.ArchiveImage{Name: name, ID: image.ID})
+					}
+				} else {
+					imageArchive.Images = append(imageArchive.Images, api.ArchiveImage{Name: name})
+				}
+			}
+			result.ImageArchives = append(result.ImageArchives, imageArchive)
+			allArchiveImages = append(allArchiveImages, archiveImages...)
+		}
+
+		definitionImageResults = append(definitionImageResults, result)
+	}
+
+	// Remove scan artifacts if those artifacts are present in any imageArchives
+	for i := range definitionImageResults {
+		definitionImageResults[i].Matches = slices.DeleteFunc(definitionImageResults[i].Matches, func(match ImageMatch) bool {
+			return slices.Contains(allArchiveImages, match.Image.Name)
+		})
+		for j := range definitionImageResults[i].ImageArchives {
+			definitionImageResults[i].ImageArchives[j].Images = slices.DeleteFunc(definitionImageResults[i].ImageArchives[j].Images, func(image api.ArchiveImage) bool {
+				return !slices.Contains(allScanArtifacts, image.Name)
+			})
+		}
+		authoredByRef := make(map[string][]api.Image)
+		for _, image := range pkg.Components[i].Images {
+			if image.Source == "" && image.ID == "" {
+				continue
+			}
+			ref, err := transform.ParseImageRef(image.Name)
+			if err != nil {
+				return nil, fmt.Errorf("invalid authored image %q in component %q: %w", image.Name, pkg.Components[i].Name, err)
+			}
+			authoredByRef[ref.Reference] = append(authoredByRef[ref.Reference], image)
+		}
+		var matches []ImageMatch
+		seen := make(map[string]bool)
+		for _, match := range definitionImageResults[i].Matches {
+			ref, err := transform.ParseImageRef(match.Image.Name)
+			if err != nil {
+				return nil, fmt.Errorf("invalid scanned image %q in component %q: %w", match.Image.Name, pkg.Components[i].Name, err)
+			}
+			if seen[ref.Reference] {
+				continue
+			}
+			seen[ref.Reference] = true
+			if authored, found := authoredByRef[ref.Reference]; found {
+				for _, image := range authored {
+					matches = append(matches, ImageMatch{Image: image, MatchType: match.MatchType})
+				}
+			} else {
+				matches = append(matches, match)
+			}
+		}
+		definitionImageResults[i].Matches = matches
+	}
+
+	return definitionImageResults, nil
+}
+
+func findImages(ctx context.Context, pkg api.Package, resourceSet *load.ResourceSet, packageValues value.Values, opts FindImagesOptions) (_ []ComponentImageScan, err error) {
+	internalv1alpha1.WarnAuthorIfDeprecated(ctx, pkg)
+	l := logger.From(ctx)
 	s, err := state.Default()
 	if err != nil {
 		return nil, err
@@ -113,14 +307,8 @@ func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions)
 		return nil, err
 	}
 
-	pkgPath, err := layout.ResolvePackagePath(packagePath)
-	if err != nil {
-		return nil, fmt.Errorf("unable to access package path %q: %w", packagePath, err)
-	}
-	vals, err := loadPackageValues(ctx, pkg, pkgPath.BaseDir, opts.Values)
-	if err != nil {
-		return nil, err
-	}
+	vals := packageValues.DeepCopy()
+	vals.DeepMerge(opts.Values)
 
 	tmpBuildPath, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
 	if err != nil {
@@ -132,13 +320,13 @@ func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions)
 
 	componentImageScans := []ComponentImageScan{}
 	for _, component := range pkg.Components {
-		if len(component.Charts)+len(component.Manifests)+len(component.Repos) < 1 {
+		if len(component.Charts)+len(component.Manifests)+len(component.Repositories) < 1 {
 			// Skip if there are no manifests, charts, or repos
 			continue
 		}
 		scan := ComponentImageScan{ComponentName: component.Name}
 
-		applicationTemplates, err := template.GetZarfTemplates(ctx, component.Name, s)
+		applicationTemplates, err := template.GetZarfTemplates(ctx, pkg.GetAPIVersion(), component.Service.Name, s)
 		if err != nil {
 			return nil, err
 		}
@@ -152,18 +340,27 @@ func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions)
 
 		if opts.RepoHelmChartPath != "" {
 			// Also process git repos that have helm charts
-			for idx, repo := range component.Repos {
-				matches := strings.Split(repo, "@")
-				if len(matches) < 2 {
-					return nil, fmt.Errorf("cannot convert the Git repository %s to a Helm chart without a version tag", repo)
+			for idx, repo := range component.Repositories {
+				gitURL, gitRef := repo.URL, repo.Ref
+				if url, ref, err := transform.GitURLSplitRef(repo.URL); err == nil && ref != "" {
+					gitURL = url
+					if gitRef == nil && git.ParseRef(ref).IsTag() {
+						gitRef = &api.GitRef{Tag: strings.TrimPrefix(ref, "refs/tags/")}
+					}
+				}
+				if gitRef == nil {
+					return nil, fmt.Errorf("cannot convert the Git repository %s to a Helm chart without a version tag", repo.URL)
 				}
 				// If a repo helm chart path is specified,
-				component.Charts = append(component.Charts, v1alpha1.ZarfChart{
-					Name:    fmt.Sprintf("temp-git-chart-%d", idx),
-					URL:     matches[0],
-					Version: matches[1],
+				component.Charts = append(component.Charts, api.Chart{
+					Name:          fmt.Sprintf("temp-git-chart-%d", idx),
+					LegacyVersion: gitRef.Tag,
+					Git: &api.GitSource{
+						URL:  gitURL,
+						Ref:  gitRef,
+						Path: strings.TrimPrefix(opts.RepoHelmChartPath, "/"),
+					},
 					// Trim the first char to match how the packager expects it, this is messy,need to clean up better
-					GitPath: strings.TrimPrefix(opts.RepoHelmChartPath, "/"),
 				})
 			}
 		}
@@ -172,7 +369,7 @@ func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions)
 		matchedImages := map[string]bool{}
 		maybeImages := map[string]bool{}
 		for _, zarfChart := range component.Charts {
-			chartResource, values, err := getTemplatedChart(ctx, zarfChart, component.Name, pkgPath.BaseDir, compBuildPath, variableConfig, vals, opts.KubeVersionOverride, opts.IsInteractive, opts.CachePath, opts.RemoteOptions)
+			chartResource, values, err := getTemplatedChart(ctx, zarfChart, component.Name, resourceSet, compBuildPath, variableConfig, vals, pkg, s, component.StateAccess, opts.KubeVersionOverride, opts.IsInteractive, opts.CachePath, opts.RemoteOptions)
 			if err != nil {
 				return nil, err
 			}
@@ -182,12 +379,13 @@ func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions)
 			if err != nil {
 				return nil, err
 			}
+			yamls = slices.DeleteFunc(yamls, isHelmTestResource)
 			resources = append(resources, yamls...)
 			chartPath := filepath.Join(compBuildPath, string(layout.ChartsComponentDir))
-			chartTarball := helm.StandardName(chartPath, zarfChart) + ".tgz"
+			chartTarball := filepath.Join(chartPath, layout.ChartArchiveName(zarfChart.Name, zarfChart.LegacyVersion))
 			annotatedImages, err := helm.FindAnnotatedImagesForChart(chartTarball, values)
 			if err != nil {
-				return nil, fmt.Errorf("could not look up image annotations for chart URL %s: %w", zarfChart.URL, err)
+				return nil, fmt.Errorf("could not look up image annotations for chart URL %s: %w", zarfChart.SourceURL(), err)
 			}
 			for _, image := range annotatedImages {
 				matchedImages[image] = true
@@ -215,7 +413,7 @@ func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions)
 			}
 		}
 		for _, manifest := range component.Manifests {
-			manifestResources, err := getTemplatedManifests(ctx, manifest, pkgPath.BaseDir, compBuildPath, variableConfig, vals, pkg)
+			manifestResources, err := getTemplatedManifests(ctx, manifest, resourceSet, compBuildPath, variableConfig, vals, pkg, itpl.StateAccess{State: s, AccessKeys: component.StateAccess}, opts.EnableKustomizePlugins)
 			if err != nil {
 				return nil, err
 			}
@@ -225,6 +423,7 @@ func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions)
 				if err != nil {
 					return nil, err
 				}
+				yamls = slices.DeleteFunc(yamls, isHelmTestResource)
 				resources = append(resources, yamls...)
 
 				// Check if the --why flag is set and if it is process the manifests
@@ -251,10 +450,16 @@ func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions)
 		}
 
 		sortedMatchedImages, sortedExpectedImages := getSortedImages(matchedImages, maybeImages)
-		scan.Matches = sortedMatchedImages
+
+		for _, image := range sortedMatchedImages {
+			imageReference, err := transform.ParseImageRef(image)
+			if err != nil {
+				return nil, fmt.Errorf("could not parse image reference for matched image %s: %w", image, err)
+			}
+			scan.Matches = append(scan.Matches, ImageMatch{Image: api.Image{Name: imageReference.Reference}, MatchType: MatchDefinite})
+		}
 
 		// Handle the "maybes"
-		var validMaybeImages []string
 		if len(sortedExpectedImages) > 0 {
 			for _, image := range sortedExpectedImages {
 				if descriptor, err := crane.Head(image, images.WithGlobalInsecureFlag(opts.InsecureSkipTLSVerify)...); err != nil {
@@ -263,11 +468,14 @@ func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions)
 				} else {
 					// Otherwise, add to the list of images
 					l.Debug("imaged digest found", "digest", descriptor.Digest)
-					validMaybeImages = append(validMaybeImages, image)
+					imageReference, err := transform.ParseImageRef(image)
+					if err != nil {
+						return nil, err
+					}
+					scan.Matches = append(scan.Matches, ImageMatch{Image: api.Image{Name: imageReference.Reference}, MatchType: MatchPossible})
 				}
 			}
 		}
-		scan.PotentialMatches = validMaybeImages
 
 		l.Debug("done looking for images in component",
 			"name", component.Name,
@@ -275,28 +483,37 @@ func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions)
 			"duration", time.Since(imgCompStart))
 
 		if !opts.SkipCosign {
+			cosignHosts := map[string]struct{}{}
+			for _, match := range scan.Matches {
+				parsed, parseErr := transform.ParseImageRef(match.Image.Name)
+				if parseErr != nil {
+					return nil, fmt.Errorf("could not parse image reference for cosign pre-auth %s: %w", match.Image.Name, parseErr)
+				}
+				cosignHosts[parsed.Host] = struct{}{}
+			}
+
+			cosignClient, err := images.NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, 0, cosignHosts)
+			if err != nil {
+				return nil, err
+			}
+
 			// Handle cosign artifact lookups
-			if len(scan.Matches) > 0 || len(scan.PotentialMatches) > 0 {
+			if len(scan.Matches) > 0 {
 				imgStart := time.Now()
-				l.Info("looking up cosign artifacts for discovered images", "count", len(scan.Matches)+len(scan.PotentialMatches))
+				l.Info("looking up cosign artifacts for discovered images", "count", len(scan.Matches))
 
-				for _, image := range scan.Matches {
-					l.Debug("looking up cosign artifacts for image", "name", image)
-					cosignArtifacts, err := utils.GetCosignArtifacts(image)
+				var cosignMatches []ImageMatch
+				for _, match := range scan.Matches {
+					l.Debug("looking up cosign artifacts for image", "name", match.Image.Name)
+					cosignArtifacts, err := utils.GetCosignArtifacts(ctx, match.Image.Name, cosignClient, opts.RemoteOptions)
 					if err != nil {
-						return nil, fmt.Errorf("could not lookup the cosign artifacts for image %s: %w", image, err)
+						return nil, fmt.Errorf("could not lookup the cosign artifacts for image %s: %w", match.Image.Name, err)
 					}
-					scan.CosignArtifacts = append(scan.CosignArtifacts, cosignArtifacts...)
-				}
-
-				for _, image := range scan.PotentialMatches {
-					l.Debug("looking up cosign artifacts for image", "name", image)
-					cosignArtifacts, err := utils.GetCosignArtifacts(image)
-					if err != nil {
-						return nil, fmt.Errorf("could not lookup the cosign artifacts for image %s: %w", image, err)
+					for _, artifact := range cosignArtifacts {
+						cosignMatches = append(cosignMatches, ImageMatch{Image: api.Image{Name: artifact}, MatchType: MatchCosign})
 					}
-					scan.CosignArtifacts = append(scan.CosignArtifacts, cosignArtifacts...)
 				}
+				scan.Matches = append(scan.Matches, cosignMatches...)
 				l.Debug("done looking up cosign artifacts for discovered images", "duration", time.Since(imgStart))
 			}
 		}
@@ -317,6 +534,10 @@ func FindImages(ctx context.Context, packagePath string, opts FindImagesOptions)
 	}
 
 	return componentImageScans, nil
+}
+
+func isHelmTestResource(resource *unstructured.Unstructured) bool {
+	return resource.GetAnnotations()["helm.sh/hook"] == "test"
 }
 
 // processUnstructuredImages processes a Kubernetes resource and extracts container images
@@ -443,7 +664,7 @@ func appendToImageMapOCIRepo(ctx context.Context, imgMap map[string]bool, repo f
 	} else if repo.Spec.Reference.Digest != "" {
 		url = url + "@" + repo.Spec.Reference.Digest
 	} else if repo.Spec.Reference.SemVer != "" || repo.Spec.Reference.SemverFilter != "" {
-		logger.From(ctx).Warn("cannot create image reference with semver or semverFilter", "image", url, "OCIRepository", repo.Name)
+		logger.From(ctx).Warn("cannot create image reference with semver or semverFilter", "image", url, "ociRepository", repo.Name)
 		return imgMap
 	}
 	if reference.ReferenceRegexp.MatchString(url) {

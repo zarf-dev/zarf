@@ -13,12 +13,12 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
-	"github.com/defenseunicorns/pkg/helpers/v2"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
-	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/pkg/utils/exec"
 	"github.com/zarf-dev/zarf/src/test/testutil"
@@ -45,6 +45,32 @@ var outClusterCredentialArgs = []string{
 	"--registry-push-username=" + registryUser,
 	"--registry-push-password=" + commonPassword,
 	fmt.Sprintf("--registry-url=%s:%s/test", registryHost, registryPort)}
+
+// Additional values needed for Argo CD in this test.
+// It uses 'curloptResolve' to force-map 'gitea.localhost' for test environments
+// where the system's libcurl/RFC 6761 implementation would otherwise ignore
+const gitConfig = `
+extraObjects:
+  - apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: git-config-localhost-resolve
+    data:
+      gitconfig: |
+        [http]
+            curloptResolve = gitea.localhost:3000:172.31.0.99
+
+repoServer:
+  volumes:
+    - name: gitconfig-volume
+      configMap:
+        name: git-config-localhost-resolve
+
+  volumeMounts:
+    - name: gitconfig-volume
+      mountPath: /etc/gitconfig
+      subPath: gitconfig
+`
 
 type ExtOutClusterTestSuite struct {
 	suite.Suite
@@ -75,7 +101,7 @@ func (suite *ExtOutClusterTestSuite) SetupSuite() {
 	suite.NoError(err, "registry failed to start")
 
 	// Create a k3d cluster with the proper networking and aliases
-	// Configure containerd to use our registry:3 instance on port 5001
+	// Configure containerd to use the external registry on port 5001
 	registryConfigPath := filepath.Join(suite.T().TempDir(), "registries.yaml")
 	registryConfig := fmt.Sprintf(`mirrors:
   "%s:%s":
@@ -112,7 +138,7 @@ func (suite *ExtOutClusterTestSuite) Test_0_Mirror() {
 	tmpdir := t.TempDir()
 	err := exec.CmdWithPrint(zarfBinPath, "package", "create", "../../../examples/argocd", "-o", tmpdir, "--skip-sbom")
 	suite.NoError(err)
-	mirrorArgs := []string{"package", "mirror-resources", filepath.Join(tmpdir, fmt.Sprintf("zarf-package-argocd-%s.tar.zst", config.GetArch())), "--confirm"}
+	mirrorArgs := []string{"package", "mirror-resources", filepath.Join(tmpdir, fmt.Sprintf("zarf-package-argocd-%s.tar.zst", runtime.GOARCH)), "--confirm"}
 	mirrorArgs = append(mirrorArgs, outClusterCredentialArgs...)
 	err = exec.CmdWithPrint(zarfBinPath, mirrorArgs...)
 	suite.NoError(err, "unable to mirror the package with zarf")
@@ -126,6 +152,8 @@ func (suite *ExtOutClusterTestSuite) Test_0_Mirror() {
 	fmt.Println(string(regBody))
 	suite.Equal(200, respReg.StatusCode)
 	suite.Contains(string(regBody), "stefanprodan/podinfo", "registry did not contain the expected image")
+	suite.Contains(string(regBody), "stefanprodan/charts/podinfo", "registry did not contain the expected image")
+	suite.Contains(string(regBody), "dhpup/oci-edge", "registry did not contain the expected image")
 
 	// Check that the git server contains the repos we want
 	gitRepoURL := fmt.Sprintf("http://%s:%s@%s:3000/api/v1/repos/search", giteaUser, commonPassword, giteaHost)
@@ -150,13 +178,24 @@ func (suite *ExtOutClusterTestSuite) Test_2_DeployGitOps() {
 	// Deploy the flux example package
 	temp := suite.T().TempDir()
 	createPodInfoPackageWithInsecureSources(suite.T(), temp)
-	deployArgs := []string{"package", "deploy", filepath.Join(temp, fmt.Sprintf("zarf-package-podinfo-flux-%s.tar.zst", config.GetArch())), "--confirm"}
+	deployArgs := []string{"package", "deploy", filepath.Join(temp, fmt.Sprintf("zarf-package-podinfo-flux-%s.tar.zst", runtime.GOARCH)), "--confirm"}
 	err := exec.CmdWithPrint(zarfBinPath, deployArgs...)
 	suite.NoError(err, "unable to deploy flux example package")
 
 	err = exec.CmdWithPrint(zarfBinPath, "package", "create", "../../../examples/argocd", "-o", temp, "--skip-sbom")
 	suite.NoError(err)
-	deployArgs = []string{"package", "deploy", filepath.Join(temp, fmt.Sprintf("zarf-package-argocd-%s.tar.zst", config.GetArch())), "--confirm"}
+
+	testValuesPath := filepath.Join(temp, "test-values.yaml")
+	err = os.WriteFile(testValuesPath, []byte(gitConfig), 0600)
+	suite.NoError(err)
+
+	deployArgs = []string{
+		"package", "deploy",
+		filepath.Join(temp, fmt.Sprintf("zarf-package-argocd-%s.tar.zst", runtime.GOARCH)),
+		"--confirm",
+		"--values", testValuesPath,
+	}
+
 	err = exec.CmdWithPrint(zarfBinPath, deployArgs...)
 	suite.NoError(err)
 }
@@ -177,7 +216,7 @@ func (suite *ExtOutClusterTestSuite) Test_3_AuthToPrivateHelmChart() {
 	}()
 
 	packagePath := filepath.Join("..", "packages", "external-helm-auth")
-	findImageArgs := []string{"dev", "find-images", packagePath}
+	findImageArgs := []string{"dev", "find-images", packagePath, "--skip-cosign"}
 	err = exec.CmdWithPrint(zarfBinPath, findImageArgs...)
 	suite.Error(err, "Since auth has not been setup, this should fail")
 

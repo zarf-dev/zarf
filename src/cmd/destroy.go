@@ -11,11 +11,11 @@ import (
 	"os"
 	"regexp"
 
-	"github.com/defenseunicorns/pkg/helpers/v2"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/config/lang"
 	"github.com/zarf-dev/zarf/src/internal/packager/helm"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/utils/exec"
 
@@ -32,6 +32,7 @@ func newDestroyCommand() *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "destroy --confirm",
 		Aliases: []string{"d"},
+		Args:    cobra.NoArgs,
 		Short:   lang.CmdDestroyShort,
 		Long:    lang.CmdDestroyLong,
 		RunE:    o.run,
@@ -56,16 +57,12 @@ func (o *destroyOptions) run(cmd *cobra.Command, _ []string) error {
 		return err
 	}
 
-	// NOTE: If 'zarf init' failed to deploy the k3s component (or if we're looking at the wrong kubeconfig)
-	//       there will be no zarf-state to load and the struct will be empty. In these cases, if we can find
-	//       the scripts to remove k3s, we will still try to remove a locally installed k3s cluster
-	state, err := c.LoadState(ctx)
+	s, err := c.LoadState(ctx)
 	if err != nil {
-		l.Warn(err.Error())
+		return err
 	}
 
-	// If Zarf deployed the cluster, burn it all down
-	if state != nil && (state.ZarfAppliance || (state.Distro == "")) {
+	if s.ZarfAppliance {
 		// Check if we have the scripts to destroy everything
 		fileInfo, err := os.Stat(config.ZarfCleanupScriptsPath)
 		if errors.Is(err, os.ErrNotExist) || !fileInfo.IsDir() {

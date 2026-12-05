@@ -6,19 +6,30 @@ package cmd
 
 import (
 	"context"
+	"fmt"
 	"regexp"
+	"strings"
 
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/types"
 )
 
-// setBaseDirectory sets the base directory. This is a directory with a zarf.yaml.
-func setBaseDirectory(args []string) string {
+// setBaseDirectory returns the path to a package definition (a directory containing zarf.yaml,
+// or a path to a definition file). args[0] is used if provided, otherwise ".".
+func setBaseDirectory(args []string) (string, error) {
+	path := "."
 	if len(args) > 0 {
-		return args[0]
+		path = args[0]
 	}
-	return "."
+	// Built-package artifacts (.tar.zst, .tar, .part000*) are rejected with a redirect to the `zarf package` subcommands
+	switch {
+	case strings.HasSuffix(path, ".tar.zst"), strings.HasSuffix(path, ".tar"):
+		return "", fmt.Errorf("%q is a built Zarf package; use a `zarf package` subcommand (e.g. `zarf package inspect`) instead", path)
+	case strings.Contains(path, ".part000"):
+		return "", fmt.Errorf("%q is a split Zarf package; use a `zarf package` subcommand instead", path)
+	}
+	return path, nil
 }
 
 func defaultRemoteOptions() types.RemoteOptions {
@@ -30,13 +41,14 @@ func defaultRemoteOptions() types.RemoteOptions {
 
 var plainHTTP bool
 var insecureSkipTLSVerify bool
+var cachePath string
 
 var isCleanPathRegex = regexp.MustCompile(`^[a-zA-Z0-9\_\-\/\.\~\\:]+$`)
 
 func getCachePath(ctx context.Context) (string, error) {
-	if !isCleanPathRegex.MatchString(config.CommonOptions.CachePath) {
+	if !isCleanPathRegex.MatchString(cachePath) {
 		logger.From(ctx).Warn("invalid characters in Zarf cache path, using default", "cfg", config.ZarfDefaultCachePath, "default", config.ZarfDefaultCachePath)
-		config.CommonOptions.CachePath = config.ZarfDefaultCachePath
+		cachePath = config.ZarfDefaultCachePath
 	}
-	return config.GetAbsCachePath()
+	return config.GetAbsHomePath(cachePath)
 }

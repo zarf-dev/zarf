@@ -48,8 +48,10 @@ func newRegistryCommand() *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:     "registry",
-		Aliases: []string{"r", "crane"},
+		Aliases: []string{"r"},
 		Short:   lang.CmdToolsRegistryShort,
+		Args:    cobra.NoArgs,
+		RunE:    func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
 			// TODO (@austinabro321) once the code in cmd is simplified, we should change this to respect
 			// the log-format flag
@@ -84,17 +86,17 @@ func newRegistryCommand() *cobra.Command {
 
 	cmd.AddCommand(newRegistryPruneCommand())
 	cmd.AddCommand(newRegistryLoginCommand())
-	cmd.AddCommand(newRegistryCopyCommand(&craneOptions))
+	cmd.AddCommand(newRegistryLogoutCommand())
+	cmd.AddCommand(craneCmd.NewCmdCopy(&craneOptions))
 	cmd.AddCommand(newRegistryCatalogCommand(&craneOptions))
+	cmd.AddCommand(newRegistryListCommand())
 
 	// TODO(soltysh): consider splitting craneOptions to be per command
-	cmd.AddCommand(zarfCraneInternalWrapper(craneCmd.NewCmdList, &craneOptions, lang.CmdToolsRegistryListExample, 0))
 	cmd.AddCommand(zarfCraneInternalWrapper(craneCmd.NewCmdPush, &craneOptions, lang.CmdToolsRegistryPushExample, 1))
 	cmd.AddCommand(zarfCraneInternalWrapper(craneCmd.NewCmdPull, &craneOptions, lang.CmdToolsRegistryPullExample, 0))
 	cmd.AddCommand(zarfCraneInternalWrapper(craneCmd.NewCmdDelete, &craneOptions, lang.CmdToolsRegistryDeleteExample, 0))
 	cmd.AddCommand(zarfCraneInternalWrapper(craneCmd.NewCmdDigest, &craneOptions, lang.CmdToolsRegistryDigestExample, 0))
 	cmd.AddCommand(zarfCraneInternalWrapper(craneCmd.NewCmdManifest, &craneOptions, lang.CmdToolsRegistryManifestExample, 0))
-	cmd.AddCommand(zarfCraneInternalWrapper(craneCmd.NewCmdExport, &craneOptions, lang.CmdToolsRegistryExportExample, 0))
 	cmd.AddCommand(craneCmd.NewCmdVersion())
 	cmd.PersistentFlags().BoolVarP(&o.verbose, "verbose", "v", false, lang.CmdToolsRegistryFlagVerbose)
 	cmd.PersistentFlags().BoolVar(&o.insecure, "insecure", false, lang.CmdToolsRegistryFlagInsecure)
@@ -210,23 +212,6 @@ func newRegistryLoginCommand() *cobra.Command {
 		return nil
 	}
 	return craneCmd
-}
-
-func newRegistryCopyCommand(craneOpts *[]crane.Option) *cobra.Command {
-	cmd := craneCmd.NewCmdCopy(craneOpts)
-	// Store crane's original PreRunE if it exists
-	originalPreRunE := cmd.PreRunE
-	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
-		// No package information is available so do not pass in a list of architectures
-		*craneOpts = append(*craneOpts, crane.WithPlatform(nil))
-		// return the original pre run
-		if originalPreRunE != nil {
-			return originalPreRunE(cmd, args)
-		}
-		return nil
-	}
-
-	return cmd
 }
 
 type registryCatalogOptions struct {
@@ -368,7 +353,7 @@ func (o *registryPruneOptions) run(cmd *cobra.Command, _ []string) error {
 	}
 
 	if tunnel != nil {
-		l.Info("opening a tunnel to the Zarf registry", "local-endpoint", registryEndpoint, "cluster-address", zarfState.RegistryInfo.Address)
+		l.Info("opening a tunnel to the Zarf registry", "localEndpoint", registryEndpoint, "clusterAddress", zarfState.RegistryInfo.Address)
 		defer tunnel.Close()
 		return tunnel.Wrap(func() error {
 			return doPruneImagesForPackages(ctx, options, zarfState, zarfPackages, registryEndpoint, o.confirm, o.ignoreMissing)
@@ -386,13 +371,19 @@ func doPruneImagesForPackages(ctx context.Context, options []crane.Option, s *st
 
 	// Determine which image digests are currently used by Zarf packages
 	pkgImages := map[string]bool{}
-	for _, pkg := range zarfPackages {
+	for _, depPkg := range zarfPackages {
+		if depPkg.GetPackageConnectivity() == state.PackageConnectivityConnected {
+			continue
+		}
 		deployedComponents := map[string]bool{}
-		for _, depComponent := range pkg.DeployedComponents {
+		for _, depComponent := range depPkg.DeployedComponents {
 			deployedComponents[depComponent.Name] = true
 		}
-
-		for _, component := range pkg.Data.Components {
+		pkg, err := depPkg.Definition()
+		if err != nil {
+			return err
+		}
+		for _, component := range pkg.Components {
 			if _, ok := deployedComponents[component.Name]; ok {
 				for _, image := range component.GetImages() {
 					// We use the no checksum image since it will always exist and will share the same digest with other tags
@@ -560,7 +551,7 @@ func zarfCraneInternalWrapper(commandToWrap func(*[]crane.Option) *cobra.Command
 		}
 
 		if tunnel != nil {
-			l.Info("opening a tunnel to the Zarf registry", "local-endpoint", endpoint, "cluster-address", s.RegistryInfo.Address)
+			l.Info("opening a tunnel to the Zarf registry", "localEndpoint", endpoint, "clusterAddress", s.RegistryInfo.Address)
 
 			defer tunnel.Close()
 
@@ -574,4 +565,31 @@ func zarfCraneInternalWrapper(commandToWrap func(*[]crane.Option) *cobra.Command
 	}
 
 	return wrappedCommand
+}
+
+type registryLogoutOptions struct {
+	originalRunFn func(cmd *cobra.Command, args []string) error
+}
+
+func newRegistryLogoutCommand() *cobra.Command {
+	o := &registryLogoutOptions{}
+	craneCmd := craneCmd.NewCmdAuthLogout()
+	o.originalRunFn = craneCmd.RunE
+	craneCmd.RunE = o.run
+
+	craneCmd.Short = lang.CmdToolsRegistryLogoutShort
+	craneCmd.Example = lang.CmdToolsRegistryLogoutExample
+
+	craneCmd.PreRunE = func(_ *cobra.Command, args []string) error {
+		if len(args) == 0 {
+			return errors.New(lang.CmdToolsRegistryLogoutPromptNoRegistryProvidedErr)
+		}
+		return nil
+	}
+
+	return craneCmd
+}
+
+func (o *registryLogoutOptions) run(cmd *cobra.Command, args []string) error {
+	return o.originalRunFn(cmd, args)
 }

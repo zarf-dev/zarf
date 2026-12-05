@@ -38,8 +38,12 @@ func TestConnectAndCreds(t *testing.T) {
 
 	connectToZarfServices(ctx, t)
 
-	// Because we use kubectl scale in an earlier command we use force conflicts to get those fields back
-	stdOut, stdErr, err := e2e.Zarf(t, "tools", "update-creds", "--confirm", "--force-conflicts")
+	stdOut, stdErr, err := e2e.Zarf(t, "tools", "update-creds", "registry", "--confirm")
+	require.NoError(t, err, stdOut, stdErr)
+	stdOut, stdErr, err = e2e.Zarf(t, "tools", "update-creds", "git", "--confirm")
+	require.NoError(t, err, stdOut, stdErr)
+	// Because we use kubectl scale the agent in an earlier command we force conflict
+	stdOut, stdErr, err = e2e.Zarf(t, "tools", "update-creds", "agent", "--confirm", "--force-conflicts")
 	require.NoError(t, err, stdOut, stdErr)
 
 	newAgentSecretData, _, err := e2e.Kubectl(t, "get", "secret", "agent-hook-tls", "-n", "zarf", "-o", "jsonpath={.data}")
@@ -47,7 +51,6 @@ func TestConnectAndCreds(t *testing.T) {
 	newState, err := c.LoadState(ctx)
 	require.NoError(t, err)
 	require.NotEqual(t, prevAgentSecretData, newAgentSecretData)
-	require.NotEqual(t, oldState.ArtifactServer.PushToken, newState.ArtifactServer.PushToken)
 	require.NotEqual(t, oldState.GitServer.PushPassword, newState.GitServer.PushPassword)
 
 	connectToZarfServices(ctx, t)
@@ -116,9 +119,6 @@ func connectToZarfServices(ctx context.Context, t *testing.T) {
 	stdOut, stdErr, err = e2e.Zarf(t, "tools", "get-creds", "git-readonly", "--log-format=console", "--no-color")
 	require.NoError(t, err, stdOut, stdErr)
 	gitPullPassword := strings.TrimSpace(stdOut)
-	stdOut, stdErr, err = e2e.Zarf(t, "tools", "get-creds", "artifact", "--log-format=console", "--no-color")
-	require.NoError(t, err, stdOut, stdErr)
-	gitArtifactToken := strings.TrimSpace(stdOut)
 
 	// Connect to Gitea
 	c, err := cluster.New(ctx)
@@ -138,10 +138,6 @@ func connectToZarfServices(ctx context.Context, t *testing.T) {
 	require.Equal(t, 200, respGit.StatusCode)
 	gitPullURL := fmt.Sprintf("http://zarf-git-read-user:%s@%s/api/v1/user", gitPullPassword, endpoints[0])
 	respGit, err = http.Get(gitPullURL)
-	require.NoError(t, err)
-	require.Equal(t, 200, respGit.StatusCode)
-	gitArtifactURL := fmt.Sprintf("http://zarf-git-user:%s@%s/api/v1/user", gitArtifactToken, endpoints[0])
-	respGit, err = http.Get(gitArtifactURL)
 	require.NoError(t, err)
 	require.Equal(t, 200, respGit.StatusCode)
 }

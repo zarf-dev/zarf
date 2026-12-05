@@ -22,7 +22,7 @@ type ZarfComponent struct {
 	Only ZarfComponentOnlyTarget `json:"only,omitempty"`
 
 	// [Deprecated] Create a user selector field based on all components in the same group. This will be removed in Zarf v1.0.0. Consider using 'only.flavor' instead.
-	DeprecatedGroup string `json:"group,omitempty" jsonschema:"deprecated=true"`
+	DeprecatedGroup string `json:"group,omitempty" jsonschema_extras:"deprecated=true"`
 
 	// Import a component from another Zarf package.
 	Import ZarfComponentImport `json:"import,omitempty"`
@@ -34,7 +34,7 @@ type ZarfComponent struct {
 	Charts []ZarfChart `json:"charts,omitempty"`
 
 	// [Deprecated] Datasets to inject into a container in the target cluster.
-	DataInjections []ZarfDataInjection `json:"dataInjections,omitempty" jsonschema:"deprecated=true"`
+	DataInjections []ZarfDataInjection `json:"dataInjections,omitempty" jsonschema_extras:"deprecated=true"`
 
 	// Files or folders to place on disk during package deployment.
 	Files []ZarfFile `json:"files,omitempty"`
@@ -49,14 +49,30 @@ type ZarfComponent struct {
 	Repos []string `json:"repos,omitempty"`
 
 	// [Deprecated] (replaced by actions) Custom commands to run before or after package deployment. This will be removed in Zarf v1.0.0.
-	DeprecatedScripts DeprecatedZarfComponentScripts `json:"scripts,omitempty" jsonschema:"deprecated=true"`
+	DeprecatedScripts DeprecatedZarfComponentScripts `json:"scripts,omitempty" jsonschema_extras:"deprecated=true"`
 
 	// Custom commands to run at various stages of a package lifecycle.
 	Actions ZarfComponentActions `json:"actions,omitempty"`
 
 	// List of resources to health check after deployment
 	HealthChecks []NamespacedObjectKindReference `json:"healthChecks,omitempty"`
+
+	// Groups of sensitive .State fields this component may access in Go templates (manifests, files, actions with template: true).
+	// Valid values: "registryCredentials", "gitCredentials", "agentCerts".
+	StateAccess []StateAccessKey `json:"stateAccess,omitempty"`
 }
+
+// StateAccessKey identifies a named group of sensitive state fields available in {{ .State }} Go templates.
+type StateAccessKey string
+
+const (
+	// StateAccessRegistryCredentials unlocks .State.Registry.{PushPassword,PullPassword,Secret,Htpasswd}.
+	StateAccessRegistryCredentials StateAccessKey = "registryCredentials"
+	// StateAccessGitCredentials unlocks .State.Git.{PushPassword,PullPassword}.
+	StateAccessGitCredentials StateAccessKey = "gitCredentials"
+	// StateAccessAgentCerts unlocks .State.Agent.{CA,Cert,Key} (base64-encoded).
+	StateAccessAgentCerts StateAccessKey = "agentCerts"
+)
 
 // ImageArchive points to an archived file containing an OCI layout
 type ImageArchive struct {
@@ -79,6 +95,8 @@ type NamespacedObjectKindReference struct {
 }
 
 // RequiresCluster returns if the component requires a cluster connection to deploy.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func (c ZarfComponent) RequiresCluster() bool {
 	hasImages := len(c.Images) > 0
 	hasImageArchives := len(c.ImageArchives) > 0
@@ -96,6 +114,8 @@ func (c ZarfComponent) RequiresCluster() bool {
 }
 
 // IsRequired returns if the component is required or not.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func (c ZarfComponent) IsRequired() bool {
 	if c.Required != nil {
 		return *c.Required
@@ -105,6 +125,8 @@ func (c ZarfComponent) IsRequired() bool {
 }
 
 // GetImages returns all images specified in the component, including those from ImageArchives.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func (c ZarfComponent) GetImages() []string {
 	images := []string{}
 
@@ -126,6 +148,8 @@ var supportedOS = []string{"linux", "darwin", "windows", ""}
 // The supported operating systems are: linux, darwin, windows.
 //
 // An empty string signifies no OS restrictions.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func SupportedOS() []string {
 	return supportedOS
 }
@@ -162,13 +186,15 @@ type ZarfFile struct {
 	Symlinks []string `json:"symlinks,omitempty"`
 	// Local folder or file to be extracted from a 'source' archive.
 	ExtractPath string `json:"extractPath,omitempty"`
-	// [alpha]
+	// [beta]
 	// Template enables go-templates inside manifests. This is useful for parameterizing fields that the value will be
 	// known at deploy-time. See documentation for Zarf Values for how to set these values.
 	Template *bool `json:"template,omitempty"`
 }
 
 // IsTemplate returns if the ZarfFile should be templated or not.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func (f ZarfFile) IsTemplate() bool {
 	if f.Template != nil {
 		return *f.Template
@@ -181,9 +207,9 @@ func (f ZarfFile) IsTemplate() bool {
 // ZarfChart defines a helm chart to be deployed.
 type ZarfChart struct {
 	// The name of the chart within Zarf; note that this must be unique and does not need to be the same as the name in the chart repo.
-	Name string `json:"name"`
+	Name string `json:"name" jsonschema:"pattern=^[^/\\\\]*$"`
 	// The version of the chart to deploy; for git-based charts this is also the tag of the git repo by default (when not using the '@' syntax for 'repos').
-	Version string `json:"version,omitempty"`
+	Version string `json:"version,omitempty" jsonschema:"pattern=^[^/\\\\]*$"`
 	// The URL of the OCI registry, chart repository, or git repo where the helm chart is stored.
 	URL string `json:"url,omitempty" jsonschema:"example=OCI registry: oci://ghcr.io/stefanprodan/charts/podinfo,example=helm chart repo: https://stefanprodan.github.io/podinfo,example=git repo: https://github.com/stefanprodan/podinfo (note the '@' syntax for 'repos' is supported here too)"`
 	// The name of a chart within a Helm repository (defaults to the Zarf name of the chart).
@@ -200,9 +226,11 @@ type ZarfChart struct {
 	NoWait bool `json:"noWait,omitempty"`
 	// List of local values file paths or remote URLs to include in the package; these will be merged together when deployed.
 	ValuesFiles []string `json:"valuesFiles,omitempty"`
+	// [beta] List of local values file paths or remote URLs that will have Go templates applied at deploy time
+	TemplatedValuesFiles []string `json:"templatedValuesFiles,omitempty"`
 	// [alpha] List of variables to set in the Helm chart.
 	Variables []ZarfChartVariable `json:"variables,omitempty"`
-	// [alpha] List of values sources to their Helm override target
+	// [beta] List of values sources to their Helm override target
 	Values []ZarfChartValue `json:"values,omitempty"`
 	// Whether or not to validate the values.yaml schema, defaults to true. Necessary in the air-gap when the JSON Schema references resources on the internet.
 	SchemaValidation *bool `json:"schemaValidation,omitempty"`
@@ -216,6 +244,8 @@ type ZarfChart struct {
 }
 
 // ShouldRunSchemaValidation returns if Helm schema validation should be run or not
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func (zc ZarfChart) ShouldRunSchemaValidation() bool {
 	if zc.SchemaValidation != nil {
 		return *zc.SchemaValidation
@@ -224,6 +254,8 @@ func (zc ZarfChart) ShouldRunSchemaValidation() bool {
 }
 
 // GetServerSideApply returns server side apply with default of "auto" if it is not set
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func (zc ZarfChart) GetServerSideApply() string {
 	if zc.ServerSideApply == "" {
 		return "auto"
@@ -244,15 +276,17 @@ type ZarfChartVariable struct {
 // ZarfChartValue maps a Zarf Value key to a Helm Value.
 type ZarfChartValue struct {
 	// Path to Zarf values key. A single dot (.) represents the root.
-	SourcePath string `json:"sourcePath" jsonschema:"pattern=^(\\.|\\.[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*)$,example=.registry.port"`
+	SourcePath string `json:"sourcePath" jsonschema:"pattern=^(\\.|\\.[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*)$,example=.registry"`
 	// Path to chart values key. A single dot (.) represents the root.
-	TargetPath string `json:"targetPath" jsonschema:"pattern=^(\\.|\\.[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*)$,example=.service.port"`
+	TargetPath string `json:"targetPath" jsonschema:"pattern=^(\\.|\\.[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*)$,example=.distribution"`
+	// Paths under sourcePath to omit when mapping to the target. Each path must be a descendant of sourcePath.
+	ExcludePaths []string `json:"excludePaths,omitempty" jsonschema:"pattern=^\\.[a-zA-Z0-9_-]+(\\.[a-zA-Z0-9_-]+)*$,example=.registry.image"`
 }
 
 // ZarfManifest defines raw manifests Zarf will deploy as a helm chart.
 type ZarfManifest struct {
 	// A name to give this collection of manifests; this will become the name of the dynamically-created helm chart.
-	Name string `json:"name"`
+	Name string `json:"name" jsonschema:"pattern=^[^/\\\\]*$"`
 	// The namespace to deploy the manifests to.
 	Namespace string `json:"namespace,omitempty"`
 	// List of local K8s YAML files or remote URLs to deploy (in order).
@@ -272,13 +306,15 @@ type ZarfManifest struct {
 	//              was used when the chart was first installed
 	// Defaults to "auto" when omitted.
 	ServerSideApply string `json:"serverSideApply,omitempty" jsonschema:"enum=true,enum=false,enum=auto"`
-	// [alpha]
+	// [beta]
 	// Template enables go-templates inside manifests. This is useful for parameterizing fields that the value will be
 	// known at deploy-time. See documentation for Zarf Values for how to set these values.
 	Template *bool `json:"template,omitempty"`
 }
 
 // GetServerSideApply returns server side apply with default of "auto" if it is not set
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func (m ZarfManifest) GetServerSideApply() string {
 	if m.ServerSideApply == "" {
 		return "auto"
@@ -287,6 +323,8 @@ func (m ZarfManifest) GetServerSideApply() string {
 }
 
 // IsTemplate returns if the ZarfFile should be templated.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func (m ZarfManifest) IsTemplate() bool {
 	if m.Template != nil {
 		return *m.Template
@@ -369,7 +407,7 @@ type ZarfComponentAction struct {
 	// (cmd only) Indicates a preference for a shell for the provided cmd to be executed in on supported operating systems.
 	Shell *Shell `json:"shell,omitempty"`
 	// [Deprecated] (replaced by setVariables) (onDeploy/cmd only) The name of a variable to update with the output of the command. This variable will be available to all remaining actions and components in the package. This will be removed in Zarf v1.0.0.
-	DeprecatedSetVariable string `json:"setVariable,omitempty" jsonschema:"pattern=^[A-Z0-9_]+$"`
+	DeprecatedSetVariable string `json:"setVariable,omitempty" jsonschema:"pattern=^[A-Z0-9_]+$" jsonschema_extras:"deprecated=true"`
 	// (onDeploy/cmd only) An array of variables to update with the output of the command. These variables will be available to all remaining actions and components in the package.
 	SetVariables []Variable `json:"setVariables,omitempty"`
 	// (onDeploy/onRemove/cmd only) An array of variables to update with the output of the command. These variables will be available to all remaining actions and components in the package.
@@ -383,6 +421,8 @@ type ZarfComponentAction struct {
 }
 
 // ShouldTemplate returns if the action cmd should be templated or not.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func (a ZarfComponentAction) ShouldTemplate() bool {
 	if a.Template != nil {
 		return *a.Template

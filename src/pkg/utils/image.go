@@ -12,10 +12,10 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/defenseunicorns/pkg/helpers/v2"
 	v1 "github.com/google/go-containerregistry/pkg/v1"
 	"github.com/google/go-containerregistry/pkg/v1/layout"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 )
 
@@ -35,8 +35,6 @@ func LoadOCIImage(imgPath string, refInfo transform.Image) (v1.Image, error) {
 	// Search through all the manifests within this package until we find the annotation that matches our ref
 	for _, manifest := range idxManifest.Manifests {
 		if manifest.Annotations[ocispec.AnnotationBaseImageName] == refInfo.Reference ||
-			// A backwards compatibility shim for older Zarf versions that would leave docker.io off of image annotations
-			(manifest.Annotations[ocispec.AnnotationBaseImageName] == refInfo.Path+refInfo.TagOrDigest && refInfo.Host == "docker.io") ||
 			manifest.Annotations[ocispec.AnnotationRefName] == refInfo.Reference {
 			// This is the image we are looking for, load it and then return
 			img, err := layoutPath.Image(manifest.Digest)
@@ -79,6 +77,7 @@ func AddImageNameAnnotation(ociPath string, referenceToDigest map[string]string)
 
 		if baseImageName != "" {
 			manifest.Annotations[ocispec.AnnotationBaseImageName] = baseImageName
+			manifest.Annotations[ocispec.AnnotationRefName] = baseImageName
 			index.Manifests[idx] = manifest
 			delete(referenceToDigest, baseImageName)
 		}

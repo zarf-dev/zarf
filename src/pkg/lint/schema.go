@@ -8,32 +8,46 @@ import (
 	"fmt"
 	"regexp"
 
+	goyaml "github.com/goccy/go-yaml"
 	"github.com/xeipuuv/gojsonschema"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
-	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/schema"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 )
 
-// ValidatePackageSchemaAtPath checks the Zarf package against the Zarf schema
-// If path is a directory, it will look for layout.ZarfYAML within it.
-// If path is a file, it will use that file directly.
-func ValidatePackageSchemaAtPath(path string, setVariables map[string]string) ([]PackageFinding, error) {
+// ValidatePackageSchemaV1Alpha1 validates a package's fields against the v1alpha1 schema.
+// Use an untyped value to retain unknown fields for validation.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
+func ValidatePackageSchemaV1Alpha1(pkg any, setVariables map[string]string) ([]PackageFinding, error) {
+	if err := templateZarfObj(&pkg, setVariables); err != nil {
+		return nil, err
+	}
+	return getSchemaFindings(schema.GetV1Alpha1Schema(), pkg)
+}
+
+// ValidatePackageSchemaBytesV1Beta1 checks v1beta1 Zarf package bytes against the v1beta1 package schema.
+func ValidatePackageSchemaBytesV1Beta1(b []byte) ([]PackageFinding, error) {
 	var untypedZarfPackage interface{}
-
-	pkgPath, err := layout.ResolvePackagePath(path)
-	if err != nil {
-		return nil, fmt.Errorf("unable to access path %q: %w", path, err)
-	}
-
-	if err := utils.ReadYaml(pkgPath.ManifestFile, &untypedZarfPackage); err != nil {
+	if err := goyaml.Unmarshal(b, &untypedZarfPackage); err != nil {
 		return nil, err
 	}
-	jsonSchema := schema.GetV1Alpha1Schema()
-	if err := templateZarfObj(&untypedZarfPackage, setVariables); err != nil {
+	return ValidatePackageSchemaV1Beta1(untypedZarfPackage)
+}
+
+// ValidatePackageSchemaV1Beta1 validates a package's fields against the v1beta1 schema.
+// Use an untyped value to retain unknown fields for validation.
+func ValidatePackageSchemaV1Beta1(pkg any) ([]PackageFinding, error) {
+	return getSchemaFindings(schema.GetV1Beta1Schema(), pkg)
+}
+
+// ValidateComponentConfigSchemaBytesV1Beta1 checks a v1beta1 Zarf component config against the v1beta1 component schema.
+func ValidateComponentConfigSchemaBytesV1Beta1(b []byte) ([]PackageFinding, error) {
+	var untypedComponentConfig interface{}
+	if err := goyaml.Unmarshal(b, &untypedComponentConfig); err != nil {
 		return nil, err
 	}
-	return getSchemaFindings(jsonSchema, untypedZarfPackage)
+	return getSchemaFindings(schema.GetV1Beta1ComponentSchema(), untypedComponentConfig)
 }
 
 func makeFieldPathYqCompat(field string) string {
