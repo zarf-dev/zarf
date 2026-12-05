@@ -166,9 +166,14 @@ func AssemblePackage(ctx context.Context, resolvedPackage *load.ResolvedPackage,
 			if layout.UsesGranularResourceLayout(pkg) && !opts.SkipSBOM {
 				addDeclaredSBOMImageReference(declaredImageReferences, image.Name, refInfo)
 			}
+			pin, err := pinnedManifestDigest(image, refInfo, pkg.Metadata.Architecture)
+			if err != nil {
+				return nil, fmt.Errorf("component %q: %w", component.Name, err)
+			}
 			componentImages = append(componentImages, images.ImageRequest{
-				Image:  refInfo,
-				Source: image.Source.GetSource(),
+				Image:          refInfo,
+				Source:         image.Source.GetSource(),
+				ManifestDigest: pin,
 			})
 		}
 	}
@@ -192,6 +197,16 @@ func AssemblePackage(ctx context.Context, resolvedPackage *load.ResolvedPackage,
 		// Sort images index to make build reproducible.
 		if err := utils.SortImagesIndex(filepath.Join(buildPath, layout.ImagesDir)); err != nil {
 			return nil, err
+		}
+	}
+
+	if definition.GetAPIVersion() == v1beta1.APIVersion {
+		definition.Build.Images = nil
+		if len(manifests) > 0 {
+			definition.Build.Images, err = collectImageObservations(filepath.Join(buildPath, layout.ImagesDir), pkg.Components, pkg.Metadata.Architecture)
+			if err != nil {
+				return nil, err
+			}
 		}
 	}
 

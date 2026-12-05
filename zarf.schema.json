@@ -76,6 +76,60 @@
               "description": "The machine name that created this package.",
               "type": "string"
             },
+            "images": {
+              "description": "Platform-specific images packaged for each component image reference.",
+              "items": {
+                "additionalProperties": false,
+                "description": "ImageObservation records one packaged platform-specific image manifest for a component image reference.",
+                "patternProperties": {
+                  "^x-": {}
+                },
+                "properties": {
+                  "component": {
+                    "description": "The component that declares the image.",
+                    "type": "string"
+                  },
+                  "digest": {
+                    "description": "The digest of the packaged image manifest.",
+                    "type": "string"
+                  },
+                  "platform": {
+                    "additionalProperties": false,
+                    "description": "The platform of the packaged image manifest.",
+                    "patternProperties": {
+                      "^x-": {}
+                    },
+                    "properties": {
+                      "architecture": {
+                        "description": "The CPU architecture, such as amd64.",
+                        "type": "string"
+                      },
+                      "os": {
+                        "description": "The operating system, such as linux.",
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "os",
+                      "architecture"
+                    ],
+                    "type": "object"
+                  },
+                  "reference": {
+                    "description": "The image reference as declared in the component, including image archive entries.",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "component",
+                  "reference",
+                  "platform",
+                  "digest"
+                ],
+                "type": "object"
+              },
+              "type": "array"
+            },
             "migrations": {
               "description": "Any migrations that have been run on this package.",
               "items": {
@@ -2610,6 +2664,49 @@
                     "id": {
                       "description": "Optional ID, unique within the component; matching IDs let importing components replace regular images.",
                       "type": "string"
+                    },
+                    "manifests": {
+                      "description": "Platform-specific manifest declarations. Each entry requires a platform and may pin an immutable image manifest digest.",
+                      "items": {
+                        "additionalProperties": false,
+                        "description": "ImageManifest declares a platform-specific image manifest.",
+                        "patternProperties": {
+                          "^x-": {}
+                        },
+                        "properties": {
+                          "digest": {
+                            "description": "Optional digest of the image manifest (not an image index) for this platform.",
+                            "type": "string"
+                          },
+                          "platform": {
+                            "additionalProperties": false,
+                            "description": "The platform of the image manifest.",
+                            "patternProperties": {
+                              "^x-": {}
+                            },
+                            "properties": {
+                              "architecture": {
+                                "description": "The CPU architecture, such as amd64.",
+                                "type": "string"
+                              },
+                              "os": {
+                                "description": "The operating system, such as linux.",
+                                "type": "string"
+                              }
+                            },
+                            "required": [
+                              "os",
+                              "architecture"
+                            ],
+                            "type": "object"
+                          }
+                        },
+                        "required": [
+                          "platform"
+                        ],
+                        "type": "object"
+                      },
+                      "type": "array"
                     },
                     "name": {
                       "description": "The image reference.",

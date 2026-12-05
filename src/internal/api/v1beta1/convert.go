@@ -31,6 +31,7 @@ func PackageFromV1beta1(pkg v1beta1.Package) api.Package {
 			ProvenanceFiles:     pkg.Build.ProvenanceFiles,
 			AggregateChecksum:   pkg.Build.AggregateChecksum,
 			VersionRequirements: VersionRequirementsToGeneric(pkg.Build.VersionRequirements),
+			Images:              imageObservationsToGeneric(pkg.Build.Images),
 		},
 		Values: api.Values{
 			Files:  pkg.Values.Files,
@@ -61,6 +62,66 @@ func VersionRequirementsToGeneric(requirements []v1beta1.VersionRequirement) []a
 		converted = append(converted, api.VersionRequirement{
 			Version: requirement.Version,
 			Reason:  requirement.Reason,
+		})
+	}
+	return converted
+}
+
+func imageManifestsToGeneric(manifests []v1beta1.ImageManifest) []api.ImageManifest {
+	if len(manifests) == 0 {
+		return nil
+	}
+	converted := make([]api.ImageManifest, 0, len(manifests))
+	for _, m := range manifests {
+		converted = append(converted, api.ImageManifest{
+			Platform: api.ImagePlatform{OS: m.Platform.OS, Architecture: m.Platform.Architecture},
+			Digest:   m.Digest,
+		})
+	}
+	return converted
+}
+
+func imageManifestsFromGeneric(manifests []api.ImageManifest) []v1beta1.ImageManifest {
+	if len(manifests) == 0 {
+		return nil
+	}
+	converted := make([]v1beta1.ImageManifest, 0, len(manifests))
+	for _, m := range manifests {
+		converted = append(converted, v1beta1.ImageManifest{
+			Platform: v1beta1.ImagePlatform{OS: m.Platform.OS, Architecture: m.Platform.Architecture},
+			Digest:   m.Digest,
+		})
+	}
+	return converted
+}
+
+func imageObservationsToGeneric(observations []v1beta1.ImageObservation) []api.ImageObservation {
+	if len(observations) == 0 {
+		return nil
+	}
+	converted := make([]api.ImageObservation, 0, len(observations))
+	for _, o := range observations {
+		converted = append(converted, api.ImageObservation{
+			Component: o.Component,
+			Reference: o.Reference,
+			Platform:  api.ImagePlatform{OS: o.Platform.OS, Architecture: o.Platform.Architecture},
+			Digest:    o.Digest,
+		})
+	}
+	return converted
+}
+
+func imageObservationsFromGeneric(observations []api.ImageObservation) []v1beta1.ImageObservation {
+	if len(observations) == 0 {
+		return nil
+	}
+	converted := make([]v1beta1.ImageObservation, 0, len(observations))
+	for _, o := range observations {
+		converted = append(converted, v1beta1.ImageObservation{
+			Component: o.Component,
+			Reference: o.Reference,
+			Platform:  v1beta1.ImagePlatform{OS: o.Platform.OS, Architecture: o.Platform.Architecture},
+			Digest:    o.Digest,
 		})
 	}
 	return converted
@@ -119,9 +180,10 @@ func componentToGeneric(c v1beta1.Component) api.Component {
 
 	for _, img := range c.Images {
 		gc.Images = append(gc.Images, api.Image{
-			ID:     img.ID,
-			Name:   img.Name,
-			Source: api.ImageSource(img.Source),
+			ID:        img.ID,
+			Name:      img.Name,
+			Source:    api.ImageSource(img.Source),
+			Manifests: imageManifestsToGeneric(img.Manifests),
 		})
 	}
 
@@ -380,6 +442,7 @@ func buildFromGeneric(b api.BuildData) v1beta1.BuildData {
 	}
 
 	out.AggregateChecksum = b.AggregateChecksum
+	out.Images = imageObservationsFromGeneric(b.Images)
 
 	for _, vr := range b.VersionRequirements {
 		out.VersionRequirements = append(out.VersionRequirements, v1beta1.VersionRequirement{
@@ -439,9 +502,10 @@ func componentFromGeneric(c api.Component) v1beta1.Component {
 			source = api.ImageSourceRegistry
 		}
 		bc.Images = append(bc.Images, v1beta1.Image{
-			ID:     img.ID,
-			Name:   img.Name,
-			Source: v1beta1.ImageSource(source),
+			ID:        img.ID,
+			Name:      img.Name,
+			Source:    v1beta1.ImageSource(source),
+			Manifests: imageManifestsFromGeneric(img.Manifests),
 		})
 	}
 

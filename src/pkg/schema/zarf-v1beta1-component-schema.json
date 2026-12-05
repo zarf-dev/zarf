@@ -780,6 +780,13 @@
           "description": "Optional ID, unique within the component; matching IDs let importing components replace regular images.",
           "type": "string"
         },
+        "manifests": {
+          "description": "Platform-specific manifest declarations. Each entry requires a platform and may pin an immutable image manifest digest.",
+          "items": {
+            "$ref": "#/$defs/ImageManifest"
+          },
+          "type": "array"
+        },
         "name": {
           "description": "The image reference.",
           "type": "string"
@@ -821,6 +828,49 @@
       "required": [
         "path",
         "images"
+      ],
+      "type": "object"
+    },
+    "ImageManifest": {
+      "additionalProperties": false,
+      "description": "ImageManifest declares a platform-specific image manifest.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "digest": {
+          "description": "Optional digest of the image manifest (not an image index) for this platform.",
+          "type": "string"
+        },
+        "platform": {
+          "$ref": "#/$defs/ImagePlatform",
+          "description": "The platform of the image manifest."
+        }
+      },
+      "required": [
+        "platform"
+      ],
+      "type": "object"
+    },
+    "ImagePlatform": {
+      "additionalProperties": false,
+      "description": "ImagePlatform identifies the operating system and CPU architecture of an image manifest.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "architecture": {
+          "description": "The CPU architecture, such as amd64.",
+          "type": "string"
+        },
+        "os": {
+          "description": "The operating system, such as linux.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "os",
+        "architecture"
       ],
       "type": "object"
     },

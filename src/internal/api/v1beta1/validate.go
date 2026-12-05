@@ -10,6 +10,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/opencontainers/go-digest"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
@@ -168,6 +169,9 @@ func ValidateComponent(component v1beta1.Component) ValidationErrors {
 	for _, err := range ValidateImageIDs(component.ComponentSpec) {
 		errs = append(errs, fmt.Errorf("component %q: %w", component.Name, err))
 	}
+	for _, err := range ValidateImageManifests(component.ComponentSpec) {
+		errs = append(errs, fmt.Errorf("component %q: %w", component.Name, err))
+	}
 	for _, file := range component.Files {
 		algorithm, digest, hasPrefix := strings.Cut(file.Checksum, ":")
 		if !hasPrefix {
@@ -234,6 +238,34 @@ func ValidateImageIDs(spec v1beta1.ComponentSpec) ValidationErrors {
 	for i, archive := range spec.ImageArchives {
 		for j, image := range archive.Images {
 			check(image.ID, fmt.Sprintf("imageArchives[%d].images[%d]", i, j))
+		}
+	}
+	return errs
+}
+
+// ValidateImageManifests checks the shape of image manifest declarations. Platform applicability and
+// membership depend on the package architecture and registry content, so package create checks them.
+func ValidateImageManifests(spec v1beta1.ComponentSpec) ValidationErrors {
+	var errs ValidationErrors
+	for i, image := range spec.Images {
+		seen := make(map[v1beta1.ImageManifest]int, len(image.Manifests))
+		for k, m := range image.Manifests {
+			if m.Platform.OS == "" {
+				errs = append(errs, fmt.Errorf("images[%d].manifests[%d].platform.os is required", i, k))
+			}
+			if m.Platform.Architecture == "" {
+				errs = append(errs, fmt.Errorf("images[%d].manifests[%d].platform.architecture is required", i, k))
+			}
+			if m.Digest != "" {
+				if _, err := digest.Parse(m.Digest); err != nil {
+					errs = append(errs, fmt.Errorf("images[%d].manifests[%d].digest %q is invalid: %w", i, k, m.Digest, err))
+				}
+			}
+			if first, exists := seen[m]; exists {
+				errs = append(errs, fmt.Errorf("images[%d].manifests[%d] duplicates manifests[%d]", i, k, first))
+				continue
+			}
+			seen[m] = k
 		}
 	}
 	return errs

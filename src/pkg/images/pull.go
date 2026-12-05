@@ -55,10 +55,13 @@ type PullOptions struct {
 	PlainHTTP bool
 }
 
-// ImageRequest pairs an image with its source. An empty Source means registry.
+// ImageRequest pairs an image with its source and an optional manifest digest pin. An empty Source means registry.
 type ImageRequest struct {
 	Image  transform.Image
 	Source api.ImageSource
+	// ManifestDigest, when set on a tag-based registry image, selects this image manifest digest from the
+	// image's repository instead of resolving the tag. It is ignored for digest-based references and daemon sources.
+	ManifestDigest string
 }
 
 type imagePullInfo struct {
@@ -89,17 +92,28 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 		return nil, fmt.Errorf("destination directory is required")
 	}
 	uniqueImages := make([]ImageRequest, 0, len(imageList))
-	seenSources := make(map[string]api.ImageSource, len(imageList))
+	seen := make(map[string]int, len(imageList))
 	for _, request := range imageList {
 		request.Source = request.Source.GetSource()
-		if previous, exists := seenSources[request.Image.Reference]; exists {
-			if previous != request.Source {
-				return nil, fmt.Errorf("image %q has conflicting sources %q and %q", request.Image.Reference, previous, request.Source)
-			}
+		ref := request.Image.Reference
+		i, exists := seen[ref]
+		if !exists {
+			seen[ref] = len(uniqueImages)
+			uniqueImages = append(uniqueImages, request)
 			continue
 		}
-		seenSources[request.Image.Reference] = request.Source
-		uniqueImages = append(uniqueImages, request)
+		previous := uniqueImages[i]
+		if previous.Source != request.Source {
+			return nil, fmt.Errorf("image %q has conflicting sources %q and %q", ref, previous.Source, request.Source)
+		}
+		if request.ManifestDigest == "" || request.ManifestDigest == previous.ManifestDigest {
+			continue
+		}
+		if previous.ManifestDigest != "" {
+			return nil, fmt.Errorf("image %q has conflicting manifest digests %q and %q", ref, previous.ManifestDigest, request.ManifestDigest)
+		}
+		// The image layout stores one root per reference, so the pinned request wins.
+		uniqueImages[i].ManifestDigest = request.ManifestDigest
 	}
 	imageList = uniqueImages
 	l := logger.From(ctx)
@@ -210,20 +224,30 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			repo.PlainHTTP = plainHTTP
 
 			fetchOpts := oras.DefaultFetchBytesOptions
-			desc, b, err := oras.FetchBytes(ectx, repo, image.overridden.Reference, fetchOpts)
+			pinned := image.request.ManifestDigest != "" && image.request.Image.Digest == ""
+			fetchRef := image.overridden.Reference
+			if pinned {
+				pinnedRef := ref
+				pinnedRef.Reference = image.request.ManifestDigest
+				fetchRef = pinnedRef.String()
+			}
+			desc, b, err := oras.FetchBytes(ectx, repo, fetchRef, fetchOpts)
 			if err != nil {
 				if image.request.Source == api.ImageSourceRegistry {
-					return fmt.Errorf("unable to fetch registry image %q: %w", image.overridden.Reference, err)
+					return fmt.Errorf("unable to fetch registry image %q: %w", fetchRef, err)
 				}
 				// TODO we could use the k8s library for backoffs here - https://github.com/kubernetes/kubernetes/blob/master/staging/src/k8s.io/apimachinery/pkg/util/wait/backoff.go
 				if strings.Contains(err.Error(), "toomanyrequests") {
 					return fmt.Errorf("rate limited by registry: %w", err)
 				}
-				l.Warn("unable to find image, attempting pull from docker daemon as fallback", "image", image.overridden.Reference, "err", err)
+				l.Warn("unable to find image, attempting pull from docker daemon as fallback", "image", fetchRef, "err", err)
 				imageListLock.Lock()
 				defer imageListLock.Unlock()
 				dockerFallBackImages = append(dockerFallBackImages, image)
 				return nil
+			}
+			if pinned && !IsManifest(desc.MediaType) {
+				return fmt.Errorf("manifest digest %s for image %q does not identify an image manifest (media type %s)", image.request.ManifestDigest, image.request.Image.Reference, desc.MediaType)
 			}
 
 			isIndexSha := image.request.Image.Digest != "" && IsIndex(desc.MediaType)
@@ -257,7 +281,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			defer imageListLock.Unlock()
 			imagesInfo = append(imagesInfo, imagePullInfo{
 				request:             image.request,
-				registryOverrideRef: image.overridden.Reference,
+				registryOverrideRef: fetchRef,
 				ref:                 image.request.Image.Reference,
 				byteSize:            size,
 				manifestDesc:        desc,

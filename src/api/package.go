@@ -93,6 +93,7 @@ type BuildData struct {
 	VersionRequirements []VersionRequirement
 	ProvenanceFiles     []string
 	AggregateChecksum   string
+	Images              []ImageObservation
 
 	// Deprecated: Only supported by deprecated v1alpha1 packages.
 	DifferentialMissing []string
@@ -416,9 +417,33 @@ func (s ImageSource) GetSource() ImageSource {
 
 // Image represents an OCI image in the package.
 type Image struct {
-	ID     string
-	Name   string
-	Source ImageSource
+	ID        string
+	Name      string
+	Source    ImageSource
+	Manifests []ImageManifest
+}
+
+// ImageManifest declares a platform-specific image manifest and an optional digest pin.
+type ImageManifest struct {
+	Platform ImagePlatform
+	Digest   string
+}
+
+// ImagePlatform identifies the operating system and CPU architecture of an image manifest.
+type ImagePlatform struct {
+	OS           string
+	Architecture string
+}
+
+// String returns the platform as "os/architecture".
+func (p ImagePlatform) String() string { return p.OS + "/" + p.Architecture }
+
+// ImageObservation records one packaged platform-specific image manifest for a component image reference.
+type ImageObservation struct {
+	Component string
+	Reference string
+	Platform  ImagePlatform
+	Digest    string
 }
 
 // ImageArchive defines a tar archive of images to include in the package.

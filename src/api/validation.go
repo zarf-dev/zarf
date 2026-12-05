@@ -50,6 +50,11 @@ func (p Package) Validate() error {
 			add("constants")
 		}
 	}
+	if version == v1alpha1.APIVersion {
+		if len(p.Build.Images) > 0 {
+			add("build.images")
+		}
+	}
 
 	for i, component := range p.Components {
 		path := fmt.Sprintf("components[%d]", i)
@@ -61,6 +66,9 @@ func (p Package) Validate() error {
 			for j, image := range component.Images {
 				if image.Source != ImageSourceRegistryDaemonFallback {
 					errs = append(errs, fmt.Errorf("%s.images[%d].source must be %q in %s", path, j, ImageSourceRegistryDaemonFallback, version))
+				}
+				if len(image.Manifests) > 0 {
+					add(fmt.Sprintf("%s.images[%d].manifests", path, j))
 				}
 			}
 		case v1beta1.APIVersion:

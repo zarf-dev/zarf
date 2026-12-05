@@ -477,6 +477,65 @@ func TestValidateComponentRequiresResolvedChartSource(t *testing.T) {
 	}
 }
 
+func TestValidateComponentImageManifests(t *testing.T) {
+	t.Parallel()
+	const (
+		digestA = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		digestB = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	)
+	amd64 := v1beta1.ImagePlatform{OS: "linux", Architecture: "amd64"}
+	tests := []struct {
+		name      string
+		manifests []v1beta1.ImageManifest
+		want      []string
+	}{
+		{
+			name: "valid declarations",
+			manifests: []v1beta1.ImageManifest{
+				{Platform: amd64, Digest: digestA},
+				{Platform: amd64, Digest: digestB},
+				{Platform: v1beta1.ImagePlatform{OS: "linux", Architecture: "arm64"}},
+			},
+		},
+		{
+			name:      "missing os",
+			manifests: []v1beta1.ImageManifest{{Platform: v1beta1.ImagePlatform{Architecture: "amd64"}}},
+			want:      []string{`component "app": images[0].manifests[0].platform.os is required`},
+		},
+		{
+			name:      "missing architecture",
+			manifests: []v1beta1.ImageManifest{{Platform: v1beta1.ImagePlatform{OS: "linux"}}},
+			want:      []string{`component "app": images[0].manifests[0].platform.architecture is required`},
+		},
+		{
+			name:      "invalid digest",
+			manifests: []v1beta1.ImageManifest{{Platform: amd64, Digest: "sha256:xyz"}},
+			want:      []string{`component "app": images[0].manifests[0].digest "sha256:xyz" is invalid: invalid checksum digest length`},
+		},
+		{
+			name:      "duplicate declaration",
+			manifests: []v1beta1.ImageManifest{{Platform: amd64, Digest: digestA}, {Platform: amd64}, {Platform: amd64, Digest: digestA}},
+			want:      []string{`component "app": images[0].manifests[2] duplicates manifests[0]`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			errs := ValidateComponent(v1beta1.Component{
+				Name: "app",
+				ComponentSpec: v1beta1.ComponentSpec{Images: []v1beta1.Image{
+					{Name: "example.com/app:1.0", Manifests: tt.manifests},
+				}},
+			})
+			if len(tt.want) == 0 {
+				require.Empty(t, errs)
+				return
+			}
+			require.Equal(t, tt.want, validationErrorMessages(errs))
+		})
+	}
+}
+
 func TestValidateComponentActions(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

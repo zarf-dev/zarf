@@ -354,6 +354,62 @@ func TestPull_RejectsConflictingSources(t *testing.T) {
 	}
 }
 
+func TestPull_ManifestDigestPin(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	upstream := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+
+	repo := testutil.NewRepo(t, upstream+"/fixtures/app")
+	var children []ocispec.Descriptor
+	for _, arch := range []string{"amd64", "arm64"} {
+		desc := testutil.PushSinglePlatformImage(ctx, t, repo, arch)
+		desc.Platform = &ocispec.Platform{OS: "linux", Architecture: arch}
+		children = append(children, desc)
+	}
+	index := testutil.PushIndex(ctx, t, repo, children)
+	require.NoError(t, repo.Tag(ctx, index, "1.0"))
+	pinned := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+	other := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+
+	ref, err := transform.ParseImageRef(upstream + "/fixtures/app:1.0")
+	require.NoError(t, err)
+	pull := func(requests ...ImageRequest) (string, error) {
+		dst := t.TempDir()
+		_, err := Pull(ctx, requests, dst, PullOptions{Arch: "amd64", CacheDirectory: t.TempDir()})
+		return dst, err
+	}
+
+	t.Run("pinned request selects manifest instead of tag target", func(t *testing.T) {
+		t.Parallel()
+		dst, err := pull(ImageRequest{Image: ref}, ImageRequest{Image: ref, ManifestDigest: pinned.Digest.String()})
+		require.NoError(t, err)
+		b, err := os.ReadFile(filepath.Join(dst, "index.json"))
+		require.NoError(t, err)
+		var idx ocispec.Index
+		require.NoError(t, json.Unmarshal(b, &idx))
+		var roots []string
+		for _, desc := range idx.Manifests {
+			if desc.Annotations[ocispec.AnnotationRefName] == ref.Reference {
+				roots = append(roots, desc.Digest.String())
+			}
+		}
+		require.Equal(t, []string{pinned.Digest.String()}, roots)
+	})
+	t.Run("index digest is rejected", func(t *testing.T) {
+		t.Parallel()
+		_, err := pull(ImageRequest{Image: ref, ManifestDigest: index.Digest.String()})
+		require.ErrorContains(t, err, "does not identify an image manifest")
+	})
+	t.Run("conflicting pins are rejected", func(t *testing.T) {
+		t.Parallel()
+		_, err := pull(
+			ImageRequest{Image: ref, ManifestDigest: pinned.Digest.String()},
+			ImageRequest{Image: ref, ManifestDigest: other.Digest.String()},
+		)
+		require.ErrorContains(t, err, "conflicting manifest digests")
+	})
+}
+
 func TestPullInvalidCache(t *testing.T) {
 	// pulling an image with an invalid layer in the cache should still pull the image
 	t.Parallel()

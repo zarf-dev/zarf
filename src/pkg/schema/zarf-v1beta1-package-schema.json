@@ -48,6 +48,13 @@
           "description": "The machine name that created this package.",
           "type": "string"
         },
+        "images": {
+          "description": "Platform-specific images packaged for each component image reference.",
+          "items": {
+            "$ref": "#/$defs/ImageObservation"
+          },
+          "type": "array"
+        },
         "migrations": {
           "description": "Any migrations that have been run on this package.",
           "items": {
@@ -832,6 +839,13 @@
           "description": "Optional ID, unique within the component; matching IDs let importing components replace regular images.",
           "type": "string"
         },
+        "manifests": {
+          "description": "Platform-specific manifest declarations. Each entry requires a platform and may pin an immutable image manifest digest.",
+          "items": {
+            "$ref": "#/$defs/ImageManifest"
+          },
+          "type": "array"
+        },
         "name": {
           "description": "The image reference.",
           "type": "string"
@@ -873,6 +887,81 @@
       "required": [
         "path",
         "images"
+      ],
+      "type": "object"
+    },
+    "ImageManifest": {
+      "additionalProperties": false,
+      "description": "ImageManifest declares a platform-specific image manifest.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "digest": {
+          "description": "Optional digest of the image manifest (not an image index) for this platform.",
+          "type": "string"
+        },
+        "platform": {
+          "$ref": "#/$defs/ImagePlatform",
+          "description": "The platform of the image manifest."
+        }
+      },
+      "required": [
+        "platform"
+      ],
+      "type": "object"
+    },
+    "ImageObservation": {
+      "additionalProperties": false,
+      "description": "ImageObservation records one packaged platform-specific image manifest for a component image reference.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "component": {
+          "description": "The component that declares the image.",
+          "type": "string"
+        },
+        "digest": {
+          "description": "The digest of the packaged image manifest.",
+          "type": "string"
+        },
+        "platform": {
+          "$ref": "#/$defs/ImagePlatform",
+          "description": "The platform of the packaged image manifest."
+        },
+        "reference": {
+          "description": "The image reference as declared in the component, including image archive entries.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "component",
+        "reference",
+        "platform",
+        "digest"
+      ],
+      "type": "object"
+    },
+    "ImagePlatform": {
+      "additionalProperties": false,
+      "description": "ImagePlatform identifies the operating system and CPU architecture of an image manifest.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "architecture": {
+          "description": "The CPU architecture, such as amd64.",
+          "type": "string"
+        },
+        "os": {
+          "description": "The operating system, such as linux.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "os",
+        "architecture"
       ],
       "type": "object"
     },
