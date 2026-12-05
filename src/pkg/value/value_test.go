@@ -5,6 +5,9 @@
 package value
 
 import (
+	"math"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -42,7 +45,7 @@ func TestParseFiles(t *testing.T) {
 				"app": map[string]any{
 					"name":     "myapp",
 					"version":  "1.0",
-					"replicas": uint64(3),
+					"replicas": int64(3),
 				},
 				"config": map[string]any{
 					"debug": true,
@@ -60,7 +63,7 @@ func TestParseFiles(t *testing.T) {
 				"app": map[string]any{
 					"name":     "myapp",
 					"version":  "1.0",
-					"replicas": uint64(4),
+					"replicas": int64(4),
 				},
 				"config": map[string]any{
 					"debug": true,
@@ -75,7 +78,7 @@ func TestParseFiles(t *testing.T) {
 			},
 			expectedResult: Values{
 				"app": map[string]any{
-					"replicas": uint64(3),
+					"replicas": int64(3),
 				},
 				"config": map[string]any{
 					"debug": true,
@@ -87,7 +90,7 @@ func TestParseFiles(t *testing.T) {
 			files: []string{"testdata/valid/complex.yaml"},
 			expectedResult: Values{
 				"deployment": map[string]any{
-					"replicas": uint64(3),
+					"replicas": int64(3),
 					"image": map[string]any{
 						"repository": "nginx",
 						"tag":        "1.21",
@@ -105,8 +108,8 @@ func TestParseFiles(t *testing.T) {
 				},
 				"service": map[string]any{
 					"type":       "ClusterIP",
-					"port":       uint64(80),
-					"targetPort": uint64(8080),
+					"port":       int64(80),
+					"targetPort": int64(8080),
 				},
 				"ingress": map[string]any{
 					"enabled": true,
@@ -146,19 +149,19 @@ func TestParseFiles(t *testing.T) {
 			files: []string{"testdata/valid/arrays.yaml"},
 			expectedResult: Values{
 				"items": []any{
-					map[string]any{"name": "item1", "count": uint64(5), "enabled": true},
-					map[string]any{"name": "item2", "count": uint64(10), "enabled": false},
+					map[string]any{"name": "item1", "count": int64(5), "enabled": true},
+					map[string]any{"name": "item2", "count": int64(10), "enabled": false},
 				},
 				"numbers": []any{
-					uint64(1),
-					uint64(2),
-					uint64(3),
-					uint64(4),
-					uint64(5),
+					int64(1),
+					int64(2),
+					int64(3),
+					int64(4),
+					int64(5),
 				},
 				"mixed": map[string]any{
 					"string":  "hello",
-					"number":  uint64(42),
+					"number":  int64(42),
 					"boolean": true,
 					"float":   3.14,
 				},
@@ -239,7 +242,7 @@ func TestParseLocalFile(t *testing.T) {
 			file: "testdata/valid/complex.yaml",
 			expectedResult: Values{
 				"deployment": map[string]any{
-					"replicas": uint64(3),
+					"replicas": int64(3),
 					"image": map[string]any{
 						"repository": "nginx",
 						"tag":        "1.21",
@@ -257,8 +260,8 @@ func TestParseLocalFile(t *testing.T) {
 				},
 				"service": map[string]any{
 					"type":       "ClusterIP",
-					"port":       uint64(80),
-					"targetPort": uint64(8080),
+					"port":       int64(80),
+					"targetPort": int64(8080),
 				},
 				"ingress": map[string]any{
 					"enabled": true,
@@ -322,6 +325,40 @@ func TestParseLocalFile(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestParseLocalFile_IntegerNormalization(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+
+	file := filepath.Join(t.TempDir(), "values.yaml")
+	content := `
+pos: 2
+zero: 0
+neg: -2
+float: 1.5
+large: 18446744073709551615
+nested:
+  replicas: 3
+  ports:
+    - 80
+    - 443
+`
+	require.NoError(t, os.WriteFile(file, []byte(content), 0o600))
+
+	got, err := ParseLocalFile(ctx, file)
+	require.NoError(t, err)
+	require.Equal(t, Values{
+		"pos":   int64(2),
+		"zero":  int64(0),
+		"neg":   int64(-2),
+		"float": 1.5,
+		"large": float64(math.MaxUint64),
+		"nested": map[string]any{
+			"replicas": int64(3),
+			"ports":    []any{int64(80), int64(443)},
+		},
+	}, got)
 }
 
 func TestExtract(t *testing.T) {
