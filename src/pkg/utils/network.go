@@ -33,6 +33,9 @@ func (d retryAfterDuration) Error() string {
 	return fmt.Sprintf("rate limited (HTTP 429), retry after %s", time.Duration(d))
 }
 
+// parseChecksum splits an optional checksum, appended as "@<checksum>", from the end of a URL.
+// An "@" that is part of the URL itself, such as in user info or in a path like
+// https://unpkg.com/pkg@1.2.3/dist/file.yaml, is left in place.
 func parseChecksum(src string) (string, string, error) {
 	atSymbolCount := strings.Count(src, "@")
 	var checksum string
@@ -46,6 +49,11 @@ func parseChecksum(src string) (string, string, error) {
 		}
 
 		index := strings.LastIndex(src, "@")
+		// A checksum is appended after the path, query and fragment, so it never contains these characters.
+		// When the text after the last "@" does, that "@" belongs to the URL and there is no checksum.
+		if strings.ContainsAny(src[index+1:], "/?#") {
+			return src, checksum, nil
+		}
 		checksum = src[index+1:]
 		src = src[:index]
 	}
