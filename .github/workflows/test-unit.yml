@@ -49,6 +49,16 @@ jobs:
         with:
           go-version-file: go.mod
 
+      - name: Check standalone agent dependencies
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          go list -deps ./src/internal/agent/cmd/zarf-agent > "$RUNNER_TEMP/agent-deps.txt"
+          if grep -Ex 'github\.com/(zarf-dev/zarf/src/cmd|sigstore/cosign(/v[0-9]+)?/cmd/cosign/cli/options)' "$RUNNER_TEMP/agent-deps.txt"; then
+            echo "::error::The standalone agent imports the CLI package(s) listed above."
+            exit 1
+          fi
+
       - name: Run unit tests
         run: make test-unit
 
