@@ -35,16 +35,17 @@ type ReferenceFromMetadataOptions struct {
 	Tag string
 }
 
-// PackageReferenceWithOptions returns a reference for the given metadata with optional overrides
+// PackageReferenceWithOptions builds an artifact reference from a registry or
+// namespace and package metadata, with an optional tag override.
 func PackageReferenceWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (ociref.Reference, error) {
 	// Explicit requirement for version in order to publish
 	if len(pkg.Metadata.Version) == 0 {
 		return ociref.Reference{}, errors.New("version is required for publishing")
 	}
-	if !strings.HasSuffix(registryLocation, "/") {
-		registryLocation = registryLocation + "/"
+	destination, err := ociref.ParseNamespace(registryLocation)
+	if err != nil {
+		return ociref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
-	registryLocation = strings.TrimPrefix(registryLocation, helpers.OCIURLPrefix)
 
 	// Use the explicit tag if provided
 	// do not include flavor if provided
@@ -57,7 +58,7 @@ func PackageReferenceWithOptions(registryLocation string, pkg api.Package, opts 
 		}
 	}
 
-	raw := fmt.Sprintf("%s%s:%s", registryLocation, pkg.Metadata.Name, tag)
+	raw := fmt.Sprintf("%s/%s:%s", destination.String(), pkg.Metadata.Name, tag)
 
 	ref, err := ociref.Parse(raw)
 	if err != nil {

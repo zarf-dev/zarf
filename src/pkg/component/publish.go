@@ -58,15 +58,18 @@ type PublishOptions struct {
 }
 
 // PublishTo validates a v1beta1 ZarfComponentConfig and publishes it as an OCI artifact.
+// The destination is a registry or namespace. The component metadata determines
+// the repository name and tag.
 // The component config is stored as the artifact's config blob; later remote-import support can
 // retrieve it without treating it as a Zarf package.
+// FIXME: why not change to namespace
 func PublishTo(ctx context.Context, componentPath string, destination ociref.Reference, opts PublishOptions) (ociref.Reference, error) {
 	if !feature.IsEnabled(feature.V1Beta1) {
 		return ociref.Reference{}, fmt.Errorf("publishing a %s component requires the %q feature. Run again with --features=%s=true",
 			v1beta1.APIVersion, feature.V1Beta1, feature.V1Beta1)
 	}
-	if err := destination.ValidateRegistry(); err != nil {
-		return ociref.Reference{}, fmt.Errorf("invalid registry: %w", err)
+	if err := destination.ValidateNamespace(); err != nil {
+		return ociref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
 
 	component, err := load.ComponentConfig(componentPath)
