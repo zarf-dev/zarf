@@ -6,6 +6,7 @@ package ocicompat
 
 import (
 	"errors"
+	"fmt"
 	"strings"
 
 	newerr "github.com/oras-project/oras-go/v3/errdef"
@@ -23,6 +24,15 @@ func FromLegacy(ref registry.Reference) ociref.Reference {
 		result.Tag = ref.Reference
 	}
 	return result
+}
+
+// NamespaceFromLegacy converts an ORAS v2 package publishing destination.
+// A registry-only destination ignores the selector, as in registry.Reference.String.
+func NamespaceFromLegacy(ref registry.Reference) (ociref.Namespace, error) {
+	if ref.Repository != "" && ref.Reference != "" {
+		return ociref.Namespace{}, fmt.Errorf("%w: namespace must not include a tag or digest", ociref.ErrInvalidReference)
+	}
+	return ociref.Namespace{Registry: ref.Registry, Path: ref.Repository}, nil
 }
 
 // ToLegacy converts a Zarf reference to the ORAS v2 reference format.

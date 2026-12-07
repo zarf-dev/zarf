@@ -83,9 +83,9 @@ components:
 	})
 	require.NoError(t, err)
 
-	registryRef := ociref.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "granular-resources",
+	registryRef := ociref.Namespace{
+		Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t),
+		Path:     "granular-resources",
 	}
 	packageRef, err := PublishPackageToReference(ctx, sourceLayout, registryRef, PublishPackageOptions{
 		OCIConcurrency: 3,

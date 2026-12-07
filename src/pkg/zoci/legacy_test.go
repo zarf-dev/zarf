@@ -34,8 +34,10 @@ func TestLegacySDKPublishesAndPullsPackage(t *testing.T) {
 
 	original, err := pkg.Manifest()
 	require.NoError(t, err)
-	ref, err := packager.PublishPackage(ctx, pkg, registry.Reference{Registry: address}, packager.PublishPackageOptions{RemoteOptions: remoteOpts})
+	ref, err := packager.PublishPackage(ctx, pkg, registry.Reference{Registry: address, Reference: "ignored"}, packager.PublishPackageOptions{RemoteOptions: remoteOpts})
 	require.NoError(t, err)
+	require.Equal(t, pkg.Definition().Metadata.Name, ref.Repository)
+	require.Equal(t, pkg.Definition().Metadata.Version, ref.Reference)
 
 	platform := ociv2.PlatformForArch("amd64")
 	source, err := zoci.NewRemote(ctx, ref.String(), platform, zoci.RemoteClientOptions{RemoteOptions: remoteOpts})

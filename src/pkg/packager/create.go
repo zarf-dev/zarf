@@ -18,6 +18,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -137,8 +138,12 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 
 	var packageLocation string
 	if helpers.IsOCIURL(output) {
+		destination, err := ociref.ParseNamespace(output)
+		if err != nil {
+			return "", fmt.Errorf("invalid publishing destination: %w", err)
+		}
 		pkg := pkgLayout.Definition()
-		ref, err := zoci.PackageReferenceWithOptions(output, pkg, zoci.ReferenceFromMetadataOptions{})
+		ref, err := zoci.PackageReferenceWithOptions(destination, pkg, zoci.ReferenceFromMetadataOptions{})
 		if err != nil {
 			return "", err
 		}
