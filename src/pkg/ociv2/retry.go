@@ -81,8 +81,7 @@ func (r *retryReader) Read(p []byte) (int, error) {
 		if r.done {
 			return 0, r.err
 		}
-		resuming := r.err != nil
-		if resuming {
+		if r.err != nil {
 			if err := r.resume(); err != nil {
 				r.err, r.done = err, true
 				return 0, err
@@ -94,9 +93,7 @@ func (r *retryReader) Read(p []byte) (int, error) {
 			err = io.ErrUnexpectedEOF
 		}
 		r.err = err
-		// ORAS opens the range request on Read. If recovery returns no data
-		// and fails, its HTTP retries have already run.
-		if err == io.EOF || r.offset >= r.desc.Size || r.policy == nil || (resuming && n == 0 && err != nil) {
+		if err == io.EOF || r.offset >= r.desc.Size || r.policy == nil {
 			r.done = err != nil
 			return n, err
 		}
