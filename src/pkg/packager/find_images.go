@@ -25,9 +25,9 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/git"
 	"github.com/zarf-dev/zarf/src/internal/packager/helm"
 	"github.com/zarf-dev/zarf/src/internal/packager/template"
+	"github.com/zarf-dev/zarf/src/pkg/cosignartifacts"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
 	"github.com/zarf-dev/zarf/src/pkg/state"
@@ -493,12 +493,14 @@ func findImages(ctx context.Context, pkg api.Package, resourceSet *load.Resource
 				cosignHosts[parsed.Host] = struct{}{}
 			}
 
-			cosignClient, err := ociv2.NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, 0, cosignHosts)
+			finder, err := cosignartifacts.NewFinder(ctx, cosignartifacts.FinderOptions{
+				RemoteOptions: opts.RemoteOptions,
+				PreAuthHosts:  cosignHosts,
+			})
 			if err != nil {
 				return nil, err
 			}
 
-			// Handle cosign artifact lookups
 			if len(scan.Matches) > 0 {
 				imgStart := time.Now()
 				l.Info("looking up cosign artifacts for discovered images", "count", len(scan.Matches))
@@ -506,7 +508,7 @@ func findImages(ctx context.Context, pkg api.Package, resourceSet *load.Resource
 				var cosignMatches []ImageMatch
 				for _, match := range scan.Matches {
 					l.Debug("looking up cosign artifacts for image", "name", match.Image.Name)
-					cosignArtifacts, err := utils.GetCosignArtifactsV3(ctx, match.Image.Name, cosignClient, opts.RemoteOptions)
+					cosignArtifacts, err := finder.Lookup(ctx, match.Image.Name)
 					if err != nil {
 						return nil, fmt.Errorf("could not lookup the cosign artifacts for image %s: %w", match.Image.Name, err)
 					}
