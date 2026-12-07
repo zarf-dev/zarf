@@ -131,7 +131,7 @@ type PublishPackageOptions struct {
 // PublishPackageToReference takes a package layout and pushes the package to the given registry.
 // dst identifies a registry or namespace. The returned artifact reference is
 // derived from the package metadata and any tag override in opts.
-func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLayout, dst ociref.Reference, opts PublishPackageOptions) (ociref.Reference, error) {
+func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLayout, dst ociref.Namespace, opts PublishPackageOptions) (ociref.Reference, error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
@@ -145,7 +145,7 @@ func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLay
 
 	// Validate inputs
 	l.Debug("validating PublishOpts")
-	if err := dst.ValidateNamespace(); err != nil {
+	if err := dst.Validate(); err != nil {
 		return ociref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
 	if pkgLayout == nil {
@@ -158,7 +158,7 @@ func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLay
 		Tag: opts.Tag,
 	}
 	// Build Reference for remote from registry location and pkg
-	pkgRef, err := zoci.PackageReferenceWithOptions(dst.String(), pkgLayout.Definition(), referenceOptions)
+	pkgRef, err := zoci.PackageReferenceWithOptions(dst, pkgLayout.Definition(), referenceOptions)
 	if err != nil {
 		return ociref.Reference{}, err
 	}
@@ -201,7 +201,7 @@ type PublishSkeletonOptions struct {
 // and returns the reference built from the package metadata and any tag override.
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
-func PublishSkeletonTo(ctx context.Context, path string, ref ociref.Reference, opts PublishSkeletonOptions) (_ ociref.Reference, err error) {
+func PublishSkeletonTo(ctx context.Context, path string, destination ociref.Namespace, opts PublishSkeletonOptions) (_ ociref.Reference, err error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
@@ -215,7 +215,7 @@ func PublishSkeletonTo(ctx context.Context, path string, ref ociref.Reference, o
 
 	// Validate inputs
 	l.Debug("validating PublishOpts")
-	if err := ref.ValidateNamespace(); err != nil {
+	if err := destination.Validate(); err != nil {
 		return ociref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
 	if path == "" {
@@ -265,7 +265,7 @@ func PublishSkeletonTo(ctx context.Context, path string, ref ociref.Reference, o
 		Tag: opts.Tag,
 	}
 	// Build Reference for remote from registry location and pkg
-	pkgRef, err := zoci.PackageReferenceWithOptions(ref.String(), pkgLayout.Definition(), referenceOptions)
+	pkgRef, err := zoci.PackageReferenceWithOptions(destination, pkgLayout.Definition(), referenceOptions)
 	if err != nil {
 		return ociref.Reference{}, err
 	}

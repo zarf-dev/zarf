@@ -62,13 +62,12 @@ type PublishOptions struct {
 // the repository name and tag.
 // The component config is stored as the artifact's config blob; later remote-import support can
 // retrieve it without treating it as a Zarf package.
-// FIXME: why not change to namespace
-func PublishTo(ctx context.Context, componentPath string, destination ociref.Reference, opts PublishOptions) (ociref.Reference, error) {
+func PublishTo(ctx context.Context, componentPath string, destination ociref.Namespace, opts PublishOptions) (ociref.Reference, error) {
 	if !feature.IsEnabled(feature.V1Beta1) {
 		return ociref.Reference{}, fmt.Errorf("publishing a %s component requires the %q feature. Run again with --features=%s=true",
 			v1beta1.APIVersion, feature.V1Beta1, feature.V1Beta1)
 	}
-	if err := destination.ValidateNamespace(); err != nil {
+	if err := destination.Validate(); err != nil {
 		return ociref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
 
@@ -360,10 +359,10 @@ func addComponentImageLayout(ctx context.Context, archives []v1beta1.ImageArchiv
 	return cleanup, nil
 }
 
-func componentReference(destination ociref.Reference, component v1beta1.ComponentConfig) (ociref.Reference, error) {
+func componentReference(destination ociref.Namespace, component v1beta1.ComponentConfig) (ociref.Reference, error) {
 	tag := component.Metadata.Version
 	if component.Variant.Flavor != "" {
 		tag += "-" + component.Variant.Flavor
 	}
-	return ociref.Parse(fmt.Sprintf("%s/%s:%s", destination.Registry, path.Join(destination.Repository, component.Metadata.Name), tag))
+	return ociref.Parse(fmt.Sprintf("%s/%s:%s", destination.Registry, path.Join(destination.Path, component.Metadata.Name), tag))
 }

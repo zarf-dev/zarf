@@ -28,6 +28,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
+	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
 )
 
@@ -60,10 +61,10 @@ func pullFromRemote(ctx context.Context, t *testing.T, packageRef string, archit
 	return pkgLayout
 }
 
-func createRegistry(ctx context.Context, t *testing.T) ociref.Reference {
-	return ociref.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "my-namespace",
+func createRegistry(ctx context.Context, t *testing.T) ociref.Namespace {
+	return ociref.Namespace{
+		Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t),
+		Path:     "my-namespace",
 	}
 }
 
@@ -71,15 +72,15 @@ func TestPublishError(t *testing.T) {
 	ctx := context.Background()
 
 	registryURL := testutil.SetupInMemoryRegistryDynamic(ctx, t)
-	defaultRef := ociref.Reference{
-		Registry:   registryURL,
-		Repository: "my-namespace",
+	defaultRef := ociref.Namespace{
+		Registry: registryURL,
+		Path:     "my-namespace",
 	}
 
 	tt := []struct {
 		name          string
 		packageLayout *layout.PackageLayout
-		ref           ociref.Reference
+		ref           ociref.Namespace
 		opts          PublishPackageOptions
 		expectErr     error
 	}{
@@ -105,13 +106,13 @@ func TestPublishError(t *testing.T) {
 	}
 }
 
-func TestPublishRejectsArtifactDestination(t *testing.T) {
-	destination := ociref.Reference{Registry: "registry.example.com", Repository: "team", Tag: "release"}
-	_, err := PublishPackageToReference(t.Context(), nil, destination, PublishPackageOptions{})
-	require.ErrorIs(t, err, ociref.ErrInvalidReference)
+func TestLegacyPublishRejectsArtifactDestination(t *testing.T) {
+	destination := registry.Reference{Registry: "registry.example.com", Repository: "team", Reference: "release"}
+	_, err := PublishPackage(t.Context(), nil, destination, PublishPackageOptions{})
+	require.ErrorIs(t, err, errdef.ErrInvalidReference)
 
-	_, err = PublishSkeletonTo(t.Context(), "", destination, PublishSkeletonOptions{})
-	require.ErrorIs(t, err, ociref.ErrInvalidReference)
+	_, err = PublishSkeleton(t.Context(), "", destination, PublishSkeletonOptions{})
+	require.ErrorIs(t, err, errdef.ErrInvalidReference)
 }
 
 func TestPublishFromOCIValidation(t *testing.T) {
@@ -242,11 +243,11 @@ func TestPublishSkeleton(t *testing.T) {
 
 func TestPublishSkeletonLegacyReference(t *testing.T) {
 	ctx := testutil.TestContext(t)
-	destination := createRegistry(ctx, t)
+	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)
 
 	published, err := PublishSkeleton(ctx, "testdata/skeleton", registry.Reference{
-		Registry:   destination.Registry,
-		Repository: destination.Repository,
+		Registry:  address,
+		Reference: "ignored",
 	}, PublishSkeletonOptions{
 		RemoteOptions: defaultTestRemoteOptions(),
 		Tag:           "legacy",
@@ -255,6 +256,7 @@ func TestPublishSkeletonLegacyReference(t *testing.T) {
 
 	ref, err := ociref.Parse(published.String())
 	require.NoError(t, err)
+	require.Equal(t, "simple-package", ref.Repository)
 	require.Equal(t, "legacy", ref.Tag)
 	remote, err := zoci.NewRemoteV2(ctx, ref, zoci.PlatformForSkeleton(), zoci.RemoteClientOptionsV2{
 		RemoteOptions: defaultTestRemoteOptions(),
@@ -507,9 +509,9 @@ func TestPublishFromOCITransportNegotiation(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	sourceRef, err := PublishPackageToReference(ctx, layoutExpected, ociref.Reference{
-		Registry:   sourceAddress,
-		Repository: "my-namespace",
+	sourceRef, err := PublishPackageToReference(ctx, layoutExpected, ociref.Namespace{
+		Registry: sourceAddress,
+		Path:     "my-namespace",
 	}, PublishPackageOptions{
 		RemoteOptions: types.RemoteOptions{InsecureSkipTLSVerify: true},
 	})
@@ -578,9 +580,9 @@ func TestSignOCITransportNegotiation(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	sourceRef, err := PublishPackageToReference(ctx, layoutExpected, ociref.Reference{
-		Registry:   sourceAddress,
-		Repository: "my-namespace",
+	sourceRef, err := PublishPackageToReference(ctx, layoutExpected, ociref.Namespace{
+		Registry: sourceAddress,
+		Path:     "my-namespace",
 	}, PublishPackageOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
@@ -612,9 +614,9 @@ func TestSignOCITransportNegotiation(t *testing.T) {
 	signOpts.Password = "password"
 	require.NoError(t, sourceLayout.SignPackage(ctx, &signOpts))
 
-	destinationRef, err := PublishPackageToReference(ctx, sourceLayout, ociref.Reference{
-		Registry:   destinationAddress,
-		Repository: sourceRef.Repository,
+	destinationRef, err := PublishPackageToReference(ctx, sourceLayout, ociref.Namespace{
+		Registry: destinationAddress,
+		Path:     sourceRef.Repository,
 	}, PublishPackageOptions{
 		RemoteOptions: remoteOptions,
 	})

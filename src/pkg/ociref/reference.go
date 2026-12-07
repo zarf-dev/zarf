@@ -24,9 +24,8 @@ var (
 	tagPattern        = regexp.MustCompile(`^[\w][\w.-]{0,127}$`)
 )
 
-// Reference identifies an OCI registry, repository, or artifact. A registry
-// alone can be used as a publishing destination. Tag and Digest may coexist,
-// in which case the digest selects the artifact.
+// Reference identifies an OCI registry, repository, or artifact. Tag and Digest
+// may coexist, in which case the digest selects the artifact.
 type Reference struct {
 	Registry   string
 	Repository string
@@ -56,19 +55,6 @@ func Parse(value string) (Reference, error) {
 	return ref, nil
 }
 
-// ParseNamespace parses a registry with an optional namespace path and scheme.
-// It lowercases the registry and accepts a single trailing slash. A namespace
-// cannot include a tag or digest.
-func ParseNamespace(value string) (Reference, error) {
-	registry, repository, _ := strings.Cut(trimScheme(value), "/")
-	ref := Reference{Registry: strings.ToLower(registry), Repository: repository}
-	if err := ref.ValidateNamespace(); err != nil {
-		return Reference{}, err
-	}
-	ref.Repository = strings.TrimSuffix(ref.Repository, "/")
-	return ref, nil
-}
-
 func trimScheme(value string) string {
 	for _, prefix := range []string{"oci://", "http://", "https://"} {
 		value = strings.TrimPrefix(value, prefix)
@@ -95,21 +81,6 @@ func (r Reference) Validate() error {
 	return nil
 }
 
-// ValidateNamespace checks a registry and optional namespace path. It allows a
-// single trailing slash in the path and rejects a tag or digest.
-func (r Reference) ValidateNamespace() error {
-	if err := r.ValidateRegistry(); err != nil {
-		return err
-	}
-	if r.Tag != "" || r.Digest != "" || strings.ContainsAny(r.Repository, ":@") {
-		return fmt.Errorf("%w: namespace must not include a tag or digest", ErrInvalidReference)
-	}
-	if r.Repository == "" {
-		return nil
-	}
-	return validateRepository(strings.TrimSuffix(r.Repository, "/"))
-}
-
 func validateRepository(repository string) error {
 	if !repositoryPattern.MatchString(repository) {
 		return fmt.Errorf("%w: invalid repository %q", ErrInvalidReference, repository)
@@ -119,12 +90,16 @@ func validateRepository(repository string) error {
 
 // ValidateRegistry checks the registry portion of the reference.
 func (r Reference) ValidateRegistry() error {
-	uri, err := url.ParseRequestURI("oci://" + r.Registry)
-	if err != nil || uri.Host == "" || uri.Host != r.Registry {
-		return fmt.Errorf("%w: invalid registry %q", ErrInvalidReference, r.Registry)
+	return validateRegistry(r.Registry)
+}
+
+func validateRegistry(registry string) error {
+	uri, err := url.ParseRequestURI("oci://" + registry)
+	if err != nil || uri.Host == "" || uri.Host != registry {
+		return fmt.Errorf("%w: invalid registry %q", ErrInvalidReference, registry)
 	}
-	if strings.Contains(uri.Hostname(), ":") && !strings.HasPrefix(r.Registry, "[") {
-		return fmt.Errorf("%w: invalid registry %q", ErrInvalidReference, r.Registry)
+	if strings.Contains(uri.Hostname(), ":") && !strings.HasPrefix(registry, "[") {
+		return fmt.Errorf("%w: invalid registry %q", ErrInvalidReference, registry)
 	}
 	return nil
 }
