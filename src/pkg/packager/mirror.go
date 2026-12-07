@@ -180,7 +180,7 @@ func pushComponentReposToRegistry(ctx context.Context, component api.Component,
 			})
 		}, retry.Context(repoCtx), retry.Attempts(uint(retries)), retry.Delay(500*time.Millisecond))
 		if err != nil {
-			return l.Wrap(fmt.Errorf("unable to push repo %s to the Git Server: %w", repo.URL, err))
+			return l.WrapErr(fmt.Errorf("unable to push repo %s to the Git Server: %w", repo.URL, err))
 		}
 		l.Info(repositoryPush.Message, logger.Event(logger.Completed), logger.Duration(time.Since(start)))
 	}

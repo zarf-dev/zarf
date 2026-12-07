@@ -12,6 +12,7 @@ import (
 
 	"github.com/zarf-dev/zarf/src/cmd"
 	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 )
 
 func main() {
@@ -35,6 +36,8 @@ func main() {
 	}()
 
 	if err := cmd.Execute(ctx); err != nil {
+		// Use the default logger so startup errors are reported before CLI logging is configured.
+		logger.ReportError(logger.WithContext(ctx, logger.Default()), err)
 		os.Exit(1)
 	}
 }

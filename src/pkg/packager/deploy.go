@@ -164,7 +164,7 @@ func Deploy(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOpt
 	l := logger.NewScope(ctx, packageDeployment, "package", pkg.Metadata.Name)
 	ctx = l.Context()
 	l.Info(packageDeployment.Message, logger.Event(logger.Started))
-	defer func() { err = l.Wrap(err) }()
+	defer func() { err = l.WrapErr(err) }()
 	internalv1alpha1.WarnIfDeprecated(ctx, pkg)
 	if err := opts.Validate(pkg); err != nil {
 		return DeployResult{}, err
@@ -403,15 +403,15 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 			defer cancel()
 			d.c, err = cluster.NewWithWait(connectCtx)
 			if err != nil {
-				return nil, l.Wrap(fmt.Errorf("unable to connect to the Kubernetes cluster: %w", err))
+				return nil, l.WrapErr(fmt.Errorf("unable to connect to the Kubernetes cluster: %w", err))
 			}
 			if err := d.verifyPackageIsDeployable(ctx, pkgLayout, opts.SkipArchitectureCheck); err != nil {
-				return nil, l.Wrap(fmt.Errorf("package is not deployable to this system: %w", err))
+				return nil, l.WrapErr(fmt.Errorf("package is not deployable to this system: %w", err))
 			}
 		}
 		if component.RequiresCluster() && !pkg.IsInitConfig() && (d.s == nil || d.deployedPkg == nil) {
 			if err := d.prepareDeploymentState(ctx, pkgLayout, opts); err != nil {
-				return nil, l.Wrap(err)
+				return nil, l.WrapErr(err)
 			}
 		}
 
@@ -444,16 +444,16 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 		// InitState creates the Zarf namespace required to persist deployed package state.
 		if pkg.IsInitConfig() && component.RequiresCluster() && d.s == nil {
 			if err := d.initState(ctx, pkg, opts); err != nil {
-				return nil, l.Wrap(err)
+				return nil, l.WrapErr(err)
 			}
 		}
 		if pkg.IsInitConfig() && d.isConnectedToCluster() && d.deployedPkg == nil && d.s != nil {
 			if err := d.startDeploymentState(ctx, pkgLayout, opts); err != nil {
-				return nil, l.Wrap(fmt.Errorf("start package deployment state: %w", err))
+				return nil, l.WrapErr(fmt.Errorf("start package deployment state: %w", err))
 			}
 		}
 		if err := d.persistDeploymentState(ctx, deployedComponents); err != nil {
-			return nil, l.Wrap(err)
+			return nil, l.WrapErr(err)
 		}
 		if pkg.IsInitConfig() {
 			registryComponent := component.Service.Name == api.ServiceSeedRegistry || component.Service.Name == api.ServiceInjector || component.Service.Name == api.ServiceRegistry
@@ -488,7 +488,7 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 			}); err != nil {
 				l.Warn("unable to run component failure action", "error", err.Error())
 			}
-			return l.Wrap(cause)
+			return l.WrapErr(cause)
 		}
 
 		if deployErr != nil {
@@ -506,10 +506,10 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 			case <-ctx.Done():
 				// Use background context here in order to ensure the cleanup logic can run when the context is cancelled.
 				cleanupErr := cleanup(context.Background())
-				return nil, l.Wrap(fmt.Errorf("context cancelled while deploying component %q: %w", component.Name, errors.Join(deployErr, cleanupErr)))
+				return nil, l.WrapErr(fmt.Errorf("context cancelled while deploying component %q: %w", component.Name, errors.Join(deployErr, cleanupErr)))
 			default:
 				cleanupErr := cleanup(ctx)
-				return nil, l.Wrap(fmt.Errorf("unable to deploy component %q: %w", component.Name, errors.Join(deployErr, cleanupErr)))
+				return nil, l.WrapErr(fmt.Errorf("unable to deploy component %q: %w", component.Name, errors.Join(deployErr, cleanupErr)))
 			}
 		}
 
@@ -518,7 +518,7 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 		deployedComponents[idx].Status = state.ComponentStatusSucceeded //nolint:staticcheck // Legacy status remains persisted for compatibility.
 		deployedComponents[idx].LastEvent = state.ComponentEvent{Type: state.EventTypeDeploy, Outcome: state.EventOutcomeSucceeded, Timestamp: time.Now()}
 		if err := d.persistDeploymentState(ctx, deployedComponents); err != nil {
-			return nil, l.Wrap(err)
+			return nil, l.WrapErr(err)
 		}
 
 		// Alpha success hooks observe the saved successful deployment.
@@ -528,7 +528,7 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 				if d.deployedPkg != nil {
 					d.deployedPkg.AppendEvent(d.deployPackageEvent(pkgLayout, opts, state.EventOutcomeFailed))
 				}
-				return nil, l.Wrap(errors.Join(err, d.persistDeploymentState(ctx, deployedComponents)))
+				return nil, l.WrapErr(errors.Join(err, d.persistDeploymentState(ctx, deployedComponents)))
 			}
 		}
 		if skipped {

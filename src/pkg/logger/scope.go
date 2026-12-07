@@ -88,7 +88,7 @@ func (s *Scope) End(err *error) {
 		panic(p)
 	}
 	if *err != nil {
-		*err = s.Wrap(*err)
+		*err = s.WrapErr(*err)
 		return
 	}
 	if !s.finished {
@@ -96,8 +96,8 @@ func (s *Scope) End(err *error) {
 	}
 }
 
-// Wrap preserves this operation's context without reporting the error.
-func (s *Scope) Wrap(err error) error { return WrapErr(s.ctx, err) }
+// WrapErr preserves this operation's context without reporting the error.
+func (s *Scope) WrapErr(err error) error { return WrapErr(s.ctx, err) }
 
 // WrapErr attaches the current operation and phase to a returned error. Its message
 // and errors.Is/errors.As identity are retained; child failure identity survives
