@@ -20,6 +20,8 @@ import (
 
 // NewAuthClientFromDocker creates an ORAS auth client from the default Docker
 // credentials store and optionally primes authentication for preAuthHosts.
+// Each priming ping has a two-second deadline and allows one retry per HTTP
+// request, with the wait capped at 250 milliseconds.
 func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}) (*auth.Client, error) {
 	credStore, err := credentials.NewStoreFromDocker(credentials.StoreOptions{IgnoreDefaultNativeStore: true})
 	if err != nil {
@@ -34,21 +36,26 @@ func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, re
 	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: insecureSkipTLSVerify}
 	transport.ResponseHeaderTimeout = responseHeaderTimeout
 
-	client := &auth.Client{
-		Client: &http.Client{
-			Transport: retry.NewTransport(transport),
-		},
-		Cache:          auth.NewCache(),
-		CredentialFunc: remote.NewCredentialFunc(credStore),
+	cache := auth.NewCache()
+	credentialFunc := remote.NewCredentialFunc(credStore)
+	newClient := func(rt *retry.Transport) *auth.Client {
+		client := &auth.Client{
+			Client:         &http.Client{Transport: rt},
+			Cache:          cache,
+			CredentialFunc: credentialFunc,
+		}
+		client.TokenFetcher = auth.NewCompositeTokenFetcher(client.Client, client.Header, client.ClientID, true)
+		return client
 	}
-	client.TokenFetcher = auth.NewCompositeTokenFetcher(client.Client, client.Header, client.ClientID, true)
+	client := newClient(retry.NewTransport(transport))
 
 	logger.From(ctx).Debug("gathering credentials from default Docker config file", "credentialsConfigured", credStore.IsAuthConfigured())
 
 	// We ping registries to pre-authenticate as some auth mechanisms open up a browser.
 	// When this happens concurrently a browser tab is opened for each image from that host and authenticating to one tab will not propagate creds.
 	// Instead we auth synchronously with ping so the auth is cached before concurrent fetch.
-	if credStore.IsAuthConfigured() {
+	if len(preAuthHosts) > 0 && credStore.IsAuthConfigured() {
+		pingClient := newClient(&retry.Transport{Base: transport, Policy: preAuthRetryPolicy})
 		for host := range preAuthHosts {
 			if host == "" {
 				continue
@@ -57,10 +64,21 @@ func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, re
 			if err != nil {
 				return nil, fmt.Errorf("failed to create registry: %w", err)
 			}
-			registry.Client = client
-			_ = registry.Ping(ctx) //nolint:errcheck // Authentication can fall back to the first registry request.
+			registry.Client = pingClient
+			pingCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+			_ = registry.Ping(pingCtx) //nolint:errcheck // Authentication can fall back to the first registry request.
+			cancel()
 		}
 	}
 
 	return client, nil
+}
+
+func preAuthRetryPolicy() retry.Policy {
+	return &retry.GenericPolicy{
+		Retryable: retry.DefaultPredicate,
+		Backoff:   retry.DefaultBackoff,
+		MaxWait:   250 * time.Millisecond,
+		MaxRetry:  1,
+	}
 }
