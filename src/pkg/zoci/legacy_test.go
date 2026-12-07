@@ -47,7 +47,9 @@ func TestLegacySDKPublishesAndPullsPackage(t *testing.T) {
 	require.Equal(t, original, snapshot)
 	require.Equal(t, ref.Reference, source.Repo().Reference.Reference)
 
-	destination, err := zoci.NewRemote(ctx, address+"/mirror/"+ref.Repository+":"+ref.Reference, platform, zoci.RemoteClientOptions{RemoteOptions: remoteOpts})
+	var remoteLogs bytes.Buffer
+	remoteCtx := logger.WithContext(ctx, slog.New(slog.NewTextHandler(&remoteLogs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	destination, err := zoci.NewRemote(remoteCtx, address+"/mirror/"+ref.Repository+":"+ref.Reference, platform, zoci.RemoteClientOptions{RemoteOptions: remoteOpts})
 	require.NoError(t, err)
 	require.NoError(t, zoci.CopyPackage(ctx, source, destination, zoci.PublishOptions{Retries: 1}))
 
@@ -58,11 +60,13 @@ func TestLegacySDKPublishesAndPullsPackage(t *testing.T) {
 	require.NoError(t, err)
 
 	dir := t.TempDir()
-	var logs bytes.Buffer
-	pullCtx := logger.WithContext(ctx, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	remoteLogs.Reset()
+	var pullLogs bytes.Buffer
+	pullCtx := logger.WithContext(ctx, slog.New(slog.NewTextHandler(&pullLogs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	_, err = destination.PullPackage(pullCtx, dir, 2, layers...)
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(dir, layout.ZarfYAML))
-	require.Contains(t, logs.String(), "operation successful")
-	require.Contains(t, logs.String(), "finished pulling package layers")
+	require.Contains(t, pullLogs.String(), `msg="pulling package"`)
+	require.Contains(t, remoteLogs.String(), "operation successful")
+	require.Contains(t, remoteLogs.String(), "finished pulling package layers")
 }
