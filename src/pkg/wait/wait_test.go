@@ -5,6 +5,7 @@
 package wait
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
@@ -16,7 +17,27 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 )
+
+func TestNetworkWaitLogsStatusWithoutAddress(t *testing.T) {
+	const address = "user:password@example.test:8443/private-path?token=private-query"
+	var output bytes.Buffer
+	l, err := logger.New(logger.Config{Level: logger.Debug, Format: logger.FormatJSON, Destination: &output})
+	require.NoError(t, err)
+	ctx := logger.WithContext(t.Context(), l)
+	probe := func(_ context.Context, _, target, status string, _ time.Duration) (bool, error) {
+		require.Equal(t, address, target)
+		require.Equal(t, "204", status)
+		return true, nil
+	}
+	require.NoError(t, waitForNetwork(ctx, "https", address, "204", time.Second, time.Millisecond, probe))
+	logs := output.String()
+	require.Contains(t, logs, `"expectedStatus":204`)
+	for _, value := range []string{"password", "example.test", "private-path", "private-query"} {
+		require.NotContains(t, logs, value)
+	}
+}
 
 func TestIsJSONPathWaitType(t *testing.T) {
 	t.Parallel()
@@ -240,7 +261,7 @@ func TestWaitForNetwork(t *testing.T) {
 			probe:    neverReadyProbe,
 			timeout:  100 * time.Millisecond,
 			interval: 10 * time.Millisecond,
-			wantErr:  "wait timed out",
+			wantErr:  "wait timed out: context deadline exceeded",
 		},
 		{
 			name: "retryable probe errors are retried",

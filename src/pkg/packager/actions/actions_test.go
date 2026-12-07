@@ -4,17 +4,91 @@
 package actions
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/zarf-dev/zarf/src/api"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/state"
+	"github.com/zarf-dev/zarf/src/pkg/template"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/pkg/value"
 	"github.com/zarf-dev/zarf/src/pkg/variables"
 )
+
+func TestWaitActionDoesNotLogExpandedCredentials(t *testing.T) {
+	const credential = "test-git-credential"
+	var output bytes.Buffer
+	l, err := logger.New(logger.Config{Level: logger.Debug, Format: logger.FormatJSON, Destination: &output})
+	require.NoError(t, err)
+	ctx := logger.WithContext(t.Context(), l)
+	seconds := 1
+	network := api.ActionWaitNetwork{Protocol: "{{ .State.Git.PushPassword }}", Address: "127.0.0.1:1"}
+	action := api.Action{Wait: &api.ActionWait{Network: &network}, EnableTemplating: true, MaxTotalSeconds: &seconds, Description: "Check Git endpoint"}
+	err = Run(ctx, t.TempDir(), []api.Action{action}, RunOptions{
+		VariableConfig: &variables.VariableConfig{},
+		StateAccess: template.StateAccess{
+			State:      &state.State{GitServer: state.GitServerInfo{PushPassword: credential}},
+			AccessKeys: []api.StateAccessKey{api.StateAccessGitCredentials},
+		},
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "network wait failed")
+	require.NotContains(t, err.Error(), credential)
+	require.Contains(t, output.String(), "running network wait action")
+	require.Contains(t, output.String(), "Check Git endpoint")
+	require.NotContains(t, output.String(), credential)
+}
+
+func TestRunActionPreservesFailureCause(t *testing.T) {
+	for _, seconds := range []int{0, 5} {
+		t.Run(fmt.Sprintf("timeout=%d", seconds), func(t *testing.T) {
+			err := Run(t.Context(), t.TempDir(), []api.Action{{Cmd: "echo hello"}}, RunOptions{
+				DefaultConfig:  api.ActionDefaults{Dir: "missing", MaxTotalSeconds: seconds, Retries: 1, Silent: true},
+				VariableConfig: &variables.VariableConfig{},
+			})
+			require.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorContains(t, err, "failed after 1 retries")
+		})
+	}
+}
+
+func TestRunActionLogsRetryError(t *testing.T) {
+	var output bytes.Buffer
+	l, err := logger.New(logger.Config{Level: logger.Debug, Format: logger.FormatJSON, Destination: &output})
+	require.NoError(t, err)
+	ctx := logger.WithContext(t.Context(), l)
+	err = Run(ctx, t.TempDir(), []api.Action{{Cmd: "exit 7"}}, RunOptions{
+		DefaultConfig:  api.ActionDefaults{Retries: 1, Silent: true},
+		VariableConfig: &variables.VariableConfig{},
+	})
+	require.Error(t, err)
+	require.Contains(t, output.String(), `"retriesRemaining":1`)
+	require.Contains(t, output.String(), `"error":"exit status 7"`)
+	require.NotContains(t, output.String(), `"retriesRemaining":0`)
+}
+
+func TestRunActionPreservesContextError(t *testing.T) {
+	run := func(ctx context.Context) error {
+		return Run(ctx, t.TempDir(), []api.Action{{Cmd: "echo hello"}}, RunOptions{
+			DefaultConfig:  api.ActionDefaults{MaxTotalSeconds: 5, Silent: true},
+			VariableConfig: &variables.VariableConfig{},
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, run(ctx), context.Canceled)
+
+	ctx, cancel = context.WithTimeout(t.Context(), -time.Second)
+	defer cancel()
+	require.ErrorIs(t, run(ctx), context.DeadlineExceeded)
+}
 
 func Test_actionCmdMutation(t *testing.T) {
 	zarfCmd, err := utils.GetFinalExecutableCommand()

@@ -10,6 +10,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/zarf-dev/zarf/src/config/lang"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/wait"
 
 	// Import to initialize client auth plugins.
@@ -71,7 +72,14 @@ func (o *waitForResourceOptions) run(cmd *cobra.Command, args []string) error {
 		condition = args[2]
 	}
 
-	return wait.ForResourceDefaultReady(cmd.Context(), kind, identifier, condition, o.namespace, timeout)
+	ctx := logger.With(cmd.Context(), "kind", kind, "identifier", identifier, "namespace", o.namespace)
+	l := logger.From(ctx)
+	l.Info("waiting for resource")
+	if err := wait.ForResourceDefaultReady(ctx, kind, identifier, condition, o.namespace, timeout); err != nil {
+		return err
+	}
+	l.Info("wait-for condition met")
+	return nil
 }
 
 type waitForNetworkOptions struct {
@@ -108,5 +116,6 @@ func (o *waitForNetworkOptions) run(cmd *cobra.Command, args []string) error {
 		condition = args[2]
 	}
 
-	return wait.ForNetwork(cmd.Context(), protocol, address, condition, timeout)
+	ctx := logger.With(cmd.Context(), "protocol", protocol)
+	return wait.ForNetwork(ctx, protocol, address, condition, timeout)
 }
