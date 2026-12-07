@@ -381,3 +381,80 @@ func TestDevSha256SumRemoteExtractPathDoesNotCollideWithDownload(t *testing.T) {
 	sum := sha256.Sum256([]byte(payload))
 	require.Equal(t, hex.EncodeToString(sum[:]), out)
 }
+
+func TestDevInspectManifests_ChartIntegerTypes(t *testing.T) {
+	t.Parallel()
+
+	_ = feature.Set([]feature.Feature{{Name: feature.Values, Enabled: true}}) //nolint:errcheck
+
+	dir := t.TempDir()
+	chartDir := filepath.Join(dir, "chart", "templates")
+	require.NoError(t, os.MkdirAll(chartDir, 0o755))
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "chart", "Chart.yaml"), []byte("apiVersion: v2\nname: repro\nversion: 0.1.0\n"), 0o600))
+	cmTemplate := `apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: repro
+data:
+  replicas: {{ .Values.replicas | quote }}
+  kind: {{ kindOf .Values.replicas | quote }}
+  resolved: {{ ternary (.Values.replicas | toString) "3 (fallback)" (or (kindIs "int64" .Values.replicas) (kindIs "float64" .Values.replicas)) | quote }}
+`
+	require.NoError(t, os.WriteFile(filepath.Join(chartDir, "cm.yaml"), []byte(cmTemplate), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "package-values.yaml"), []byte("app:\n  replicas: 2\n"), 0o600))
+
+	deployValuesFile := filepath.Join(dir, "deploy-values.yaml")
+	require.NoError(t, os.WriteFile(deployValuesFile, []byte("app:\n  replicas: 2\n"), 0o600))
+
+	zarfYAML := `kind: ZarfPackageConfig
+metadata:
+  name: repro
+  version: 0.0.1
+values:
+  files:
+    - package-values.yaml
+components:
+  - name: app
+    required: true
+    charts:
+      - name: repro
+        namespace: repro
+        localPath: chart
+        version: 0.1.0
+        values:
+          - sourcePath: ".app"
+            targetPath: "."
+`
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "zarf.yaml"), []byte(zarfYAML), 0o600))
+
+	tests := []struct {
+		name        string
+		valuesFiles []string
+		setValues   map[string]string
+	}{
+		{name: "package values file"},
+		{name: "deploy-time values file", valuesFiles: []string{deployValuesFile}},
+		{name: "set-values flag", setValues: map[string]string{"app.replicas": "2"}},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			buf := new(bytes.Buffer)
+			opts := devInspectManifestsOptions{
+				outputWriter: buf,
+				valuesFiles:  tc.valuesFiles,
+				setValues:    tc.setValues,
+			}
+			require.NoError(t, opts.run(context.Background(), []string{dir}))
+
+			out := buf.String()
+			require.Contains(t, out, `kind: "int64"`)
+			require.Contains(t, out, `resolved: "2"`)
+			require.NotContains(t, out, `uint64`)
+			require.NotContains(t, out, `fallback`)
+		})
+	}
+}
