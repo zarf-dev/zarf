@@ -20,8 +20,8 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 
-	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	ocistore "github.com/oras-project/oras-go/v3/content/oci"
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
@@ -310,7 +310,7 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 	if err != nil {
 		return "", err
 	}
-	root, manifest, err := remote.FetchRootSnapshot(ctx)
+	manifest, err := remote.FetchRoot(ctx)
 	if err != nil {
 		// This error likely won't occur as the root has been resolved before this function is invoked.
 		// This serves as a secondary mechanism to highlight the potential for the package existing without a published skeleton.
@@ -330,9 +330,9 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 
 		dir = filepath.Join(cache, "dirs", id)
 	} else {
-		tarball = filepath.Join(cache, "blobs", "sha256", componentDesc.Digest.Encoded())
+		tarball = filepath.Join(cache, "blobs", componentDesc.Digest.Algorithm().String(), componentDesc.Digest.Encoded())
 		dir = filepath.Join(cache, "dirs", componentDesc.Digest.Encoded())
-		store, err := ocistore.New(cache)
+		store, err := ocistore.NewStorage(cache)
 		if err != nil {
 			return "", err
 		}
@@ -341,9 +341,15 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 			return "", err
 		}
 		if !exists {
-			copyOpts := remote.GetDefaultCopyOpts()
-			err = remote.CopyLayers(ctx, root, []ocispec.Descriptor{componentDesc}, store, copyOpts.CopyGraphOptions, nil)
+			reader, err := remote.Fetch(ctx, componentDesc)
 			if err != nil {
+				return "", err
+			}
+			pushErr := store.Push(ctx, componentDesc, reader)
+			if errors.Is(pushErr, errdef.ErrAlreadyExists) {
+				pushErr = nil
+			}
+			if err := errors.Join(pushErr, reader.Close()); err != nil {
 				return "", err
 			}
 		}
