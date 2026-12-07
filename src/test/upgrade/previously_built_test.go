@@ -60,7 +60,7 @@ func TestPreviouslyBuiltZarfPackage(t *testing.T) {
 	require.NoError(t, err, stdOut, stdErr)
 
 	// [DEPRECATIONS] We expect any deprecated things to work from the old package
-	require.Contains(t, stdErr, "Successfully deployed podinfo 6.3.4")
+	require.Contains(t, stdOut, "Successfully deployed podinfo 6.3.4")
 	require.Contains(t, stdOut, "-----BEGIN PUBLIC KEY-----")
 
 	// Verify that podinfo-upgrade successfully deploys in the cluster (version 6.3.4)
@@ -81,7 +81,7 @@ func TestPreviouslyBuiltZarfPackage(t *testing.T) {
 	require.NoError(t, err, stdOut, stdErr)
 
 	// [DEPRECATIONS] We expect any deprecated things to work from the new package
-	require.Contains(t, stdErr, "Successfully deployed podinfo 6.3.5")
+	require.Contains(t, stdOut, "Successfully deployed podinfo 6.3.5")
 	require.Contains(t, stdOut, "-----BEGIN PUBLIC KEY-----")
 
 	// Verify that podinfo-upgrade successfully deploys in the cluster (version 6.3.5)

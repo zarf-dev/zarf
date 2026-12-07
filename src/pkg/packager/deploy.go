@@ -1074,6 +1074,7 @@ func verifyClusterCompatibility(ctx context.Context, c *cluster.Cluster, pkgLayo
 }
 
 func (d *deployer) processComponentFiles(ctx context.Context, pkgLayout *layout.PackageLayout, component api.Component) (err error) {
+	start := time.Now()
 	ctx = logger.With(ctx, "phase", "file copy", "count", len(component.Files))
 	l := logger.From(ctx)
 	defer func() { err = logger.WrapErr(ctx, err) }()
@@ -1194,5 +1195,6 @@ func (d *deployer) processComponentFiles(ctx context.Context, pkgLayout *layout.
 		}
 	}
 
+	l.Debug("done copying files", logger.Duration(time.Since(start)))
 	return nil
 }

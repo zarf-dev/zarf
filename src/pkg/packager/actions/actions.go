@@ -7,6 +7,7 @@ package actions
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"path/filepath"
@@ -69,11 +70,21 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 	}
 
 	if action.Wait != nil {
-		err := runWaitAction(ctx, action, variableConfig, tmplObjs)
-		if err != nil {
-			return err
+		waitCtx := logger.With(ctx, "phase", "wait action")
+		if action.Description != "" {
+			waitCtx = logger.With(waitCtx, "description", action.Description)
 		}
-		l.Debug("wait action completed", logger.Duration(time.Since(start)))
+		if cluster := action.Wait.Cluster; cluster != nil {
+			// Bind the declared target before expanding wait templates, which can reference credentials.
+			waitCtx = logger.With(waitCtx, "kind", cluster.Kind, "identifier", cluster.Name, "namespace", cluster.Namespace)
+		} else if network := action.Wait.Network; network != nil {
+			waitCtx = logger.With(waitCtx, "protocol", network.Protocol)
+		}
+		err := runWaitAction(waitCtx, action, variableConfig, tmplObjs)
+		if err != nil {
+			return logger.WrapErr(waitCtx, err)
+		}
+		logger.From(waitCtx).Debug("wait action completed", logger.Duration(time.Since(start)))
 		return nil
 	}
 
@@ -100,86 +111,57 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 		l.Debug("error mutating command", "cmd", cmdEscaped, "err", err.Error())
 	}
 
-	duration := time.Duration(actionDefaults.MaxTotalSeconds) * time.Second
-	timeout := time.After(duration)
+	runCtx := ctx
+	if actionDefaults.MaxTotalSeconds > 0 {
+		var cancel context.CancelFunc
+		runCtx, cancel = context.WithTimeout(ctx, time.Duration(actionDefaults.MaxTotalSeconds)*time.Second)
+		defer cancel()
+		l.Debug("waiting for action", "cmd", cmdEscaped, "timeout", fmt.Sprintf("%d seconds", actionDefaults.MaxTotalSeconds))
+	} else {
+		l.Debug("waiting for action (no timeout)", "cmd", cmdEscaped)
+	}
 
-	// Keep trying until the max retries is reached.
-	// TODO: Refactor using go-retry
-retryCmd:
-	for remaining := actionDefaults.Retries + 1; remaining > 0; remaining-- {
-		// Perform the action run.
-		tryCmd := func(ctx context.Context) error {
-			// Try running the command and continue the retry loop if it fails.
-			stdout, _, err := actionRun(ctx, actionDefaults, cmd)
-			if err != nil {
+	tryCmd := func() error {
+		stdout, _, err := actionRun(runCtx, actionDefaults, cmd)
+		if err != nil {
+			return err
+		}
+
+		outTrimmed := strings.TrimSpace(stdout)
+
+		for _, v := range action.SetVariables {
+			variableConfig.SetVariable(v.Name, outTrimmed, v.Sensitive, v.AutoIndent, v.Type)
+			if err := variableConfig.CheckVariablePattern(v.Name, v.Pattern); err != nil {
 				return err
 			}
-
-			outTrimmed := strings.TrimSpace(stdout)
-
-			// If an output variable is defined, set it.
-			for _, v := range action.SetVariables {
-				variableConfig.SetVariable(v.Name, outTrimmed, v.Sensitive, v.AutoIndent, v.Type)
-				if err := variableConfig.CheckVariablePattern(v.Name, v.Pattern); err != nil {
-					return err
-				}
+		}
+		for _, v := range action.SetValues {
+			if err := parseAndSetValue(outTrimmed, v, values); err != nil {
+				return err
 			}
+		}
+		return nil
+	}
 
-			// If an output value is defined, parse the result and set it to values map.
-			for _, v := range action.SetValues {
-				if err := parseAndSetValue(outTrimmed, v, values); err != nil {
-					return err
-				}
-			}
-
+	var lastErr error
+	for remaining := actionDefaults.Retries + 1; remaining > 0 && runCtx.Err() == nil; remaining-- {
+		lastErr = tryCmd()
+		if lastErr == nil {
 			l.Debug("completed action", slog.String("cmd", cmdEscaped), logger.Duration(time.Since(start)))
-
-			// If the command ran successfully, continue to the next action.
 			return nil
 		}
-
-		// If no timeout is set, run the command and return or continue retrying.
-		if actionDefaults.MaxTotalSeconds < 1 {
-			l.Debug("waiting for action (no timeout)", "cmd", cmdEscaped)
-			if err := tryCmd(ctx); err != nil {
-				continue retryCmd
-			}
-
-			return nil
-		}
-
-		// Run the command on repeat until success or timeout.
-		l.Debug("waiting for action", "cmd", cmdEscaped, "timeout", fmt.Sprintf("%d seconds", actionDefaults.MaxTotalSeconds))
-		select {
-		// On timeout break the loop to abort.
-		case <-timeout:
-			break retryCmd
-
-		// Otherwise, try running the command.
-		default:
-			ctx, cancel := context.WithTimeout(ctx, duration)
-			defer cancel()
-			if err := tryCmd(ctx); err != nil {
-				l.Debug("action attempt failed", "cmd", cmdEscaped, "err", err.Error())
-				continue retryCmd
-			}
-
-			return nil
+		if remaining > 1 && runCtx.Err() == nil {
+			l.Debug("retrying action", "cmd", cmdEscaped, "retriesRemaining", remaining-1, "error", lastErr)
 		}
 	}
 
-	select {
-	case <-timeout:
-		// If we reached this point, the timeout was reached or command failed with no retries.
-		if actionDefaults.MaxTotalSeconds < 1 {
-			return fmt.Errorf("command %q failed after %d retries", cmdEscaped, actionDefaults.Retries)
-		} else {
-			return fmt.Errorf("command %q timed out after %d seconds", cmdEscaped, actionDefaults.MaxTotalSeconds)
-		}
-	default:
-		// If we reached this point, the retry limit was reached.
-		return fmt.Errorf("command %q failed after %d retries", cmdEscaped, actionDefaults.Retries)
+	if ctx.Err() != nil {
+		return fmt.Errorf("command %q interrupted: %w", cmdEscaped, errors.Join(ctx.Err(), lastErr))
 	}
+	if runCtx.Err() != nil {
+		return fmt.Errorf("command %q timed out after %d seconds: %w", cmdEscaped, actionDefaults.MaxTotalSeconds, errors.Join(runCtx.Err(), lastErr))
+	}
+	return fmt.Errorf("command %q failed after %d retries: %w", cmdEscaped, actionDefaults.Retries, lastErr)
 }
 
 func runWaitAction(ctx context.Context, action api.Action, variableConfig *variables.VariableConfig, tmplObjs template.Objects) error {
@@ -203,7 +185,7 @@ func runWaitAction(ctx context.Context, action api.Action, variableConfig *varia
 
 	switch {
 	case waitCfg.Cluster != nil:
-		cluster := waitCfg.Cluster
+		cluster := *waitCfg.Cluster
 		cluster.Kind = templateString(cluster.Kind, templates)
 		cluster.Name = templateString(cluster.Name, templates)
 		cluster.Namespace = templateString(cluster.Namespace, templates)
@@ -211,37 +193,54 @@ func runWaitAction(ctx context.Context, action api.Action, variableConfig *varia
 		if applyTemplates != nil {
 			var err error
 			if cluster.Kind, err = applyTemplates(cluster.Kind); err != nil {
-				return fmt.Errorf("could not template wait.cluster.kind: %w", err)
+				return &waitActionError{"could not template wait.cluster.kind", err}
 			}
 			if cluster.Name, err = applyTemplates(cluster.Name); err != nil {
-				return fmt.Errorf("could not template wait.cluster.name: %w", err)
+				return &waitActionError{"could not template wait.cluster.name", err}
 			}
 			if cluster.Namespace, err = applyTemplates(cluster.Namespace); err != nil {
-				return fmt.Errorf("could not template wait.cluster.namespace: %w", err)
+				return &waitActionError{"could not template wait.cluster.namespace", err}
 			}
 			if cluster.Condition.Expression, err = applyTemplates(cluster.Condition.Expression); err != nil {
-				return fmt.Errorf("could not template wait.cluster.condition: %w", err)
+				return &waitActionError{"could not template wait.cluster.condition", err}
 			}
 		}
-		return runWaitClusterAction(ctx, cluster, timeout)
+		err := runWaitClusterAction(ctx, &cluster, timeout)
+		if err != nil && cluster != *waitCfg.Cluster {
+			return &waitActionError{"cluster wait failed", err}
+		}
+		return err
 	case waitCfg.Network != nil:
-		network := waitCfg.Network
+		network := *waitCfg.Network
 		network.Protocol = templateString(network.Protocol, templates)
 		network.Address = templateString(network.Address, templates)
 		if applyTemplates != nil {
 			var err error
 			if network.Protocol, err = applyTemplates(network.Protocol); err != nil {
-				return fmt.Errorf("could not template wait.network.protocol: %w", err)
+				return &waitActionError{"could not template wait.network.protocol", err}
 			}
 			if network.Address, err = applyTemplates(network.Address); err != nil {
-				return fmt.Errorf("could not template wait.network.address: %w", err)
+				return &waitActionError{"could not template wait.network.address", err}
 			}
 		}
-		return runWaitNetworkAction(ctx, network, timeout)
+		err := runWaitNetworkAction(ctx, &network, timeout)
+		if err != nil && network != *waitCfg.Network {
+			return &waitActionError{"network wait failed", err}
+		}
+		return err
 	default:
 		return fmt.Errorf("wait action is missing a cluster or network")
 	}
 }
+
+// waitActionError keeps expanded wait arguments out of diagnostic messages.
+type waitActionError struct {
+	message string
+	cause   error
+}
+
+func (e *waitActionError) Error() string { return e.message }
+func (e *waitActionError) Unwrap() error { return e.cause }
 
 func templateString(s string, templates map[string]*variables.TextTemplate) string {
 	// Replace ${VAR} syntax (unambiguous due to braces).
@@ -267,18 +266,12 @@ func templateString(s string, templates map[string]*variables.TextTemplate) stri
 }
 
 func runWaitClusterAction(ctx context.Context, cluster *api.ActionWaitCluster, timeout time.Duration) error {
-	l := logger.From(ctx)
+	logger.From(ctx).Debug("running cluster wait action")
 
 	kind := cluster.Kind
 	identifier := cluster.Name
 	condition := cluster.Condition.Expression
 	namespace := cluster.Namespace
-
-	desc := fmt.Sprintf("wait for %s/%s", kind, identifier)
-	if condition != "" {
-		desc = fmt.Sprintf("%s to be %s", desc, condition)
-	}
-	l.Debug("running wait action", "description", desc)
 
 	if condition == "" && cluster.Condition.Default == api.WaitForReadiness {
 		return wait.ForResourceDefaultReady(ctx, kind, identifier, condition, namespace, timeout)
@@ -287,7 +280,7 @@ func runWaitClusterAction(ctx context.Context, cluster *api.ActionWaitCluster, t
 }
 
 func runWaitNetworkAction(ctx context.Context, network *api.ActionWaitNetwork, timeout time.Duration) error {
-	l := logger.From(ctx)
+	logger.From(ctx).Debug("running network wait action")
 
 	kind := strings.ToLower(network.Protocol)
 	identifier := network.Address
@@ -297,12 +290,6 @@ func runWaitNetworkAction(ctx context.Context, network *api.ActionWaitNetwork, t
 	} else if network.Code != 0 {
 		condition = strconv.Itoa(network.Code)
 	}
-
-	desc := fmt.Sprintf("wait for %s/%s", kind, identifier)
-	if condition != "" {
-		desc = fmt.Sprintf("%s to be %s", desc, condition)
-	}
-	l.Debug("running wait action", "description", desc)
 
 	return wait.ForNetwork(ctx, kind, identifier, condition, timeout)
 }
