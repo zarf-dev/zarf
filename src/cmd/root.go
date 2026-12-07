@@ -285,8 +285,6 @@ func Execute(ctx context.Context) error {
 		os.Exit(1)
 	}
 
-	// Use default logger in case there was an error prior to the logger being setup
-	logger.ReportError(logger.WithContext(ctx, logger.Default()), err)
 	return err
 }
 

@@ -75,7 +75,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 	l := logger.NewScope(ctx, imagePushOperation, "count", len(imageList))
 	ctx = l.Context()
 	l.Info(imagePushOperation.Message, logger.Event(logger.Started))
-	defer func() { err = l.Wrap(err) }()
+	defer func() { err = l.WrapErr(err) }()
 
 	src, err := oci.NewWithContext(ctx, sourceDirectory)
 	if err != nil {

@@ -170,12 +170,12 @@ func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *char
 		}
 
 		// Attempt to rollback on a failed upgrade.
-		_, rollback := logger.Start(ctx, chartRollback)
+		_, rollbackLog := logger.Start(ctx, chartRollback)
 		err = rollbackChart(zarfChart, previouslyDeployedRelease, actionConfig, opts.Timeout, opts.ForceConflicts)
 		if err != nil {
-			return nil, zarfChart.ReleaseName, fmt.Errorf("%w: unable to rollback: %w", installErr, rollback.Wrap(err))
+			return nil, zarfChart.ReleaseName, fmt.Errorf("%w: unable to rollback: %w", installErr, rollbackLog.WrapErr(err))
 		}
-		rollback.InfoComplete()
+		rollbackLog.InfoComplete()
 		return nil, zarfChart.ReleaseName, installErr
 	}
 
