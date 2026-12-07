@@ -45,7 +45,7 @@ func (r *RemoteV2) PullPackage(ctx context.Context, root ocispec.Descriptor, des
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
 		progress := ociv2.DefaultReport(logger.From(ctx), "package pull in progress", ref)
-		return r.CopyLayerBlobs(ctx, root, layersToPull, packageFileStore{Store: dst, dir: dir}, copyOpts.CopyGraphOptions, progress)
+		return r.CopyLayers(ctx, root, layersToPull, packageFileStore{Store: dst, dir: dir}, copyOpts.CopyGraphOptions, progress)
 	})
 }
 

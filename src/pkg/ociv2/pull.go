@@ -16,12 +16,12 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// CopyLayerBlobs validates all selected layers against root and copies one layer
+// CopyLayers validates all selected layers against root and copies one layer
 // per digest. It returns the descriptors used for the copy, preferring titled
 // layers so callers can restore other filenames from the materialized files.
 // Copy options apply to each blob. Non-positive concurrency uses [DefaultConcurrency],
 // and a nil report disables progress. Use [oras.Copy] to copy and tag an artifact graph.
-func (o *OrasRemote) CopyLayerBlobs(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor, target oras.Target, opts oras.CopyGraphOptions, report Report) ([]ocispec.Descriptor, error) {
+func (o *OrasRemote) CopyLayers(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor, target oras.Target, opts oras.CopyGraphOptions, report Report) ([]ocispec.Descriptor, error) {
 	blobs, err := o.selectLayerBlobs(ctx, root, layers)
 	if err != nil {
 		return nil, err

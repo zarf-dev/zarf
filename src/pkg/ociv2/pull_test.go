@@ -25,7 +25,7 @@ import (
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
-func TestCopyLayerBlobsCopiesOnlyRequestedLayers(t *testing.T) {
+func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
@@ -67,7 +67,7 @@ func TestCopyLayerBlobsCopiesOnlyRequestedLayers(t *testing.T) {
 		copied <- desc
 		return nil
 	}
-	blobs, err := remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{requested}, target, copyOpts, nil)
+	blobs, err := remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, target, copyOpts, nil)
 	require.NoError(t, err)
 	require.Equal(t, []ocispec.Descriptor{requested}, blobs)
 	require.Len(t, copied, 1)
@@ -88,7 +88,7 @@ func TestCopyLayerBlobsCopiesOnlyRequestedLayers(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, destination.Push(ctx, manifest, bytes.NewReader(manifestBytes)))
 
-		_, err = remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{requested}, destination, oras.DefaultCopyGraphOptions, nil)
+		_, err = remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, destination, oras.DefaultCopyGraphOptions, nil)
 		require.NoError(t, err)
 		got, err := content.FetchAll(ctx, destination, requested)
 		require.NoError(t, err)
@@ -96,7 +96,7 @@ func TestCopyLayerBlobsCopiesOnlyRequestedLayers(t *testing.T) {
 	})
 
 	t.Run("reports a requested descriptor outside the manifest layers", func(t *testing.T) {
-		_, err := remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{config}, memory.New(), oras.DefaultCopyGraphOptions, nil)
+		_, err := remote.CopyLayers(ctx, root, []ocispec.Descriptor{config}, memory.New(), oras.DefaultCopyGraphOptions, nil)
 		require.ErrorIs(t, err, errdef.ErrNotFound)
 		require.ErrorContains(t, err, config.Digest.String())
 	})
@@ -104,7 +104,7 @@ func TestCopyLayerBlobsCopiesOnlyRequestedLayers(t *testing.T) {
 	t.Run("rejects a malformed requested digest", func(t *testing.T) {
 		malformed := requested
 		malformed.Digest = "malformed"
-		_, err := remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{malformed}, memory.New(), oras.DefaultCopyGraphOptions, nil)
+		_, err := remote.CopyLayers(ctx, root, []ocispec.Descriptor{malformed}, memory.New(), oras.DefaultCopyGraphOptions, nil)
 		require.ErrorContains(t, err, `invalid digest "malformed"`)
 	})
 
@@ -117,7 +117,7 @@ func TestCopyLayerBlobsCopiesOnlyRequestedLayers(t *testing.T) {
 		fresh, err := remote.FetchRoot(ctx)
 		require.NoError(t, err)
 		require.Equal(t, requested, fresh.Locate("requested.tar"))
-		_, err = remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{requested}, memory.New(), oras.DefaultCopyGraphOptions, nil)
+		_, err = remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, memory.New(), oras.DefaultCopyGraphOptions, nil)
 		require.NoError(t, err)
 	})
 
@@ -134,7 +134,7 @@ func TestCopyLayerBlobsCopiesOnlyRequestedLayers(t *testing.T) {
 			mounted <- desc
 			return nil
 		}
-		_, err = remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{requested}, destination, opts, func(int64, int64) {})
+		_, err = remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, destination, opts, func(int64, int64) {})
 		require.NoError(t, err)
 		require.Len(t, mounted, 1)
 		require.Equal(t, requested.Digest, (<-mounted).Digest)
@@ -147,7 +147,7 @@ func TestCopyLayerBlobsCopiesOnlyRequestedLayers(t *testing.T) {
 	})
 }
 
-func TestCopyLayerBlobsReportsProgress(t *testing.T) {
+func TestCopyLayersReportsProgress(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -180,7 +180,7 @@ func TestCopyLayerBlobsReportsProgress(t *testing.T) {
 			default:
 			}
 		}
-		blobs, err := remote.CopyLayerBlobs(ctx, manifest, []ocispec.Descriptor{layer, titled}, target, remote.GetDefaultCopyOpts().CopyGraphOptions, report)
+		blobs, err := remote.CopyLayers(ctx, manifest, []ocispec.Descriptor{layer, titled}, target, remote.GetDefaultCopyOpts().CopyGraphOptions, report)
 		require.NoError(t, err)
 		require.Equal(t, []ocispec.Descriptor{titled}, blobs)
 		require.Equal(t, [2]int64{layer.Size, layer.Size}, target.report)
