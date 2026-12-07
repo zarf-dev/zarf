@@ -37,10 +37,7 @@ type Reference struct {
 // Parse parses a repository or artifact reference with an optional oci, http,
 // or https scheme. It lowercases the registry and preserves the tag and digest.
 func Parse(value string) (Reference, error) {
-	for _, prefix := range []string{"oci://", "http://", "https://"} {
-		value = strings.TrimPrefix(value, prefix)
-	}
-	registry, path, _ := strings.Cut(value, "/")
+	registry, path, _ := strings.Cut(trimScheme(value), "/")
 	if path == "" {
 		return Reference{}, fmt.Errorf("%w: missing registry or repository", ErrInvalidReference)
 	}
@@ -59,13 +56,33 @@ func Parse(value string) (Reference, error) {
 	return ref, nil
 }
 
+// ParseNamespace parses a registry with an optional namespace path and scheme.
+// It lowercases the registry and accepts a single trailing slash. A namespace
+// cannot include a tag or digest.
+func ParseNamespace(value string) (Reference, error) {
+	registry, repository, _ := strings.Cut(trimScheme(value), "/")
+	ref := Reference{Registry: strings.ToLower(registry), Repository: repository}
+	if err := ref.ValidateNamespace(); err != nil {
+		return Reference{}, err
+	}
+	ref.Repository = strings.TrimSuffix(ref.Repository, "/")
+	return ref, nil
+}
+
+func trimScheme(value string) string {
+	for _, prefix := range []string{"oci://", "http://", "https://"} {
+		value = strings.TrimPrefix(value, prefix)
+	}
+	return value
+}
+
 // Validate checks the registry, repository, and any tag or digest.
 func (r Reference) Validate() error {
 	if err := r.ValidateRegistry(); err != nil {
 		return err
 	}
-	if !repositoryPattern.MatchString(r.Repository) {
-		return fmt.Errorf("%w: invalid repository %q", ErrInvalidReference, r.Repository)
+	if err := validateRepository(r.Repository); err != nil {
+		return err
 	}
 	if r.Digest != "" {
 		if _, err := digest.Parse(r.Digest); err != nil {
@@ -74,6 +91,28 @@ func (r Reference) Validate() error {
 	}
 	if r.Tag != "" && !tagPattern.MatchString(r.Tag) {
 		return fmt.Errorf("%w: invalid tag %q", ErrInvalidReference, r.Tag)
+	}
+	return nil
+}
+
+// ValidateNamespace checks a registry and optional namespace path. It allows a
+// single trailing slash in the path and rejects a tag or digest.
+func (r Reference) ValidateNamespace() error {
+	if err := r.ValidateRegistry(); err != nil {
+		return err
+	}
+	if r.Tag != "" || r.Digest != "" || strings.ContainsAny(r.Repository, ":@") {
+		return fmt.Errorf("%w: namespace must not include a tag or digest", ErrInvalidReference)
+	}
+	if r.Repository == "" {
+		return nil
+	}
+	return validateRepository(strings.TrimSuffix(r.Repository, "/"))
+}
+
+func validateRepository(repository string) error {
+	if !repositoryPattern.MatchString(repository) {
+		return fmt.Errorf("%w: invalid repository %q", ErrInvalidReference, repository)
 	}
 	return nil
 }

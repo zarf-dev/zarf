@@ -105,6 +105,15 @@ func TestPublishError(t *testing.T) {
 	}
 }
 
+func TestPublishRejectsArtifactDestination(t *testing.T) {
+	destination := ociref.Reference{Registry: "registry.example.com", Repository: "team", Tag: "release"}
+	_, err := PublishPackageToReference(t.Context(), nil, destination, PublishPackageOptions{})
+	require.ErrorIs(t, err, ociref.ErrInvalidReference)
+
+	_, err = PublishSkeletonTo(t.Context(), "", destination, PublishSkeletonOptions{})
+	require.ErrorIs(t, err, ociref.ErrInvalidReference)
+}
+
 func TestPublishFromOCIValidation(t *testing.T) {
 	ctx := context.Background()
 

@@ -6,8 +6,6 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"path"
-	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -76,13 +74,9 @@ func (o *componentPublishOptions) run(cmd *cobra.Command, args []string) error {
 		return errors.New("registry must be prefixed with 'oci://'")
 	}
 
-	parts := strings.Split(strings.TrimPrefix(args[1], helpers.OCIURLPrefix), "/")
-	destination := ociref.Reference{
-		Registry:   parts[0],
-		Repository: path.Join(parts[1:]...),
-	}
-	if err := destination.ValidateRegistry(); err != nil {
-		return err
+	destination, err := ociref.ParseNamespace(args[1])
+	if err != nil {
+		return fmt.Errorf("invalid publishing destination: %w", err)
 	}
 	var signOpts *signing.SignManifestOptions
 	if o.keyless || o.signingKeyPath != "" || o.identityToken != "" {

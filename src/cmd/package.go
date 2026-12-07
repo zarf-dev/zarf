@@ -1848,7 +1848,7 @@ func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions)
 
 func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 	packageSource := args[0]
-	packageDestination := zoci.NormalizeOCISource(args[1])
+	packageDestination := args[1]
 	ctx := cmd.Context()
 	l := logger.From(ctx)
 	v := getViper()
@@ -1857,19 +1857,13 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		packageSource = zoci.NormalizeOCISource(packageSource)
 	}
 
-	if !helpers.IsOCIURL(packageDestination) {
+	if strings.Contains(packageDestination, "://") && !helpers.IsOCIURL(packageDestination) {
 		return errors.New("registry must be a valid OCI reference")
 	}
 
-	// Destination Repository
-	parts := strings.Split(strings.TrimPrefix(packageDestination, helpers.OCIURLPrefix), "/")
-	dstRef := ociref.Reference{
-		Registry:   parts[0],
-		Repository: strings.Join(parts[1:], "/"),
-	}
-	err := dstRef.ValidateRegistry()
+	dstRef, err := ociref.ParseNamespace(packageDestination)
 	if err != nil {
-		return err
+		return fmt.Errorf("invalid publishing destination: %w", err)
 	}
 
 	cachePath, err := getCachePath(ctx)
@@ -1877,7 +1871,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	destinationTLS, err := o.destinationRegistryTLS.readForOCI(packageDestination)
+	destinationTLS, err := o.destinationRegistryTLS.readForOCI(helpers.OCIURLPrefix + dstRef.String())
 	if err != nil {
 		return fmt.Errorf("destination registry: %w", err)
 	}
@@ -2247,9 +2241,8 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 	}
 
 	if helpers.IsOCIURL(outputDest) {
-		var dstRef ociref.Reference
-		dstRef.Registry, dstRef.Repository, _ = strings.Cut(strings.TrimPrefix(outputDest, helpers.OCIURLPrefix), "/")
-		if err := dstRef.ValidateRegistry(); err != nil {
+		dstRef, err := ociref.ParseNamespace(outputDest)
+		if err != nil {
 			return fmt.Errorf("invalid destination OCI reference: %w", err)
 		}
 		l.Info("signing and publishing package to OCI registry", "destination", outputDest)

@@ -355,6 +355,14 @@ func TestPublishComponentRejectsNegativeRetries(t *testing.T) {
 	require.EqualError(t, err, "component publish failed: retries cannot be negative")
 }
 
+func TestPublishComponentRejectsArtifactDestination(t *testing.T) {
+	t.Parallel()
+
+	destination := ociref.Reference{Registry: "registry.example.com", Repository: "team", Tag: "release"}
+	_, err := PublishTo(t.Context(), "", destination, PublishOptions{})
+	require.ErrorIs(t, err, ociref.ErrInvalidReference)
+}
+
 func TestPublishComponentResolvesRemoteImportsFromLocalConfig(t *testing.T) {
 	t.Parallel()
 
