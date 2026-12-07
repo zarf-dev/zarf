@@ -9,12 +9,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 
 	goyaml "github.com/goccy/go-yaml"
 	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/registry/remote/errcode"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/convert"
@@ -739,6 +741,73 @@ func TestCopyPackageV2DestinationPrecedence(t *testing.T) {
 			require.Equal(t, index.Digest, published.Digest)
 		})
 	}
+}
+
+func TestPublishFromReferenceByDigest(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	remoteOptions := defaultTestRemoteOptions()
+	sourceNamespace := createRegistry(ctx, t)
+	var source ociref.Reference
+	for _, arch := range []string{"amd64", "arm64"} {
+		location, err := Create(ctx, "../../test/packages/11-simple-package", "oci://"+sourceNamespace.String(), CreateOptions{
+			Architecture:  arch,
+			CachePath:     t.TempDir(),
+			SkipSBOM:      true,
+			RemoteOptions: remoteOptions,
+		})
+		require.NoError(t, err)
+		source, err = ociref.Parse(location)
+		require.NoError(t, err)
+	}
+	repo := testutil.NewRepo(t, source.Registry+"/"+source.Repository)
+	index, err := repo.Resolve(ctx, source.Tag)
+	require.NoError(t, err)
+	platform := ociv2.PlatformForArch("amd64")
+	manifest, err := oras.Resolve(ctx, repo, source.Tag, oras.ResolveOptions{TargetPlatform: &platform})
+	require.NoError(t, err)
+	opts := PublishFromOCIOptions{Architecture: platform.Architecture, RemoteOptions: remoteOptions, Retries: 1}
+
+	for _, tc := range []struct {
+		name              string
+		sourceDigest      string
+		destinationDigest string
+	}{
+		{name: "manifest pin", sourceDigest: manifest.Digest.String()},
+		{name: "multi-platform index pin", sourceDigest: index.Digest.String(), destinationDigest: index.Digest.String()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := ociref.Reference{Registry: source.Registry, Repository: source.Repository, Digest: tc.sourceDigest}
+			dst := ociref.Reference{Registry: createRegistry(ctx, t).Registry, Repository: source.Repository, Digest: tc.destinationDigest}
+			require.NoError(t, PublishFromReference(ctx, src, dst, opts))
+
+			destination := testutil.NewRepo(t, dst.Registry+"/"+dst.Repository)
+			root, report, err := oras.Verify(ctx, destination, tc.sourceDigest, oras.DefaultVerifyOptions)
+			require.NoError(t, err)
+			require.Equal(t, tc.sourceDigest, root.Digest.String())
+			require.Empty(t, report.Failed)
+			err = destination.Tags(ctx, "", func(tags []string) error {
+				require.Empty(t, tags)
+				return nil
+			})
+			if err != nil {
+				// Distribution returns 404 for a repository published only by digest.
+				var response *errcode.ErrorResponse
+				require.ErrorAs(t, err, &response)
+				require.Equal(t, http.StatusNotFound, response.StatusCode)
+			}
+		})
+	}
+
+	t.Run("rejects a mismatched destination digest before copying", func(t *testing.T) {
+		dst := ociref.Reference{Registry: createRegistry(ctx, t).Registry, Repository: source.Repository, Digest: manifest.Digest.String()}
+		err := PublishFromReference(ctx, source, dst, opts)
+		require.ErrorContains(t, err, "destination digest "+dst.Digest+" does not match source digest "+index.Digest.String())
+
+		destination := testutil.NewRepo(t, dst.Registry+"/"+dst.Repository)
+		exists, err := destination.Exists(ctx, manifest)
+		require.NoError(t, err)
+		require.False(t, exists)
+	})
 }
 
 func TestPublishCopyTag(t *testing.T) {
