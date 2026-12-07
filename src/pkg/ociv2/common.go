@@ -141,7 +141,7 @@ func WithCacheDir(dir string) Modifier {
 }
 
 // WithRetryPolicy configures HTTP retries and resumable blob reads.
-// Nil keeps default HTTP retries and disables read recovery.
+// Nil uses the ORAS default HTTP retry policy and disables read recovery.
 //
 // On policy-approved read failures, the returned reader automatically continues
 // after the bytes already returned to the caller. If recovery fails or retries
