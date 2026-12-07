@@ -111,7 +111,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		desc, err := remote.PushPackage(ctx, pkgLayout, zoci.PublishOptions{Retries: 1})
 		require.NoError(t, err, "publishing %s must tolerate an unreadable newly uploaded manifest", arch)
 		require.Equal(t, pkgLayout.Digest(), desc.Digest.String())
-		manifest, err := ociv2.FetchUnmarshal[ociv2.Manifest](ctx, repo, json.Unmarshal, desc)
+		manifest, err := ociv2.FetchUnmarshal[ocispec.Manifest](ctx, repo, json.Unmarshal, desc)
 		require.NoError(t, err)
 		localManifest, err := pkgLayout.OCIManifest()
 		require.NoError(t, err)
