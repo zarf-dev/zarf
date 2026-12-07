@@ -41,7 +41,7 @@ const maxHelmHistory = 10
 
 var (
 	chartDeployment    = logger.Operation{Name: "deployment", Scope: "chart", Message: "deploy chart"}
-	manifestDeployment = logger.Operation{Name: "deployment", Scope: "manifests", Message: "apply manifests"}
+	manifestDeployment = logger.Operation{Name: "deployment", Scope: "manifests", Message: "deploy manifests"}
 	chartRollback      = logger.Operation{Name: "rollback", Scope: "chart", Message: "roll back chart"}
 )
 
