@@ -212,21 +212,24 @@ func WithContext(ctx context.Context, logger *slog.Logger) context.Context {
 // From takes a context and reads out a *slog.Logger. If From does not find a value it will return a discarding logger
 // similar to log-format "none".
 func From(ctx context.Context) *slog.Logger {
-	return FromOr(ctx, nil)
-}
+	// Check that we have a ctx
+	if ctx == nil {
+		return newDiscard()
+	}
+	// Grab value from key
+	log := ctx.Value(defaultCtxKey)
+	if log == nil {
+		return newDiscard()
+	}
 
-// FromOr returns the logger in ctx or fallback if ctx has no logger.
-// A nil fallback discards logs.
-func FromOr(ctx context.Context, fallback *slog.Logger) *slog.Logger {
-	if ctx != nil {
-		if log, ok := ctx.Value(defaultCtxKey).(*slog.Logger); ok && log != nil {
-			return log
-		}
+	// Ensure our value is a *slog.Logger before we cast.
+	switch l := log.(type) {
+	case *slog.Logger:
+		return l
+	default:
+		// Not reached
+		panic(fmt.Sprintf("unexpected value type on context key: %T", log))
 	}
-	if fallback != nil {
-		return fallback
-	}
-	return newDiscard()
 }
 
 // newDiscard returns a logger without any settings that goes to io.Discard
