@@ -34,7 +34,7 @@ type OrasRemote struct {
 	cache              content.Storage
 	credentialFunc     credentials.CredentialFunc
 	rootMu             sync.Mutex
-	root               *Manifest
+	root               *rootSnapshot
 	progTransport      *retry.Transport
 	targetPlatform     *ocispec.Platform
 	insecureSkipVerify *bool

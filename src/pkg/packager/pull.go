@@ -123,7 +123,7 @@ type pullOCIOptions struct {
 	layout.VerificationStrategy
 }
 
-func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, error) {
+func pullOCI(ctx context.Context, opts pullOCIOptions) (_ *layout.PackageLayout, err error) {
 	if opts.Shasum != "" {
 		opts.Source = fmt.Sprintf("%s@sha256:%s", opts.Source, opts.Shasum)
 	}
@@ -137,12 +137,11 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 	if err != nil {
 		return nil, err
 	}
-	desc, err := remote.ResolveRoot(ctx)
+	desc, root, err := remote.FetchRootSnapshot(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("could not find package %s with architecture %s: %w", opts.Source, platform.Architecture, err)
 	}
-	isPartial := false
-	pkg, err := remote.FetchZarfYAML(ctx)
+	pkg, err := zoci.FetchPackageDefinition(ctx, root, remote)
 	if err != nil {
 		return nil, err
 	}
@@ -168,23 +167,21 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 			selection.RequestedComponents = []api.Component{}
 		}
 	}
-	layersToPull, err := remote.AssembleLayers(ctx, selection)
+	layersToPull, err := zoci.AssemblePackageLayers(ctx, root, remote, selection)
 	if err != nil {
 		return nil, err
 	}
 
-	root, err := remote.FetchRoot(ctx)
-	if err != nil {
-		return nil, err
-	}
-	if len(root.Layers) != len(layersToPull) {
-		isPartial = true
-	}
 	dirPath, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
 	if err != nil {
 		return nil, err
 	}
-	_, err = remote.PullPackage(ctx, dirPath, opts.OCIConcurrency, layersToPull...)
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, os.RemoveAll(dirPath))
+		}
+	}()
+	_, err = remote.PullPackage(ctx, desc, dirPath, opts.OCIConcurrency, layersToPull...)
 	if err != nil {
 		return nil, err
 	}
@@ -192,7 +189,7 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 	layoutOpts := layout.PackageLayoutOptions{
 		VerifyBlobOptions:    opts.VerifyBlobOptions,
 		VerificationStrategy: opts.VerificationStrategy,
-		IsPartial:            isPartial,
+		IsPartial:            len(root.Layers) != len(layersToPull),
 		Filter:               opts.Filter,
 	}
 	pkgLayout, err := layout.LoadFromDir(ctx, dirPath, layoutOpts)

@@ -306,7 +306,7 @@ components:
 	remote, _ := publishPackage(ctx, t, packagePath, upstream)
 
 	// Verify that for each entry on the manifest there is an associated layer pulled by remote.AssembleLayers
-	root, err := remote.FetchRoot(ctx)
+	rootDesc, root, err := remote.FetchRootSnapshot(ctx)
 	require.NoError(t, err)
 
 	selection := zoci.AllLayerSelection()
@@ -325,7 +325,7 @@ components:
 	var logs bytes.Buffer
 	pullCtx := logger.WithContext(ctx, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	destination := t.TempDir()
-	_, err = remote.PullPackage(pullCtx, destination, 2, pulled...)
+	_, err = remote.PullPackage(pullCtx, rootDesc, destination, 2, pulled...)
 	require.NoError(t, err)
 	require.FileExists(t, filepath.Join(destination, layout.ZarfYAML))
 	require.Contains(t, logs.String(), "operation successful")

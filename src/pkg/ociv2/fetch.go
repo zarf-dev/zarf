@@ -15,56 +15,79 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/ociv2/cache"
 )
 
-// ResolveRoot returns the root descriptor for the remote repository
-func (o *OrasRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error) {
-	// first try to resolve the reference into an OCI descriptor directly
-	desc, err := o.repo.Resolve(ctx, o.ref.GetReference())
-	// if we succeeded and it's not an index, return it
-	// otherwise we will use oras.Resolve which will fetch the index, then resolve the manifest
-	// w/ the target platform
-	//
-	// this error is purposefully ignored, as we want to try oras.Resolve if the first attempt fails
-	if err == nil && desc.MediaType != ocispec.MediaTypeImageIndex {
-		return desc, nil
-	}
-
-	if o.targetPlatform == nil && desc.MediaType == ocispec.MediaTypeImageIndex {
-		return ocispec.Descriptor{}, fmt.Errorf("%q resolved to an image index, but no target platform was specified", o.ref.GetReference())
-	}
-
-	resolveOpts := oras.ResolveOptions{
-		TargetPlatform: o.targetPlatform,
-	}
-	// if the first attempt failed to resolve, or returned an index, try again with oras.Resolve
-	return oras.Resolve(ctx, o.repo, o.ref.GetReference(), resolveOpts)
+type rootSnapshot struct {
+	descriptor ocispec.Descriptor
+	manifest   *Manifest
 }
 
-// FetchRoot fetches the root manifest from the remote repository.
+// ResolveRoot returns the root descriptor for the remote repository
+func (o *OrasRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error) {
+	reference := o.ref.GetReference()
+	desc, err := o.repo.Resolve(ctx, reference)
+	if err == nil {
+		if desc.MediaType != ocispec.MediaTypeImageIndex {
+			return desc, nil
+		}
+		if o.targetPlatform == nil {
+			return ocispec.Descriptor{}, fmt.Errorf("%q resolved to an image index, but no target platform was specified", reference)
+		}
+		// Keep platform selection on the index that was resolved, even if the tag moves.
+		reference = desc.Digest.String()
+	}
+
+	return oras.Resolve(ctx, o.repo, reference, oras.ResolveOptions{TargetPlatform: o.targetPlatform})
+}
+
+// FetchRoot returns a copy of the remote's root manifest.
 func (o *OrasRemote) FetchRoot(ctx context.Context) (*Manifest, error) {
+	root, err := o.fetchRoot(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return root.manifest.clone(), nil
+}
+
+// FetchRootSnapshot returns the resolved root descriptor and its manifest.
+// Both are caller-owned copies. Pass the descriptor to [OrasRemote.CopyLayers]
+// to copy layers from this revision even if the tag has moved.
+func (o *OrasRemote) FetchRootSnapshot(ctx context.Context) (ocispec.Descriptor, *Manifest, error) {
+	root, err := o.fetchRoot(ctx)
+	if err != nil {
+		return ocispec.Descriptor{}, nil, err
+	}
+	return cloneDescriptor(root.descriptor), root.manifest.clone(), nil
+}
+
+func (o *OrasRemote) fetchRoot(ctx context.Context) (*rootSnapshot, error) {
 	o.rootMu.Lock()
 	defer o.rootMu.Unlock()
 
 	if o.root != nil {
 		return o.root, nil
 	}
-	// get the manifest descriptor
 	descriptor, err := o.ResolveRoot(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	// fetch the manifest
-	root, err := o.FetchManifest(ctx, descriptor)
+	manifest, err := o.FetchManifest(ctx, descriptor)
 	if err != nil {
 		return nil, err
 	}
-	o.root = root
+	o.root = &rootSnapshot{descriptor: descriptor, manifest: manifest}
 	return o.root, nil
 }
 
 // FetchManifest fetches the manifest with the given descriptor from the remote repository.
-func (o *OrasRemote) FetchManifest(ctx context.Context, desc ocispec.Descriptor) (manifest *Manifest, err error) {
-	return FetchUnmarshal[*Manifest](ctx, o, json.Unmarshal, desc)
+func (o *OrasRemote) FetchManifest(ctx context.Context, desc ocispec.Descriptor) (*Manifest, error) {
+	manifest, err := FetchUnmarshal[*Manifest](ctx, o, json.Unmarshal, desc)
+	if err != nil {
+		return nil, err
+	}
+	if manifest == nil {
+		return nil, fmt.Errorf("manifest %s is null", desc.Digest)
+	}
+	return manifest, nil
 }
 
 // src returns the read target for layer fetches, wrapping the repository with the
