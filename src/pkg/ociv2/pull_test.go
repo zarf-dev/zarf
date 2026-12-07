@@ -212,10 +212,6 @@ func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
 	root, err := remote.ResolveRoot(ctx)
 	require.NoError(t, err)
 	require.Equal(t, manifest.Digest, root.Digest)
-	got, err := remote.FetchLayer(ctx, layerDesc)
-	require.NoError(t, err)
-	require.Equal(t, layer, got)
-
 	// Use an unreachable registry to verify that the second remote reads the
 	// layer from the same cache directory.
 	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
@@ -224,6 +220,29 @@ func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
 	offline, err := NewOrasRemote(ctx, ref, PlatformForArch("amd64"),
 		WithCacheDir(cacheDir), WithPlainHTTP(true), WithTransport(transport))
 	require.NoError(t, err)
+
+	reader, err := remote.Fetch(ctx, layerDesc)
+	require.NoError(t, err)
+	firstByte := make([]byte, 1)
+	_, readErr := io.ReadFull(reader, firstByte)
+	closeErr := reader.Close()
+	require.NoError(t, readErr)
+	require.Equal(t, layer[:1], firstByte)
+	require.ErrorIs(t, closeErr, io.ErrUnexpectedEOF)
+	_, err = offline.FetchLayer(ctx, layerDesc)
+	require.ErrorContains(t, err, "registry unavailable")
+
+	reader, err = remote.Fetch(ctx, layerDesc)
+	require.NoError(t, err)
+	verifier := content.NewVerifyReader(reader, layerDesc)
+	got, readErr := io.ReadAll(verifier)
+	verifyErr := verifier.Verify()
+	closeErr = reader.Close()
+	require.NoError(t, readErr)
+	require.NoError(t, verifyErr)
+	require.NoError(t, closeErr)
+	require.Equal(t, layer, got)
+
 	got, err = offline.FetchLayer(ctx, layerDesc)
 	require.NoError(t, err)
 	require.Equal(t, layer, got)
