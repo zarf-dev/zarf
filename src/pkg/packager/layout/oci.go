@@ -28,7 +28,6 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/images"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 )
 
 const (
@@ -318,12 +317,12 @@ func (p *PackageLayout) Fetch(_ context.Context, target ocispec.Descriptor) (io.
 	return nil, ocicompat.WithLegacyErrors(errdef.ErrNotFound)
 }
 
-// OCIManifest returns the package's computed OCI manifest for use in zoci functions
-func (p *PackageLayout) OCIManifest() (*ociv2.Manifest, error) {
+// OCIManifest returns the package's computed OCI manifest.
+func (p *PackageLayout) OCIManifest() (*ocispec.Manifest, error) {
 	if p.cache == nil {
 		return nil, errors.New("package OCI manifest has not been computed")
 	}
-	var m ociv2.Manifest
+	var m ocispec.Manifest
 	if err := json.Unmarshal(p.cache.manifestJSON, &m); err != nil {
 		return nil, fmt.Errorf("parsing computed manifest: %w", err)
 	}
