@@ -48,7 +48,7 @@ func (o *OrasRemote) FetchRoot(ctx context.Context) (*Manifest, error) {
 }
 
 // FetchRootSnapshot returns the resolved root descriptor and its manifest.
-// Both are caller-owned copies. Pass the descriptor to [OrasRemote.CopyLayers]
+// Both are caller-owned copies. Pass the descriptor to [OrasRemote.CopyLayerBlobs]
 // to copy layers from this revision even if the tag has moved.
 func (o *OrasRemote) FetchRootSnapshot(ctx context.Context) (ocispec.Descriptor, *Manifest, error) {
 	root, err := o.fetchRoot(ctx)

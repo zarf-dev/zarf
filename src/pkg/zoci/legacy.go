@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"time"
 
@@ -229,16 +230,17 @@ func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOpti
 // Deprecated: Use [RemoteV2.PullPackage].
 func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	ref := r.Repo().Reference.String()
-	return pullPackage(ctx, ref, destinationDir, layersToPull, func(dst *file.Store) error {
+	return pullPackage(ctx, ref, destinationDir, layersToPull, func(dst *file.Store, _ *os.Root) ([]ocispec.Descriptor, error) {
 		if concurrency == 0 {
 			concurrency = DefaultConcurrency
 		}
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
 		report := ociv2.DefaultReport(logger.From(ctx), "package pull in progress", ref)
-		return ociv2.WithCopyProgress(ctx, dst, ociv2.SumDescsSize(layersToPull), report, func(target orasv3.Target) error {
+		err := ociv2.WithCopyProgress(ctx, dst, ociv2.SumDescsSize(layersToPull), report, func(target orasv3.Target) error {
 			return r.CopyToTarget(ctx, layersToPull, target, copyOpts)
 		})
+		return nil, err
 	})
 }
 
