@@ -41,11 +41,13 @@ func TestRetryReader(t *testing.T) {
 		noRanges    bool
 		withdraw    bool
 		corrupt     bool
+		emptyRange  bool
 		rangeStatus int
 		wantErr     string
 		wantRanges  []int
 	}{
 		{name: "repeated interruptions", retries: 2, wantRanges: []int{3, 7}},
+		{name: "first range body fails before delivering bytes", retries: 2, emptyRange: true, wantRanges: []int{3, 3}},
 		{name: "resumes without a spare connection", retries: 2, maxConns: 1, wantRanges: []int{3, 7}},
 		{name: "disabled", disabled: true, wantErr: "unexpected EOF"},
 		{name: "zero retries", wantErr: "unexpected EOF"},
@@ -54,14 +56,14 @@ func TestRetryReader(t *testing.T) {
 		{name: "withdrawn range support", retries: 2, withdraw: true, wantErr: "unsupported"},
 		{name: "rejected range is terminal", retries: 2, rangeStatus: http.StatusForbidden, wantErr: "403", wantRanges: []int{3}},
 		{
-			name:    "failed HTTP recovery is not retried by the reader",
+			name:    "policy can retry exhausted HTTP recovery",
 			retries: 2,
 			retryable: func(response *http.Response, err error) (bool, error) {
 				return err != nil || response.StatusCode == http.StatusServiceUnavailable, nil
 			},
 			rangeStatus: http.StatusServiceUnavailable,
 			wantErr:     "503",
-			wantRanges:  []int{3, 3, 3},
+			wantRanges:  []int{3, 3, 3, 3, 3, 3},
 		},
 		{name: "ignored range is terminal", retries: 2, rangeStatus: http.StatusOK, wantErr: "unexpected status code 200", wantRanges: []int{3}},
 		{name: "corruption cannot pass verification", retries: 2, corrupt: true, wantErr: "mismatched digest", wantRanges: []int{3, 7}},
@@ -80,6 +82,7 @@ func TestRetryReader(t *testing.T) {
 					assert.NoError(t, err)
 					mu.Lock()
 					ranges = append(ranges, start)
+					firstRange := len(ranges) == 1
 					mu.Unlock()
 					if tt.rangeStatus != 0 {
 						w.WriteHeader(tt.rangeStatus)
@@ -88,7 +91,9 @@ func TestRetryReader(t *testing.T) {
 					w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, len(data)-1, len(data)))
 					w.Header().Set("Content-Length", strconv.Itoa(len(data)-start))
 					w.WriteHeader(http.StatusPartialContent)
-					if start == 3 {
+					if tt.emptyRange && firstRange {
+						end = start
+					} else if !tt.emptyRange && start == 3 {
 						end = 7
 					}
 				} else {
@@ -123,9 +128,10 @@ func TestRetryReader(t *testing.T) {
 			require.NoError(t, err)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
-			_, err = content.FetchAll(ctx, remote, desc)
+			got, err := content.FetchAll(ctx, remote, desc)
 			if tt.wantErr == "" {
 				require.NoError(t, err)
+				require.Equal(t, data, got)
 			} else {
 				require.ErrorContains(t, err, tt.wantErr)
 			}
