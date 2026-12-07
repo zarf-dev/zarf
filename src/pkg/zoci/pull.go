@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -41,10 +42,11 @@ var (
 // revision into destinationDir.
 func (r *RemoteV2) PullPackage(ctx context.Context, root ocispec.Descriptor, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	ref := r.Reference().String()
-	return pullPackage(ctx, ref, destinationDir, layersToPull, func(dst *file.Store, dir *os.Root) ([]ocispec.Descriptor, error) {
+	l := logger.From(ctx)
+	return pullPackage(ctx, l, ref, destinationDir, layersToPull, func(dst *file.Store, dir *os.Root) ([]ocispec.Descriptor, error) {
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
-		progress := ociv2.DefaultReport(logger.From(ctx), "package pull in progress", ref)
+		progress := ociv2.DefaultReport(l, "package pull in progress", ref)
 		return r.CopyLayers(ctx, root, layersToPull, packageFileStore{Store: dst, dir: dir}, copyOpts.CopyGraphOptions, progress)
 	})
 }
@@ -64,7 +66,7 @@ func (s packageFileStore) Push(ctx context.Context, layer ocispec.Descriptor, re
 	return s.Store.Push(ctx, layer, reader)
 }
 
-func pullPackage(ctx context.Context, ref string, destinationDir string, layersToPull []ocispec.Descriptor, copyLayers func(*file.Store, *os.Root) ([]ocispec.Descriptor, error)) (_ []ocispec.Descriptor, err error) {
+func pullPackage(ctx context.Context, completionLogger *slog.Logger, ref, destinationDir string, layersToPull []ocispec.Descriptor, copyLayers func(*file.Store, *os.Root) ([]ocispec.Descriptor, error)) (_ []ocispec.Descriptor, err error) {
 	start := time.Now()
 	if len(layersToPull) == 0 {
 		return nil, fmt.Errorf("no layers to pull")
@@ -75,8 +77,7 @@ func pullPackage(ctx context.Context, ref string, destinationDir string, layersT
 	}
 
 	layerSize := ociv2.SumDescsSize(layersToPull)
-	l := logger.From(ctx)
-	l.Info("pulling package", "name", ref, "size", utils.ByteFormat(float64(layerSize), 2))
+	logger.From(ctx).Info("pulling package", "name", ref, "size", utils.ByteFormat(float64(layerSize), 2))
 
 	dst, err := file.New(destinationDir)
 	if err != nil {
@@ -107,7 +108,7 @@ func pullPackage(ctx context.Context, ref string, destinationDir string, layersT
 		return nil, err
 	}
 
-	l.Info("finished pulling package layers", "duration", time.Since(start).Round(time.Millisecond*100))
+	completionLogger.Info("finished pulling package layers", "duration", time.Since(start).Round(time.Millisecond*100))
 	return layersToPull, nil
 }
 
