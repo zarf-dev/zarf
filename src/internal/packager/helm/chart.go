@@ -39,6 +39,12 @@ import (
 // Use same default as Helm CLI does.
 const maxHelmHistory = 10
 
+var (
+	chartDeployment    = logger.Operation{Name: "deployment", Scope: "chart", Message: "deploy chart"}
+	manifestDeployment = logger.Operation{Name: "deployment", Scope: "manifests", Message: "apply manifests"}
+	chartRollback      = logger.Operation{Name: "rollback", Scope: "chart", Message: "roll back chart"}
+)
+
 // shouldForceConflicts returns true if ssa is enabled and force conflicts is true
 // Zarf won't error if force conflicts is true in a client side apply because a single package could have both csa and ssa
 func shouldForceConflicts(ssa api.ServerSideApplyMode, lastRelease release.Accessor, forceConflicts bool) bool {
@@ -70,6 +76,8 @@ type InstallUpgradeOptions struct {
 	Retries int
 	// PkgName is the name of the zarf package being installed
 	PkgName string
+	// ManifestName identifies a manifest group applied through a generated chart.
+	ManifestName string
 	// NamespaceOverride is the namespace override to use for the chart
 	NamespaceOverride string
 	// IsInteractive decides if Zarf can interactively prompt users through the CLI
@@ -77,9 +85,13 @@ type InstallUpgradeOptions struct {
 }
 
 // InstallOrUpgradeChart performs a helm install of the given chart.
-func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *chartv2.Chart, values common.Values, opts InstallUpgradeOptions) (state.ConnectStrings, string, error) {
-	l := logger.From(ctx)
-	start := time.Now()
+func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *chartv2.Chart, values common.Values, opts InstallUpgradeOptions) (_ state.ConnectStrings, _ string, err error) {
+	operation, target := chartDeployment, []any{"chart", zarfChart.Name}
+	if opts.ManifestName != "" {
+		operation, target = manifestDeployment, []any{"manifest", opts.ManifestName}
+	}
+	ctx, l := logger.Start(ctx, operation, append(target, "namespace", zarfChart.Namespace)...)
+	defer l.End(&err)
 	source := zarfChart.SourceURL()
 	if source == "" {
 		source = "Zarf-generated"
@@ -158,12 +170,12 @@ func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *char
 		}
 
 		// Attempt to rollback on a failed upgrade.
-		l.Info("performing Helm rollback", "chart", zarfChart.Name)
+		_, rollback := logger.Start(ctx, chartRollback)
 		err = rollbackChart(zarfChart, previouslyDeployedRelease, actionConfig, opts.Timeout, opts.ForceConflicts)
 		if err != nil {
-			return nil, zarfChart.ReleaseName, fmt.Errorf("%w: unable to rollback: %w", installErr, err)
+			return nil, zarfChart.ReleaseName, fmt.Errorf("%w: unable to rollback: %w", installErr, rollback.Wrap(err))
 		}
-		l.Info("Helm rollback complete", "chart", zarfChart.Name)
+		rollback.InfoComplete()
 		return nil, zarfChart.ReleaseName, installErr
 	}
 
@@ -184,15 +196,19 @@ func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *char
 
 	healthCheckResult := "skipped"
 	if !zarfChart.SkipWait {
-		// Ensure we don't go past the timeout by using a context initialized with the helm timeout
-		l.Debug("running health checks", "chart", zarfChart.Name)
-		if err := healthchecks.WaitForReadyRuntime(helmCtx, opts.Cluster.Watcher, runtimeObjs); err != nil {
-			return nil, zarfChart.ReleaseName, err
+		// Ensure we don't go past the timeout by using a context initialized with the helm timeout.
+		checkCtx := logger.With(helmCtx, "phase", "readiness")
+		logger.From(checkCtx).Debug("waiting for resources to become ready")
+		if err := healthchecks.WaitForReadyRuntime(checkCtx, opts.Cluster.Watcher, runtimeObjs); err != nil {
+			return nil, zarfChart.ReleaseName, logger.WrapErr(checkCtx, err)
 		}
+		logger.From(checkCtx).Debug("resources are ready")
 		healthCheckResult = "passed"
+	} else {
+		l.Debug("readiness checks skipped", "reason", "waiting is disabled for this chart")
 	}
 
-	l.Info("Helm chart deployed", "chart", zarfChart.Name, "namespace", zarfChart.Namespace, "healthChecks", healthCheckResult, "duration", time.Since(start))
+	l.InfoComplete("healthChecks", healthCheckResult)
 
 	// return any collected connect strings for zarf connect.
 	return postRender.connectStrings, zarfChart.ReleaseName, nil

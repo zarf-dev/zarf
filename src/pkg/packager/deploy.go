@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -46,6 +47,13 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+const deploymentOperation = "deployment"
+
+var (
+	packageDeployment   = logger.Operation{Name: deploymentOperation, Scope: "package", Message: "deploy package"}
+	componentDeployment = logger.Operation{Name: deploymentOperation, Scope: "component", Message: "deploy component"}
 )
 
 // DeployOptions are optional parameters to Deploy. Component selection is applied
@@ -150,9 +158,13 @@ type DeployResult struct {
 // Deploy deploys the components present in pkgLayout and returns their deployment
 // records, variable configuration, and values on success.
 // Component selection and its provenance come from the already-filtered layout.
-func Deploy(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOptions) (DeployResult, error) {
+func Deploy(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOptions) (_ DeployResult, err error) {
 	start := time.Now()
 	pkg := pkgLayout.Definition()
+	l := logger.NewScope(ctx, packageDeployment, "package", pkg.Metadata.Name)
+	ctx = l.Context()
+	l.Info(packageDeployment.Message, logger.Event(logger.Started))
+	defer func() { err = l.Wrap(err) }()
 	internalv1alpha1.WarnIfDeprecated(ctx, pkg)
 	if err := opts.Validate(pkg); err != nil {
 		return DeployResult{}, err
@@ -171,9 +183,6 @@ func Deploy(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOpt
 	if !feature.IsEnabled(feature.RegistryProxy) && opts.RegistryInfo.RegistryMode == state.RegistryModeProxy {
 		return DeployResult{}, fmt.Errorf("the registry proxy feature gate is not enabled")
 	}
-
-	l := logger.From(ctx)
-	l.Debug("starting deploy", "package", pkg.Metadata.Name)
 
 	if opts.InjectorPort == 0 && opts.RegistryInfo.RegistryMode == state.RegistryModeProxy {
 		opts.InjectorPort = state.ZarfInjectorDefaultHostPort
@@ -221,7 +230,7 @@ func Deploy(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOpt
 		vals: vals,
 	}
 
-	l.Debug("variables populated", "time", time.Since(start))
+	l.Debug("variables populated", logger.Duration(time.Since(start)))
 
 	// Fail before deploying anything if a templated action, manifest, file, or chart value mapping references a value without a key
 	if err := validateTemplateRefs(ctx, pkgLayout, vals); err != nil {
@@ -233,9 +242,12 @@ func Deploy(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOpt
 		return DeployResult{}, err
 	}
 	if len(deployedComponents) == 0 {
-		l.Warn("no components were selected for deployment. Inspect the package to view the available components and select components interactively or by name with \"--components\"")
+		l.Info(packageDeployment.Message, logger.Event(logger.Skipped), slog.String("reason", "no components selected"),
+			slog.String("hint", "Inspect the package for available components and select them interactively or with --components"),
+			logger.Duration(time.Since(start)))
+	} else {
+		l.Info(packageDeployment.Message, logger.Event(logger.Completed), logger.Duration(time.Since(start)))
 	}
-	l.Info("deployment complete", "package", pkg.Metadata.Name, "duration", time.Since(start))
 
 	// assemble the result
 	deployResult := DeployResult{
@@ -359,7 +371,6 @@ func (d *deployer) persistDeploymentState(ctx context.Context, components []stat
 }
 
 func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOptions) (deployedComponents []state.DeployedComponent, err error) {
-	l := logger.From(ctx)
 	pkg := pkgLayout.Definition()
 	deployedComponents = []state.DeployedComponent{}
 	cwd, err := os.Getwd()
@@ -379,7 +390,10 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 	}
 
 	for _, component := range pkg.Components {
-		componentStart := time.Now()
+		start := time.Now()
+		l := logger.NewScope(ctx, componentDeployment, "component", component.Name)
+		ctx := l.Context()
+		l.Info(componentDeployment.Message, logger.Event(logger.Started))
 		if component.RequiresCluster() && !d.isConnectedToCluster() {
 			timeout := cluster.DefaultTimeout
 			if pkg.IsInitConfig() {
@@ -389,15 +403,15 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 			defer cancel()
 			d.c, err = cluster.NewWithWait(connectCtx)
 			if err != nil {
-				return nil, fmt.Errorf("unable to connect to the Kubernetes cluster: %w", err)
+				return nil, l.Wrap(fmt.Errorf("unable to connect to the Kubernetes cluster: %w", err))
 			}
 			if err := d.verifyPackageIsDeployable(ctx, pkgLayout, opts.SkipArchitectureCheck); err != nil {
-				return nil, fmt.Errorf("package is not deployable to this system: %w", err)
+				return nil, l.Wrap(fmt.Errorf("package is not deployable to this system: %w", err))
 			}
 		}
 		if component.RequiresCluster() && !pkg.IsInitConfig() && (d.s == nil || d.deployedPkg == nil) {
 			if err := d.prepareDeploymentState(ctx, pkgLayout, opts); err != nil {
-				return nil, err
+				return nil, l.Wrap(err)
 			}
 		}
 
@@ -426,21 +440,24 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 
 		var charts []state.InstalledChart
 		var deployErr error
+		skipped := false
 		// InitState creates the Zarf namespace required to persist deployed package state.
 		if pkg.IsInitConfig() && component.RequiresCluster() && d.s == nil {
 			if err := d.initState(ctx, pkg, opts); err != nil {
-				return nil, err
+				return nil, l.Wrap(err)
 			}
 		}
 		if pkg.IsInitConfig() && d.isConnectedToCluster() && d.deployedPkg == nil && d.s != nil {
 			if err := d.startDeploymentState(ctx, pkgLayout, opts); err != nil {
-				return nil, fmt.Errorf("start package deployment state: %w", err)
+				return nil, l.Wrap(fmt.Errorf("start package deployment state: %w", err))
 			}
 		}
 		if err := d.persistDeploymentState(ctx, deployedComponents); err != nil {
-			return nil, err
+			return nil, l.Wrap(err)
 		}
 		if pkg.IsInitConfig() {
+			registryComponent := component.Service.Name == api.ServiceSeedRegistry || component.Service.Name == api.ServiceInjector || component.Service.Name == api.ServiceRegistry
+			skipped = d.s != nil && !d.s.RegistryInfo.IsInternal() && registryComponent
 			charts, deployErr = d.deployInitComponent(ctx, pkgLayout, component, opts)
 		} else {
 			charts, deployErr = d.deployComponent(ctx, pkgLayout, component, false, false, opts)
@@ -462,7 +479,7 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 			deployErr = onSuccess()
 		}
 
-		onFailure := func() {
+		onFailure := func(cause error) error {
 			if err := actions.Run(ctx, cwd, onDeploy.OnFailure, actions.RunOptions{
 				DefaultConfig:  onDeploy.Defaults,
 				VariableConfig: d.vc,
@@ -471,20 +488,12 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 			}); err != nil {
 				l.Warn("unable to run component failure action", "error", err.Error())
 			}
+			return l.Wrap(cause)
 		}
 
 		if deployErr != nil {
-			message := "component deployment failed"
-			switch {
-			case errors.Is(deployErr, context.DeadlineExceeded):
-				message = "component deployment timed out"
-			case errors.Is(deployErr, context.Canceled):
-				message = "component deployment cancelled"
-			}
-			l.Warn("package", pkg.Metadata.Name, "component", component.Name, message, "error", deployErr)
 			cleanup := func(ctx context.Context) error {
-				onFailure()
-				l.Debug("component deployment failed", "component", component.Name, "error", deployErr.Error())
+				deployErr = onFailure(deployErr)
 				deployedComponents[idx].Status = state.ComponentStatusFailed //nolint:staticcheck // Legacy status remains persisted for compatibility.
 				deployedComponents[idx].LastEvent = state.ComponentEvent{Type: state.EventTypeDeploy, Outcome: state.EventOutcomeFailed, Timestamp: time.Now()}
 				deployedComponents[idx].InstalledCharts = state.MergeInstalledChartsForComponent(deployedComponents[idx].InstalledCharts, charts, true)
@@ -496,9 +505,11 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 			select {
 			case <-ctx.Done():
 				// Use background context here in order to ensure the cleanup logic can run when the context is cancelled.
-				return nil, fmt.Errorf("context cancelled while deploying component %q: %w", component.Name, errors.Join(deployErr, cleanup(context.Background())))
+				cleanupErr := cleanup(context.Background())
+				return nil, l.Wrap(fmt.Errorf("context cancelled while deploying component %q: %w", component.Name, errors.Join(deployErr, cleanupErr)))
 			default:
-				return nil, fmt.Errorf("unable to deploy component %q: %w", component.Name, errors.Join(deployErr, cleanup(ctx)))
+				cleanupErr := cleanup(ctx)
+				return nil, l.Wrap(fmt.Errorf("unable to deploy component %q: %w", component.Name, errors.Join(deployErr, cleanupErr)))
 			}
 		}
 
@@ -507,21 +518,25 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 		deployedComponents[idx].Status = state.ComponentStatusSucceeded //nolint:staticcheck // Legacy status remains persisted for compatibility.
 		deployedComponents[idx].LastEvent = state.ComponentEvent{Type: state.EventTypeDeploy, Outcome: state.EventOutcomeSucceeded, Timestamp: time.Now()}
 		if err := d.persistDeploymentState(ctx, deployedComponents); err != nil {
-			return nil, err
+			return nil, l.Wrap(err)
 		}
 
 		// Alpha success hooks observe the saved successful deployment.
 		if pkg.GetAPIVersion() == v1alpha1.APIVersion {
 			if err := onSuccess(); err != nil {
-				l.Warn("component deployment failed", "package", pkg.Metadata.Name, "component", component.Name, "error", err, "duration", time.Since(componentStart))
-				onFailure()
+				err = onFailure(err)
 				if d.deployedPkg != nil {
 					d.deployedPkg.AppendEvent(d.deployPackageEvent(pkgLayout, opts, state.EventOutcomeFailed))
 				}
-				return nil, errors.Join(err, d.persistDeploymentState(ctx, deployedComponents))
+				return nil, l.Wrap(errors.Join(err, d.persistDeploymentState(ctx, deployedComponents)))
 			}
 		}
-		l.Info("component deployed", "package", pkg.Metadata.Name, "component", component.Name, "duration", time.Since(componentStart))
+		if skipped {
+			l.Info(componentDeployment.Message, logger.Event(logger.Skipped), slog.String("reason", "external registry information was provided"),
+				logger.Duration(time.Since(start)))
+		} else {
+			l.Info(componentDeployment.Message, logger.Event(logger.Completed), logger.Duration(time.Since(start)))
+		}
 	}
 
 	if d.deployedPkg != nil {
@@ -589,7 +604,7 @@ func (d *deployer) deployInitComponent(ctx context.Context, pkgLayout *layout.Pa
 
 	if d.s != nil {
 		if !d.s.RegistryInfo.IsInternal() && (isSeedRegistry || isInjector || isRegistry) {
-			l.Info("skipping init package component since external registry information was provided", "component", component.Name)
+			l.Debug("skipping init package component since external registry information was provided", "component", component.Name)
 			return nil, nil
 		}
 	}
@@ -784,11 +799,12 @@ func (d *deployer) deployComponent(ctx context.Context, pkgLayout *layout.Packag
 	if len(component.HealthChecks) > 0 {
 		healthCheckContext, cancel := context.WithTimeout(ctx, opts.Timeout)
 		defer cancel()
-		l.Debug("running health checks", "component", component.Name)
+		healthCheckContext = logger.With(healthCheckContext, "phase", "readiness")
+		logger.From(healthCheckContext).Debug("running component health checks")
 		if err := healthchecks.Run(healthCheckContext, d.c.Watcher, component.HealthChecks); err != nil {
-			return charts, fmt.Errorf("health checks failed: %w", err)
+			return charts, logger.WrapErr(healthCheckContext, fmt.Errorf("health checks failed: %w", err))
 		}
-		l.Info("component health checks passed", "component", component.Name)
+		logger.From(healthCheckContext).Debug("component health checks passed")
 	}
 
 	if err := g.Wait(); err != nil {
@@ -799,8 +815,7 @@ func (d *deployer) deployComponent(ctx context.Context, pkgLayout *layout.Packag
 
 func (d *deployer) installCharts(ctx context.Context, pkgLayout *layout.PackageLayout, component api.Component, opts DeployOptions) (_ []state.InstalledChart, err error) {
 	pkg := pkgLayout.Definition()
-	l := logger.From(ctx).With("package", pkg.Metadata.Name, "component", component.Name)
-	ctx = logger.WithContext(ctx, l)
+	l := logger.From(ctx)
 	installedCharts := []state.InstalledChart{}
 
 	tmpDir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
@@ -877,7 +892,7 @@ func (d *deployer) installCharts(ctx context.Context, pkgLayout *layout.PackageL
 
 func (d *deployer) installManifests(ctx context.Context, pkgLayout *layout.PackageLayout, component api.Component, opts DeployOptions) (_ []state.InstalledChart, err error) {
 	pkg := pkgLayout.Definition()
-	l := logger.From(ctx).With("package", pkg.Metadata.Name, "component", component.Name)
+	l := logger.From(ctx)
 	tmpDir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
 	if err != nil {
 		return nil, err
@@ -956,8 +971,8 @@ func (d *deployer) installManifests(ctx context.Context, pkgLayout *layout.Packa
 		}
 
 		// Install the chart.
-		manifestCtx := logger.WithContext(ctx, l.With("manifest", manifest.Name))
-		connectStrings, installedChartName, err := helm.InstallOrUpgradeChart(manifestCtx, chart, helmChart, nil, helmOpts)
+		helmOpts.ManifestName = manifest.Name
+		connectStrings, installedChartName, err := helm.InstallOrUpgradeChart(ctx, chart, helmChart, nil, helmOpts)
 		if err != nil {
 			installedCharts = append(installedCharts, state.InstalledChart{Namespace: manifest.Namespace, ChartName: installedChartName, ConnectStrings: connectStrings, Status: state.ChartStatusFailed})
 			return installedCharts, err
@@ -1001,13 +1016,13 @@ func setupState(ctx context.Context, c *cluster.Cluster, connected bool) (*state
 		}
 		s = &state.State{}
 
-		l.Info("creating the Zarf namespace")
+		l.Debug("creating the Zarf namespace")
 		zarfNamespace := cluster.NewZarfManagedApplyNamespace(state.ZarfNamespaceName)
 		_, err = c.Clientset.CoreV1().Namespaces().Apply(ctx, zarfNamespace, metav1.ApplyOptions{Force: true, FieldManager: cluster.FieldManagerName})
 		if err != nil {
 			return nil, fmt.Errorf("unable to apply the Zarf namespace: %w", err)
 		}
-		l.Info("This is a connected or YOLO deploy, but the cluster was already initialized with 'zarf init'. " +
+		l.Debug("This is a connected or YOLO deploy, but the cluster was already initialized with 'zarf init'. " +
 			"Zarf will automatically add the label `zarf.dev/agent: ignore' to relevant resources, but resources deployed indirectly, " +
 			"for instance through gitops, should set this label")
 	}
@@ -1059,10 +1074,10 @@ func verifyClusterCompatibility(ctx context.Context, c *cluster.Cluster, pkgLayo
 }
 
 func (d *deployer) processComponentFiles(ctx context.Context, pkgLayout *layout.PackageLayout, component api.Component) (err error) {
+	ctx = logger.With(ctx, "phase", "file copy", "count", len(component.Files))
 	l := logger.From(ctx)
+	defer func() { err = logger.WrapErr(ctx, err) }()
 	pkg := pkgLayout.Definition()
-	start := time.Now()
-	l.Debug("copying files", "count", len(component.Files))
 
 	tmpdir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
 	if err != nil {
@@ -1178,8 +1193,6 @@ func (d *deployer) processComponentFiles(ctx context.Context, pkgLayout *layout.
 			}
 		}
 	}
-
-	l.Info("done copying files", "component", component.Name, "count", len(component.Files), "duration", time.Since(start))
 
 	return nil
 }

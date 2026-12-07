@@ -195,7 +195,8 @@ func New(cfg Config) (*slog.Logger, error) {
 		return nil, fmt.Errorf("unsupported log format: %s", cfg.Format)
 	}
 
-	return slog.New(handler), nil
+	human := cfg.Format.ToLower() == FormatConsole || cfg.Format.ToLower() == FormatDev
+	return slog.New(&outputHandler{Handler: handler, human: human}), nil
 }
 
 // ctxKey provides a location to store a logger in a context.
