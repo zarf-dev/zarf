@@ -6,12 +6,17 @@ package cache
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 
+	"github.com/opencontainers/image-spec/specs-go"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content"
@@ -19,6 +24,8 @@ import (
 	"github.com/oras-project/oras-go/v3/content/oci"
 	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/oras-project/oras-go/v3/registry"
+	"github.com/oras-project/oras-go/v3/registry/remote"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -147,6 +154,10 @@ func TestFetchReferenceCachesBodyWhenResolveIsUnsupported(t *testing.T) {
 		data:           data,
 	}
 	target := New(source, memory.New())
+	_, hasParser := target.(registry.ReferenceParser)
+	require.False(t, hasParser)
+	_, hasLister := target.(registry.ReferrerLister)
+	require.False(t, hasLister)
 	fetcher, ok := target.(registry.ReferenceFetcher)
 	require.True(t, ok)
 	resolved, reader, err := fetcher.FetchReference(ctx, "latest")
@@ -161,6 +172,46 @@ func TestFetchReferenceCachesBodyWhenResolveIsUnsupported(t *testing.T) {
 	got, err = content.FetchAll(ctx, target, desc)
 	require.NoError(t, err)
 	require.Equal(t, data, got)
+}
+
+func TestCachedRepositorySupportsReferrersAndReferenceParsing(t *testing.T) {
+	t.Parallel()
+
+	subject := content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, []byte("subject"))
+	referrer := content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, []byte("referrer"))
+	index, err := json.Marshal(ocispec.Index{
+		Versioned: specs.Versioned{SchemaVersion: 2},
+		Manifests: []ocispec.Descriptor{referrer},
+	})
+	require.NoError(t, err)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /v2/repo/referrers/"+subject.Digest.String(), func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", ocispec.MediaTypeImageIndex)
+		_, err := w.Write(index)
+		assert.NoError(t, err)
+	})
+	server := httptest.NewServer(mux)
+	t.Cleanup(server.Close)
+	address := strings.TrimPrefix(server.URL, "http://") + "/repo"
+	source, err := remote.NewRepository(address)
+	require.NoError(t, err)
+	source.Registry.PlainHTTP = true
+	source.Registry.Client = server.Client()
+	target := New(source, memory.New())
+
+	lister, ok := target.(registry.ReferrerLister)
+	require.True(t, ok)
+	var referrers []ocispec.Descriptor
+	require.NoError(t, lister.Referrers(t.Context(), subject, "", func(page []ocispec.Descriptor) error {
+		referrers = append(referrers, page...)
+		return nil
+	}))
+	require.Equal(t, []ocispec.Descriptor{referrer}, referrers)
+	parser, ok := target.(registry.ReferenceParser)
+	require.True(t, ok)
+	ref, err := parser.ParseReference("latest")
+	require.NoError(t, err)
+	require.Equal(t, address+":latest", ref.String())
 }
 
 type getOnlyTarget struct {

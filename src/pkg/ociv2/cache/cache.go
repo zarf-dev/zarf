@@ -18,13 +18,44 @@ import (
 )
 
 // New wraps source with a caching layer backed by storage.
+// The returned target preserves registry.ReferenceFetcher, registry.ReferenceParser,
+// and registry.ReferrerLister when the source implements them. Reference parsing
+// and referrer listing always go to the source.
+//
+// Descriptor fetches check the cache before contacting the source. A reference
+// fetch calls the source's FetchReference to get the current descriptor, even
+// on a cache hit. A hit serves the cached body and closes the source body.
 func New(source oras.ReadOnlyTarget, storage content.Storage) oras.ReadOnlyTarget {
 	storage = sharedStorage{Storage: storage}
 	cached := orascache.CacheReadOnlyTarget(source, storage)
-	if fetcher, ok := source.(registry.ReferenceFetcher); ok {
-		return &referenceTarget{ReadOnlyTarget: cached, fetcher: fetcher, storage: storage}
+	fetcher, ok := source.(registry.ReferenceFetcher)
+	if !ok {
+		return cached
 	}
-	return cached
+
+	target := &referenceTarget{ReadOnlyTarget: cached, fetcher: fetcher, storage: storage}
+	parser, canParse := cached.(registry.ReferenceParser)
+	lister, canList := cached.(registry.ReferrerLister)
+	switch {
+	case canParse && canList:
+		return &struct {
+			*referenceTarget
+			registry.ReferenceParser
+			registry.ReferrerLister
+		}{target, parser, lister}
+	case canParse:
+		return &struct {
+			*referenceTarget
+			registry.ReferenceParser
+		}{target, parser}
+	case canList:
+		return &struct {
+			*referenceTarget
+			registry.ReferrerLister
+		}{target, lister}
+	default:
+		return target
+	}
 }
 
 type sharedStorage struct {
