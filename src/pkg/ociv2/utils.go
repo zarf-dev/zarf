@@ -59,6 +59,7 @@ func SumDescsSize(descriptors []ocispec.Descriptor) int64 {
 // GetDefaultCopyOpts returns the default copy options
 func (o *OrasRemote) GetDefaultCopyOpts() oras.CopyOptions {
 	options := oras.DefaultCopyOptions
+	options.Concurrency = DefaultConcurrency
 	options.OnCopySkipped = func(ctx context.Context, descriptor ocispec.Descriptor) error {
 		logLayer(ctx, descriptor, "skipped")
 		return nil
