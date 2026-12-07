@@ -35,8 +35,9 @@ var (
 	PackageAlwaysPull = []string{layout.ZarfYAML, layout.Checksums, layout.Signature, layout.Bundle, layout.ValuesYAML, layout.ValuesSchema} //nolint:staticcheck // layout.Signature intentionally included for backward-compat with pre-v0.72.0 packages
 )
 
-// PullPackage pulls the package from the remote repository and saves it to the given path.
-func (r *RemoteV2) PullPackage(ctx context.Context, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) (_ []ocispec.Descriptor, err error) {
+// PullPackage saves the selected package layers from the specified manifest
+// revision into destinationDir.
+func (r *RemoteV2) PullPackage(ctx context.Context, root ocispec.Descriptor, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	ref := r.Reference().String()
 	return pullPackage(ctx, ref, destinationDir, layersToPull, func(dst *file.Store) error {
 		if concurrency == 0 {
@@ -45,7 +46,7 @@ func (r *RemoteV2) PullPackage(ctx context.Context, destinationDir string, concu
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
 		progress := ociv2.DefaultReport(logger.From(ctx), "package pull in progress", ref)
-		return r.CopyLayers(ctx, layersToPull, dst, copyOpts, progress)
+		return r.CopyLayers(ctx, root, layersToPull, dst, copyOpts.CopyGraphOptions, progress)
 	})
 }
 
@@ -390,7 +391,9 @@ func PackageLayersFromComponents(root *ociv2.Manifest, pkg api.Package, requeste
 			images[image] = true
 		}
 		desc := root.Locate(filepath.Join(layout.ComponentsDir, fmt.Sprintf(tarballFormat, component.Name)))
-		layers = append(layers, desc)
+		if !ociv2.IsEmptyDescriptor(desc) {
+			layers = append(layers, desc)
+		}
 	}
 	return layers, images, nil
 }

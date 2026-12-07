@@ -5,51 +5,120 @@ package ociv2
 
 import (
 	"context"
+	"errors"
+	"fmt"
 
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/content"
+	"github.com/oras-project/oras-go/v3/errdef"
+	"golang.org/x/sync/errgroup"
 )
 
-// CopyLayers copies the selected layers using caller-supplied ORAS options.
-// A nil progress callback disables progress reporting.
-func (o *OrasRemote) CopyLayers(ctx context.Context, layers []ocispec.Descriptor, target oras.Target, copyOpts oras.CopyOptions, progress Report) error {
-	return WithCopyProgress(ctx, target, SumDescsSize(layers), progress, func(dst oras.Target) error {
-		return o.CopyToTarget(ctx, layers, dst, copyOpts)
+// CopyLayers copies selected layers from the specified root by digest. Use
+// the manifest's layer descriptors, including their titles. Each requested
+// layer is present in the target on success. The copy options apply to each
+// layer as a single object. Use [oras.Copy] with explicit references to copy
+// and tag an artifact graph. A nil report disables progress.
+func (o *OrasRemote) CopyLayers(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor, target oras.Target, opts oras.CopyGraphOptions, report Report) error {
+	o.rootMu.Lock()
+	snapshot := o.root
+	o.rootMu.Unlock()
+	var manifest *Manifest
+	if snapshot != nil && content.Equal(root, snapshot.descriptor) {
+		manifest = snapshot.manifest
+	} else {
+		var err error
+		manifest, err = o.FetchManifest(ctx, root)
+		if err != nil {
+			return err
+		}
+	}
+
+	selected, err := selectLayers(root, manifest, layers)
+	if err != nil {
+		return err
+	}
+	if target == nil {
+		return errors.New("nil layer copy target")
+	}
+	concurrency := opts.Concurrency
+	if concurrency <= 0 {
+		concurrency = 8 // Match the default ORAS copy concurrency.
+	}
+	// Each layer is an independent copy root so a manifest already in the
+	// destination cannot suppress a copy, and layer content stays opaque.
+	opts.FindSuccessors = func(context.Context, content.Fetcher, ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+		return nil, nil
+	}
+	if preCopy := opts.PreCopy; preCopy != nil {
+		opts.PreCopy = func(ctx context.Context, desc ocispec.Descriptor) error {
+			err := preCopy(ctx, desc)
+			if !errors.Is(err, oras.SkipNode) {
+				return err
+			}
+			exists, err := target.Exists(ctx, desc)
+			if err != nil {
+				return err
+			}
+			if !exists {
+				return fmt.Errorf("cannot skip layer %s: missing from target: %w", desc.Digest, errdef.ErrNotFound)
+			}
+			return oras.SkipNode
+		}
+	}
+
+	source := o.src()
+	return WithCopyProgress(ctx, target, SumDescsSize(selected), report, func(dst oras.Target) error {
+		group, copyCtx := errgroup.WithContext(ctx)
+		group.SetLimit(concurrency)
+		for _, layer := range selected {
+			group.Go(func() error {
+				if err := copyCtx.Err(); err != nil {
+					return err
+				}
+				return oras.CopyGraph(copyCtx, source, dst, layer, opts)
+			})
+		}
+		return group.Wait()
 	})
 }
 
-// CopyToTarget copies the selected layers using caller-supplied ORAS options.
-func (o *OrasRemote) CopyToTarget(ctx context.Context, layers []ocispec.Descriptor, target oras.Target, copyOpts oras.CopyOptions) error {
-	layerDigests := make(map[string]struct{}, len(layers))
+// A title distinguishes files that share blob content in a package manifest.
+type layerKey struct {
+	digest    digest.Digest
+	size      int64
+	mediaType string
+	title     string
+}
+
+func keyForLayer(desc ocispec.Descriptor) layerKey {
+	return layerKey{desc.Digest, desc.Size, desc.MediaType, desc.Annotations[ocispec.AnnotationTitle]}
+}
+
+func selectLayers(root ocispec.Descriptor, manifest *Manifest, layers []ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+	available := make(map[layerKey]int, len(manifest.Layers))
+	for i, layer := range manifest.Layers {
+		available[keyForLayer(layer)] = i
+	}
+
+	selected := make([]ocispec.Descriptor, 0, len(layers))
+	seen := make([]bool, len(manifest.Layers))
 	for _, layer := range layers {
-		if len(layer.Digest.String()) > 0 {
-			layerDigests[layer.Digest.Encoded()] = struct{}{}
+		key := keyForLayer(layer)
+		index, found := available[key]
+		if !found {
+			return nil, fmt.Errorf("layer %s (%q) is missing from manifest %s: %w", key.digest, key.title, root.Digest, errdef.ErrNotFound)
 		}
+		if seen[index] {
+			continue
+		}
+		if err := layer.Digest.Validate(); err != nil {
+			return nil, fmt.Errorf("invalid digest for layer %q in manifest %s: %w", key.title, root.Digest, err)
+		}
+		selected = append(selected, cloneDescriptor(manifest.Layers[index]))
+		seen[index] = true
 	}
-	preCopy := copyOpts.PreCopy
-	copyOpts.PreCopy = func(ctx context.Context, desc ocispec.Descriptor) error {
-		if preCopy != nil {
-			if err := preCopy(ctx, desc); err != nil {
-				return err
-			}
-		}
-
-		if _, found := layerDigests[desc.Digest.Encoded()]; found {
-			return nil
-		}
-
-		return oras.SkipNode
-	}
-	if mountFrom := copyOpts.MountFrom; mountFrom != nil {
-		copyOpts.MountFrom = func(ctx context.Context, desc ocispec.Descriptor) ([]string, error) {
-			// ORAS can mount a blob without calling PreCopy.
-			if _, found := layerDigests[desc.Digest.Encoded()]; !found {
-				return nil, nil
-			}
-			return mountFrom(ctx, desc)
-		}
-	}
-
-	_, err := oras.Copy(ctx, o.src(), o.ref.GetReference(), target, o.ref.String(), copyOpts)
-	return err
+	return selected, nil
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/oras-project/oras-go/v3/content/memory"
+	"github.com/oras-project/oras-go/v3/errdef"
 	orasremote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/pkg/ociref"
@@ -41,6 +42,7 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	source := memory.New()
 	config := content.NewDescriptorFromBytes("application/vnd.zarf.package.config.v1+json", []byte("config"))
 	requested := content.NewDescriptorFromBytes("application/vnd.zarf.package.layer.v1+tar", []byte("requested"))
+	requested.Annotations = map[string]string{ocispec.AnnotationTitle: "requested.tar"}
 	excluded := content.NewDescriptorFromBytes("application/vnd.zarf.package.layer.v1+tar", []byte("excluded"))
 	require.NoError(t, source.Push(ctx, config, bytes.NewReader([]byte("config"))))
 	require.NoError(t, source.Push(ctx, requested, bytes.NewReader([]byte("requested"))))
@@ -53,16 +55,18 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	require.NoError(t, source.Tag(ctx, manifest, ref.Tag))
 	_, err = oras.Copy(ctx, source, ref.Tag, remote.Repo(), ref.Tag, remote.GetDefaultCopyOpts())
 	require.NoError(t, err)
+	root, _, err := remote.FetchRootSnapshot(ctx)
+	require.NoError(t, err)
 
 	target := memory.New()
-	copyOpts := remote.GetDefaultCopyOpts()
+	copyOpts := remote.GetDefaultCopyOpts().CopyGraphOptions
 	copyOpts.Concurrency = 2
 	copied := make(chan ocispec.Descriptor, 4)
 	copyOpts.PostCopy = func(_ context.Context, desc ocispec.Descriptor) error {
 		copied <- desc
 		return nil
 	}
-	require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{requested}, target, copyOpts, nil))
+	require.NoError(t, remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, target, copyOpts, nil))
 	require.Len(t, copied, 1)
 	require.Equal(t, requested.Digest, (<-copied).Digest)
 	exists, err := target.Exists(ctx, requested)
@@ -75,11 +79,41 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, []byte("requested"), cached)
 
+	t.Run("copies a missing layer when the destination already contains the manifest", func(t *testing.T) {
+		destination := memory.New()
+		manifestBytes, err := content.FetchAll(ctx, source, manifest)
+		require.NoError(t, err)
+		require.NoError(t, destination.Push(ctx, manifest, bytes.NewReader(manifestBytes)))
+
+		require.NoError(t, remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, destination, oras.DefaultCopyGraphOptions, nil))
+		got, err := content.FetchAll(ctx, destination, requested)
+		require.NoError(t, err)
+		require.Equal(t, []byte("requested"), got)
+	})
+
+	t.Run("reports a requested descriptor outside the manifest layers", func(t *testing.T) {
+		err := remote.CopyLayers(ctx, root, []ocispec.Descriptor{config}, memory.New(), oras.DefaultCopyGraphOptions, nil)
+		require.ErrorIs(t, err, errdef.ErrNotFound)
+		require.ErrorContains(t, err, config.Digest.String())
+	})
+
+	t.Run("returned manifests cannot change subsequent reads or copies", func(t *testing.T) {
+		root, manifest, err := remote.FetchRootSnapshot(ctx)
+		require.NoError(t, err)
+		manifest.Layers[0].Annotations[ocispec.AnnotationTitle] = "changed.tar"
+		manifest.Layers[0].Digest = excluded.Digest
+
+		fresh, err := remote.FetchRoot(ctx)
+		require.NoError(t, err)
+		require.Equal(t, requested, fresh.Locate("requested.tar"))
+		require.NoError(t, remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, memory.New(), oras.DefaultCopyGraphOptions, nil))
+	})
+
 	t.Run("mounts only requested layers with progress enabled", func(t *testing.T) {
 		destination, err := orasremote.NewRepository(ref.Registry + "/destination")
 		require.NoError(t, err)
 		destination.Registry.PlainHTTP = true
-		opts := remote.GetDefaultCopyOpts()
+		opts := remote.GetDefaultCopyOpts().CopyGraphOptions
 		opts.MountFrom = func(context.Context, ocispec.Descriptor) ([]string, error) {
 			return []string{ref.Repository}, nil
 		}
@@ -88,7 +122,7 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 			mounted <- desc
 			return nil
 		}
-		require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{requested}, destination, opts, func(int64, int64) {}))
+		require.NoError(t, remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, destination, opts, func(int64, int64) {}))
 		require.Len(t, mounted, 1)
 		require.Equal(t, requested.Digest, (<-mounted).Digest)
 		exists, err := destination.Exists(ctx, requested)
@@ -131,7 +165,7 @@ func TestCopyLayersReportsProgress(t *testing.T) {
 			default:
 			}
 		}
-		require.NoError(t, remote.CopyLayers(ctx, []ocispec.Descriptor{layer}, target, remote.GetDefaultCopyOpts(), report))
+		require.NoError(t, remote.CopyLayers(ctx, manifest, []ocispec.Descriptor{layer}, target, remote.GetDefaultCopyOpts().CopyGraphOptions, report))
 		require.Equal(t, [2]int64{layer.Size, layer.Size}, target.report)
 	})
 }

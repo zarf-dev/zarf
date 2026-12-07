@@ -9,14 +9,20 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
+	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
@@ -52,6 +58,80 @@ func TestPull(t *testing.T) {
 	pulledData, err := os.ReadFile(pulledPath)
 	require.NoError(t, err)
 	require.Equal(t, packageData, pulledData)
+}
+
+func TestLoadPackagePinsManifestWhenTagMoves(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+	ref := ociref.Reference{Registry: address, Repository: "package", Tag: "stable"}
+	repo := testutil.NewRepo(t, address+"/"+ref.Repository)
+	remoteOptions := defaultTestRemoteOptions()
+	platform := ociv2.PlatformForArch("amd64")
+	publish := func(tag, archive string) (ocispec.Descriptor, ocispec.Descriptor, string) {
+		t.Helper()
+		pkg, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", archive), layout.PackageLayoutOptions{})
+		require.NoError(t, err)
+		t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
+		destination := ref
+		destination.Tag = tag
+		remote, err := zoci.NewRemoteV2(ctx, destination, platform, zoci.RemoteClientOptionsV2{RemoteOptions: remoteOptions})
+		require.NoError(t, err)
+		manifest, err := remote.PushPackage(ctx, pkg, zoci.PublishOptions{})
+		require.NoError(t, err)
+		index, err := repo.Resolve(ctx, tag)
+		require.NoError(t, err)
+		return manifest, index, pkg.Definition().Metadata.Name
+	}
+	first, firstIndex, firstName := publish(ref.Tag, "compressed/zarf-package-test-amd64-0.0.1.tar.zst")
+	_, nextIndex, _ := publish("next", "uncompressed/zarf-package-test-uncompressed-amd64-0.0.1.tar")
+	require.NotEqual(t, firstIndex.Digest, nextIndex.Digest)
+	remote, err := ociv2.NewOrasRemote(ctx, ref, platform, ociv2.WithPlainHTTP(true))
+	require.NoError(t, err)
+	manifest, err := remote.FetchManifest(ctx, first)
+	require.NoError(t, err)
+	definition := manifest.Locate(layout.ZarfYAML)
+	upstream := &url.URL{Scheme: "http", Host: address}
+
+	for _, test := range []struct {
+		name   string
+		method string
+		path   string
+	}{
+		{name: "after resolving the index", method: http.MethodHead, path: "/v2/package/manifests/stable"},
+		{name: "after fetching package metadata", method: http.MethodGet, path: "/v2/package/blobs/" + definition.Digest.String()},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			require.NoError(t, repo.Tag(ctx, firstIndex, ref.Tag))
+			proxy := httputil.NewSingleHostReverseProxy(upstream)
+			var retag sync.Once
+			proxy.ModifyResponse = func(response *http.Response) error {
+				req := response.Request
+				if response.StatusCode != http.StatusOK || req.Method != test.method || req.URL.Path != test.path {
+					return nil
+				}
+				var err error
+				retag.Do(func() { err = repo.Tag(req.Context(), nextIndex, ref.Tag) })
+				return err
+			}
+			server := httptest.NewServer(proxy)
+			t.Cleanup(server.Close)
+			pullRef := ref
+			pullRef.Registry = server.Listener.Addr().String()
+
+			pulled, err := LoadPackage(ctx, "oci://"+pullRef.String(), LoadOptions{
+				Architecture:  "amd64",
+				CachePath:     t.TempDir(),
+				RemoteOptions: remoteOptions,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, pulled.Cleanup()) })
+			current, err := repo.Resolve(ctx, ref.Tag)
+			require.NoError(t, err)
+			require.Equal(t, nextIndex.Digest, current.Digest)
+			require.Equal(t, firstName, pulled.Definition().Metadata.Name)
+			require.Equal(t, first.Digest.String(), pulled.Digest())
+		})
+	}
 }
 
 func TestPullUncompressed(t *testing.T) {
