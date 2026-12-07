@@ -78,11 +78,27 @@ func (pwr *trackedWriterToReader) WriteTo(w io.Writer) (int64, error) {
 	return written, err
 }
 
-// StartReporting starts the reporting goroutine
+// StartReporting reports progress until ctx is canceled or StopReporting is called.
+// It does nothing if reporting is already active, the tracker has been stopped,
+// or the reporter is nil.
 func (tt *Tracker) StartReporting(ctx context.Context) {
-	tt.wg.Add(1)
+	tt.reportMu.Lock()
+	defer tt.reportMu.Unlock()
+	if tt.reporter == nil || tt.stopReports == nil {
+		return
+	}
+	if tt.reportsDone != nil {
+		select {
+		case <-tt.reportsDone:
+		default:
+			return
+		}
+	}
+
+	stop, done := tt.stopReports, make(chan struct{})
+	tt.reportsDone = done
 	go func() {
-		defer tt.wg.Done()
+		defer close(done)
 		ticker := time.NewTicker(tt.reportInterval)
 		defer ticker.Stop()
 
@@ -90,7 +106,7 @@ func (tt *Tracker) StartReporting(ctx context.Context) {
 			select {
 			case <-ticker.C:
 				tt.reporter(tt.bytesRead.Load(), tt.totalBytes)
-			case <-tt.stopReports:
+			case <-stop:
 				return
 			case <-ctx.Done():
 				return
@@ -99,14 +115,18 @@ func (tt *Tracker) StartReporting(ctx context.Context) {
 	}()
 }
 
-// StopReporting stops the reporting goroutine.
+// StopReporting permanently stops reporting and waits for any active callback to finish.
 func (tt *Tracker) StopReporting() {
-	tt.stopOnce.Do(func() {
-		if tt.stopReports != nil {
-			close(tt.stopReports)
-		}
-	})
-	tt.wg.Wait()
+	tt.reportMu.Lock()
+	if tt.stopReports != nil {
+		close(tt.stopReports)
+		tt.stopReports = nil
+	}
+	done := tt.reportsDone
+	tt.reportMu.Unlock()
+	if done != nil {
+		<-done
+	}
 }
 
 // Tracker reports progress against totalBytes as bytesRead gets updated
@@ -116,9 +136,9 @@ type Tracker struct {
 	bytesRead      *atomic.Int64
 	totalBytes     int64
 
+	reportMu    sync.Mutex
 	stopReports chan struct{}
-	stopOnce    sync.Once
-	wg          sync.WaitGroup
+	reportsDone chan struct{}
 }
 
 // TrackedTarget wraps an oras.Target to track progress
@@ -127,7 +147,7 @@ type TrackedTarget struct {
 	*Tracker
 }
 
-// NewTrackedTarget creates a new TrackedTarget
+// NewTrackedTarget creates a new TrackedTarget. A nil reporter disables reporting.
 func NewTrackedTarget(target oras.Target, totalBytes int64, reporter Report) *TrackedTarget {
 	tracker := &Tracker{
 		reporter:       reporter,
