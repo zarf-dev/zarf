@@ -16,33 +16,18 @@ import (
 	"golang.org/x/sync/errgroup"
 )
 
-// CopyLayers copies selected layers from the specified root by digest. Use
-// the manifest's layer descriptors, including their titles. Each requested
-// layer is present in the target on success. The copy options apply to each
-// layer as a single object. If concurrency is non-positive, CopyLayers uses
-// [DefaultConcurrency]. Use [oras.Copy] with explicit references to copy and tag
-// an artifact graph. A nil report disables progress.
-func (o *OrasRemote) CopyLayers(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor, target oras.Target, opts oras.CopyGraphOptions, report Report) error {
-	o.rootMu.Lock()
-	snapshot := o.root
-	o.rootMu.Unlock()
-	var manifest *Manifest
-	if snapshot != nil && content.Equal(root, snapshot.descriptor) {
-		manifest = snapshot.manifest
-	} else {
-		var err error
-		manifest, err = o.FetchManifest(ctx, root)
-		if err != nil {
-			return err
-		}
-	}
-
-	selected, err := selectLayers(root, manifest, layers)
+// CopyLayerBlobs validates all selected layers against root and copies one layer
+// per digest. It returns the descriptors used for the copy, preferring titled
+// layers so callers can restore other filenames from the materialized files.
+// Copy options apply to each blob. Non-positive concurrency uses [DefaultConcurrency],
+// and a nil report disables progress. Use [oras.Copy] to copy and tag an artifact graph.
+func (o *OrasRemote) CopyLayerBlobs(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor, target oras.Target, opts oras.CopyGraphOptions, report Report) ([]ocispec.Descriptor, error) {
+	blobs, err := o.selectLayerBlobs(ctx, root, layers)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if target == nil {
-		return errors.New("nil layer copy target")
+		return nil, errors.New("nil layer copy target")
 	}
 	if opts.Concurrency <= 0 {
 		opts.Concurrency = DefaultConcurrency
@@ -70,10 +55,10 @@ func (o *OrasRemote) CopyLayers(ctx context.Context, root ocispec.Descriptor, la
 	}
 
 	source := o.src()
-	return WithCopyProgress(ctx, target, SumDescsSize(selected), report, func(dst oras.Target) error {
+	err = WithCopyProgress(ctx, target, SumDescsSize(blobs), report, func(dst oras.Target) error {
 		group, copyCtx := errgroup.WithContext(ctx)
 		group.SetLimit(opts.Concurrency)
-		for _, layer := range selected {
+		for _, layer := range blobs {
 			group.Go(func() error {
 				if err := copyCtx.Err(); err != nil {
 					return err
@@ -83,6 +68,24 @@ func (o *OrasRemote) CopyLayers(ctx context.Context, root ocispec.Descriptor, la
 		}
 		return group.Wait()
 	})
+	if err != nil {
+		return nil, err
+	}
+	return blobs, nil
+}
+
+func (o *OrasRemote) selectLayerBlobs(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+	o.rootMu.Lock()
+	snapshot := o.root
+	o.rootMu.Unlock()
+	if snapshot != nil && content.Equal(root, snapshot.descriptor) {
+		return selectLayerBlobs(root, snapshot.manifest, layers)
+	}
+	manifest, err := o.FetchManifest(ctx, root)
+	if err != nil {
+		return nil, err
+	}
+	return selectLayerBlobs(root, manifest, layers)
 }
 
 // A title distinguishes files that share blob content in a package manifest.
@@ -97,28 +100,36 @@ func keyForLayer(desc ocispec.Descriptor) layerKey {
 	return layerKey{desc.Digest, desc.Size, desc.MediaType, desc.Annotations[ocispec.AnnotationTitle]}
 }
 
-func selectLayers(root ocispec.Descriptor, manifest *Manifest, layers []ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+func selectLayerBlobs(root ocispec.Descriptor, manifest *Manifest, layers []ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	available := make(map[layerKey]int, len(manifest.Layers))
 	for i, layer := range manifest.Layers {
 		available[keyForLayer(layer)] = i
 	}
 
-	selected := make([]ocispec.Descriptor, 0, len(layers))
-	seen := make([]bool, len(manifest.Layers))
+	blobs := make([]ocispec.Descriptor, 0, len(layers))
+	byDigest := make(map[digest.Digest]int, len(layers))
 	for _, layer := range layers {
 		key := keyForLayer(layer)
 		if err := validateDescriptor(layer); err != nil {
 			return nil, fmt.Errorf("invalid layer %q for manifest %s: %w", key.title, root.Digest, err)
 		}
-		index, found := available[key]
+		manifestIndex, found := available[key]
 		if !found {
 			return nil, fmt.Errorf("layer %s (%q) is missing from manifest %s: %w", key.digest, key.title, root.Digest, errdef.ErrNotFound)
 		}
-		if seen[index] {
+		blobIndex, found := byDigest[key.digest]
+		if !found {
+			byDigest[key.digest] = len(blobs)
+			blobs = append(blobs, cloneDescriptor(manifest.Layers[manifestIndex]))
 			continue
 		}
-		selected = append(selected, cloneDescriptor(manifest.Layers[index]))
-		seen[index] = true
+		prior := blobs[blobIndex]
+		if prior.Size != key.size {
+			return nil, fmt.Errorf("layers with digest %s have different sizes: %d and %d", key.digest, prior.Size, key.size)
+		}
+		if prior.Annotations[ocispec.AnnotationTitle] == "" && key.title != "" {
+			blobs[blobIndex] = cloneDescriptor(manifest.Layers[manifestIndex])
+		}
 	}
-	return selected, nil
+	return blobs, nil
 }

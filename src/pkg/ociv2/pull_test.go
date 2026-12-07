@@ -25,7 +25,7 @@ import (
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
-func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
+func TestCopyLayerBlobsCopiesOnlyRequestedLayers(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
@@ -67,7 +67,9 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 		copied <- desc
 		return nil
 	}
-	require.NoError(t, remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, target, copyOpts, nil))
+	blobs, err := remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{requested}, target, copyOpts, nil)
+	require.NoError(t, err)
+	require.Equal(t, []ocispec.Descriptor{requested}, blobs)
 	require.Len(t, copied, 1)
 	require.Equal(t, requested.Digest, (<-copied).Digest)
 	exists, err := target.Exists(ctx, requested)
@@ -86,14 +88,15 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 		require.NoError(t, err)
 		require.NoError(t, destination.Push(ctx, manifest, bytes.NewReader(manifestBytes)))
 
-		require.NoError(t, remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, destination, oras.DefaultCopyGraphOptions, nil))
+		_, err = remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{requested}, destination, oras.DefaultCopyGraphOptions, nil)
+		require.NoError(t, err)
 		got, err := content.FetchAll(ctx, destination, requested)
 		require.NoError(t, err)
 		require.Equal(t, []byte("requested"), got)
 	})
 
 	t.Run("reports a requested descriptor outside the manifest layers", func(t *testing.T) {
-		err := remote.CopyLayers(ctx, root, []ocispec.Descriptor{config}, memory.New(), oras.DefaultCopyGraphOptions, nil)
+		_, err := remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{config}, memory.New(), oras.DefaultCopyGraphOptions, nil)
 		require.ErrorIs(t, err, errdef.ErrNotFound)
 		require.ErrorContains(t, err, config.Digest.String())
 	})
@@ -101,7 +104,7 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	t.Run("rejects a malformed requested digest", func(t *testing.T) {
 		malformed := requested
 		malformed.Digest = "malformed"
-		err := remote.CopyLayers(ctx, root, []ocispec.Descriptor{malformed}, memory.New(), oras.DefaultCopyGraphOptions, nil)
+		_, err := remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{malformed}, memory.New(), oras.DefaultCopyGraphOptions, nil)
 		require.ErrorContains(t, err, `invalid digest "malformed"`)
 	})
 
@@ -114,7 +117,8 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 		fresh, err := remote.FetchRoot(ctx)
 		require.NoError(t, err)
 		require.Equal(t, requested, fresh.Locate("requested.tar"))
-		require.NoError(t, remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, memory.New(), oras.DefaultCopyGraphOptions, nil))
+		_, err = remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{requested}, memory.New(), oras.DefaultCopyGraphOptions, nil)
+		require.NoError(t, err)
 	})
 
 	t.Run("mounts only requested layers with progress enabled", func(t *testing.T) {
@@ -130,7 +134,8 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 			mounted <- desc
 			return nil
 		}
-		require.NoError(t, remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, destination, opts, func(int64, int64) {}))
+		_, err = remote.CopyLayerBlobs(ctx, root, []ocispec.Descriptor{requested}, destination, opts, func(int64, int64) {})
+		require.NoError(t, err)
 		require.Len(t, mounted, 1)
 		require.Equal(t, requested.Digest, (<-mounted).Digest)
 		exists, err := destination.Exists(ctx, requested)
@@ -142,7 +147,7 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	})
 }
 
-func TestCopyLayersReportsProgress(t *testing.T) {
+func TestCopyLayerBlobsReportsProgress(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -152,9 +157,11 @@ func TestCopyLayersReportsProgress(t *testing.T) {
 		source := memory.New()
 		data := []byte("layer content")
 		layer := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, data)
+		titled := layer
+		titled.Annotations = map[string]string{ocispec.AnnotationTitle: "layer.tar"}
 		require.NoError(t, source.Push(ctx, layer, bytes.NewReader(data)))
 		manifest, err := oras.PackManifest(ctx, source, oras.PackManifestVersion1_1, "application/vnd.zarf.test", oras.PackManifestOptions{
-			Layers: []ocispec.Descriptor{layer},
+			Layers: []ocispec.Descriptor{layer, titled},
 		})
 		require.NoError(t, err)
 		body, err := content.FetchAll(ctx, source, manifest)
@@ -173,7 +180,9 @@ func TestCopyLayersReportsProgress(t *testing.T) {
 			default:
 			}
 		}
-		require.NoError(t, remote.CopyLayers(ctx, manifest, []ocispec.Descriptor{layer}, target, remote.GetDefaultCopyOpts().CopyGraphOptions, report))
+		blobs, err := remote.CopyLayerBlobs(ctx, manifest, []ocispec.Descriptor{layer, titled}, target, remote.GetDefaultCopyOpts().CopyGraphOptions, report)
+		require.NoError(t, err)
+		require.Equal(t, []ocispec.Descriptor{titled}, blobs)
 		require.Equal(t, [2]int64{layer.Size, layer.Size}, target.report)
 	})
 }

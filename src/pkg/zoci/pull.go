@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/oras-project/oras-go/v3/content/file"
@@ -39,22 +41,37 @@ var (
 // revision into destinationDir.
 func (r *RemoteV2) PullPackage(ctx context.Context, root ocispec.Descriptor, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	ref := r.Reference().String()
-	return pullPackage(ctx, ref, destinationDir, layersToPull, func(dst *file.Store) error {
-		if concurrency == 0 {
-			concurrency = DefaultConcurrency
-		}
+	return pullPackage(ctx, ref, destinationDir, layersToPull, func(dst *file.Store, dir *os.Root) ([]ocispec.Descriptor, error) {
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
 		progress := ociv2.DefaultReport(logger.From(ctx), "package pull in progress", ref)
-		return r.CopyLayers(ctx, root, layersToPull, dst, copyOpts.CopyGraphOptions, progress)
+		return r.CopyLayerBlobs(ctx, root, layersToPull, packageFileStore{Store: dst, dir: dir}, copyOpts.CopyGraphOptions, progress)
 	})
 }
 
-func pullPackage(ctx context.Context, ref string, destinationDir string, layersToPull []ocispec.Descriptor, copyLayers func(*file.Store) error) (_ []ocispec.Descriptor, err error) {
+type packageFileStore struct {
+	*file.Store
+	dir *os.Root
+}
+
+func (s packageFileStore) Push(ctx context.Context, layer ocispec.Descriptor, reader io.Reader) error {
+	// Detach files from earlier pulls before the store opens them for writing.
+	if title := layer.Annotations[ocispec.AnnotationTitle]; title != "" {
+		if err := removeLayerFile(s.dir, filepath.Clean(filepath.FromSlash(title))); err != nil {
+			return err
+		}
+	}
+	return s.Store.Push(ctx, layer, reader)
+}
+
+func pullPackage(ctx context.Context, ref string, destinationDir string, layersToPull []ocispec.Descriptor, copyLayers func(*file.Store, *os.Root) ([]ocispec.Descriptor, error)) (_ []ocispec.Descriptor, err error) {
 	start := time.Now()
-	// layersToPull is an explicit requirement for pulling package layers
 	if len(layersToPull) == 0 {
 		return nil, fmt.Errorf("no layers to pull")
+	}
+	pathsByDigest, err := packageLayerPaths(layersToPull)
+	if err != nil {
+		return nil, err
 	}
 
 	layerSize := ociv2.SumDescsSize(layersToPull)
@@ -72,11 +89,21 @@ func pullPackage(ctx context.Context, ref string, destinationDir string, layersT
 		err = errors.Join(err, err2)
 	}(dst)
 
-	err = copyLayers(dst)
+	destinationDir = filepath.Clean(destinationDir)
+	if err := os.MkdirAll(destinationDir, 0o777); err != nil {
+		return nil, err
+	}
+	dir, err := os.OpenRoot(destinationDir)
 	if err != nil {
 		return nil, err
 	}
-	if err := restoreDuplicateLayers(destinationDir, layersToPull); err != nil {
+	defer func() { err = errors.Join(err, dir.Close()) }()
+
+	copied, err := copyLayers(dst, dir)
+	if err != nil {
+		return nil, err
+	}
+	if err := restoreDuplicateLayers(dir, pathsByDigest, copied); err != nil {
 		return nil, err
 	}
 
@@ -84,79 +111,132 @@ func pullPackage(ctx context.Context, ref string, destinationDir string, layersT
 	return layersToPull, nil
 }
 
-// restoreDuplicateLayers restores each package file represented by duplicate OCI descriptors.
-// ORAS transfers each content digest once, so only one of several differently named files
-// with identical content is guaranteed to be materialized by the file store.
-func restoreDuplicateLayers(destinationDir string, layers []ocispec.Descriptor) error {
-	pathsByDigest := make(map[string][]string, len(layers))
+func packageLayerPaths(layers []ocispec.Descriptor) (map[digest.Digest][]string, error) {
+	pathsByDigest := make(map[digest.Digest][]string, len(layers))
+	digestsByPath := make(map[string]digest.Digest, len(layers))
 	for _, layer := range layers {
 		title := layer.Annotations[ocispec.AnnotationTitle]
 		if title == "" {
 			continue
 		}
-		path, err := packageLayerPath(destinationDir, title)
-		if err != nil {
-			return err
+		name := filepath.Clean(filepath.FromSlash(title))
+		if name == "." || !filepath.IsLocal(name) {
+			return nil, fmt.Errorf("invalid package layer title %q", title)
 		}
-		pathsByDigest[layer.Digest.String()] = append(pathsByDigest[layer.Digest.String()], path)
+		if previous, exists := digestsByPath[name]; exists {
+			if previous != layer.Digest {
+				return nil, fmt.Errorf("package layer path %q has different digests: %s and %s", name, previous, layer.Digest)
+			}
+			continue
+		}
+		digestsByPath[name] = layer.Digest
+		pathsByDigest[layer.Digest] = append(pathsByDigest[layer.Digest], name)
+	}
+	return pathsByDigest, nil
+}
+
+// restoreDuplicateLayers restores selected paths from the file transferred for
+// each digest. The legacy graph copy leaves the choice of source file to ORAS.
+func restoreDuplicateLayers(dir *os.Root, pathsByDigest map[digest.Digest][]string, copied []ocispec.Descriptor) error {
+	sources := make(map[digest.Digest]string, len(copied))
+	for _, layer := range copied {
+		if title := layer.Annotations[ocispec.AnnotationTitle]; title != "" {
+			sources[layer.Digest] = filepath.Clean(filepath.FromSlash(title))
+		}
 	}
 
 	for digest, paths := range pathsByDigest {
-		sourcePath := ""
-		sourceIndex := -1
-		for index, path := range paths {
-			info, err := os.Lstat(path)
-			if err == nil {
-				if !info.Mode().IsRegular() {
-					return fmt.Errorf("pulled layer %s at %q is not a regular file", digest, path)
-				}
-				sourcePath = path
-				sourceIndex = index
-				break
+		candidates := paths
+		if copied != nil {
+			candidates = nil
+			if source, ok := sources[digest]; ok {
+				candidates = []string{source}
 			}
-			if !errors.Is(err, os.ErrNotExist) {
-				return fmt.Errorf("checking pulled layer %s at %q: %w", digest, path, err)
-			}
+		}
+		sourcePath, err := findLayerFile(dir, candidates)
+		if err != nil {
+			return fmt.Errorf("checking pulled layer %s: %w", digest, err)
 		}
 		if sourcePath == "" {
 			return fmt.Errorf("pulled layer %s was not materialized", digest)
 		}
-
-		for index, destinationPath := range paths {
+		for _, destinationPath := range paths {
 			if destinationPath == sourcePath {
 				continue
 			}
-			// Paths before the source were already observed missing while locating it.
-			if index > sourceIndex {
-				if _, err := os.Lstat(destinationPath); err == nil {
+			if copied == nil {
+				if _, err := dir.Lstat(destinationPath); err == nil {
 					continue
 				} else if !errors.Is(err, os.ErrNotExist) {
 					return fmt.Errorf("checking duplicate layer destination %q: %w", destinationPath, err)
 				}
+			} else if err := removeLayerFile(dir, destinationPath); err != nil {
+				return err
 			}
-			if err := helpers.CreateParentDirectory(destinationPath); err != nil {
-				return fmt.Errorf("creating duplicate layer destination for %s: %w", digest, err)
-			}
-			if err := os.Link(sourcePath, destinationPath); err != nil {
-				if err := helpers.CreatePathAndCopy(sourcePath, destinationPath); err != nil {
-					return fmt.Errorf("restoring duplicate layer %s at %q: %w", digest, destinationPath, err)
-				}
+			if err := linkLayerFile(dir, sourcePath, destinationPath); err != nil {
+				return fmt.Errorf("restoring duplicate layer %s at %q: %w", digest, destinationPath, err)
 			}
 		}
 	}
 	return nil
 }
 
-func packageLayerPath(destinationDir, title string) (string, error) {
-	path := filepath.Join(destinationDir, filepath.FromSlash(title))
-	relative, err := filepath.Rel(destinationDir, path)
+func findLayerFile(dir *os.Root, paths []string) (string, error) {
+	for _, name := range paths {
+		info, err := dir.Lstat(name)
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return "", err
+		}
+		if !info.Mode().IsRegular() {
+			return "", fmt.Errorf("%q is not a regular file", name)
+		}
+		return name, nil
+	}
+	return "", nil
+}
+
+func removeLayerFile(dir *os.Root, name string) error {
+	info, err := dir.Lstat(name)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
 	if err != nil {
-		return "", fmt.Errorf("calculating package layer path for %q: %w", title, err)
+		return err
 	}
-	if title == "" || title == "." || !filepath.IsLocal(relative) {
-		return "", fmt.Errorf("invalid package layer title %q", title)
+	if !info.Mode().IsRegular() && info.Mode()&os.ModeSymlink == 0 {
+		return fmt.Errorf("package layer path %q is not a regular file or symlink", name)
 	}
-	return path, nil
+	return dir.Remove(name)
+}
+
+func linkLayerFile(dir *os.Root, source, destination string) (err error) {
+	if err := dir.MkdirAll(filepath.Dir(destination), helpers.ReadWriteExecuteUser); err != nil {
+		return err
+	}
+	if err := dir.Link(source, destination); err == nil {
+		return nil
+	}
+	input, err := dir.Open(source)
+	if err != nil {
+		return err
+	}
+	defer func() { err = errors.Join(err, input.Close()) }()
+	info, err := input.Stat()
+	if err != nil {
+		return err
+	}
+	output, err := dir.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_EXCL, info.Mode().Perm())
+	if err != nil {
+		return err
+	}
+	_, err = io.Copy(output, input)
+	if err = errors.Join(err, output.Close()); err != nil {
+		return errors.Join(err, dir.Remove(destination))
+	}
+	return nil
 }
 
 // AssemblePackageLayers returns the OCI layer descriptors for the requested package resources.
