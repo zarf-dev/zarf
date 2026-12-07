@@ -6,6 +6,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -70,8 +71,8 @@ func newComponentPublishCommand(v *viper.Viper) *cobra.Command {
 }
 
 func (o *componentPublishOptions) run(cmd *cobra.Command, args []string) error {
-	if !helpers.IsOCIURL(args[1]) {
-		return errors.New("registry must be prefixed with 'oci://'")
+	if strings.Contains(args[1], "://") && !helpers.IsOCIURL(args[1]) {
+		return errors.New("registry must be a valid OCI reference")
 	}
 
 	destination, err := ociref.ParseNamespace(args[1])
