@@ -10,10 +10,15 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -33,6 +38,96 @@ import (
 	"github.com/zarf-dev/zarf/src/types"
 	_ "modernc.org/sqlite"
 )
+
+func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	ref := ociref.Reference{Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t), Repository: "package"}
+	repo := testutil.NewRepo(t, ref.String())
+	contents := []byte("identical attachment contents")
+	firstName := "attachments/first.txt"
+	secondName := "attachments/second.txt"
+	first := testutil.PushBlob(ctx, t, repo, layout.AttachmentLayerMediaTypeBlob, contents)
+	second := first
+	first.Annotations = map[string]string{ocispec.AnnotationTitle: firstName}
+	second.Annotations = map[string]string{ocispec.AnnotationTitle: secondName}
+	config := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeEmptyJSON, []byte("{}"))
+	manifest := testutil.PushManifest(ctx, t, repo, config, []ocispec.Descriptor{first, second})
+
+	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: ref.Registry})
+	blobPath := "/v2/" + ref.Repository + "/blobs/" + first.Digest.String()
+	var gets atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == blobPath {
+			gets.Add(1)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	ref.Registry = server.Listener.Addr().String()
+	// A cache could hide the second GET even when both files are copied independently.
+	orasRemote, err := ociv2.NewOrasRemote(ctx, ref, ocispec.Platform{}, ociv2.WithPlainHTTP(true))
+	require.NoError(t, err)
+	remote := &zoci.RemoteV2{OrasRemote: orasRemote}
+
+	assertContents := func(t *testing.T, dir, name string, expected []byte) {
+		t.Helper()
+		actual, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
+		require.NoError(t, err)
+		require.Equal(t, expected, actual)
+	}
+	t.Run("both names share one transfer", func(t *testing.T) {
+		dir := t.TempDir()
+		secondPath := filepath.Join(dir, filepath.FromSlash(secondName))
+		require.NoError(t, os.MkdirAll(filepath.Dir(secondPath), 0o700))
+		require.NoError(t, os.WriteFile(secondPath, []byte("stale attachment"), 0o600))
+		gets.Store(0)
+		layers, err := remote.PullPackage(ctx, manifest, dir, 2, first, second)
+		require.NoError(t, err)
+		require.Equal(t, []ocispec.Descriptor{first, second}, layers)
+		require.EqualValues(t, 1, gets.Load())
+		assertContents(t, dir, firstName, contents)
+		assertContents(t, dir, secondName, contents)
+		firstPath := filepath.Join(dir, filepath.FromSlash(firstName))
+		if err := os.Link(firstPath, filepath.Join(dir, "link-check")); err == nil {
+			firstInfo, err := os.Stat(firstPath)
+			require.NoError(t, err)
+			secondInfo, err := os.Stat(secondPath)
+			require.NoError(t, err)
+			require.True(t, os.SameFile(firstInfo, secondInfo), "both attachment paths should share one file")
+		}
+	})
+	t.Run("only the selected name is written", func(t *testing.T) {
+		dir := filepath.Join(t.TempDir(), "package")
+		gets.Store(0)
+		_, err := remote.PullPackage(ctx, manifest, dir, 2, second)
+		require.NoError(t, err)
+		require.EqualValues(t, 1, gets.Load())
+		require.NoFileExists(t, filepath.Join(dir, filepath.FromSlash(firstName)))
+		assertContents(t, dir, secondName, contents)
+	})
+	t.Run("updating one of two previously linked paths preserves the other", func(t *testing.T) {
+		dir := t.TempDir()
+		_, err := remote.PullPackage(ctx, manifest, dir, 2, first, second)
+		require.NoError(t, err)
+
+		updatedContents := []byte("updated first attachment")
+		updated := testutil.PushBlob(ctx, t, repo, layout.AttachmentLayerMediaTypeBlob, updatedContents)
+		updated.Annotations = first.Annotations
+		updatedManifest := testutil.PushManifest(ctx, t, repo, config, []ocispec.Descriptor{updated, second})
+		_, err = remote.PullPackage(ctx, updatedManifest, dir, 2, updated)
+		require.NoError(t, err)
+		assertContents(t, dir, firstName, updatedContents)
+		assertContents(t, dir, secondName, contents)
+	})
+	t.Run("a missing alias in the manifest is rejected before transfer", func(t *testing.T) {
+		unlisted := first
+		unlisted.Annotations = map[string]string{ocispec.AnnotationTitle: "attachments/unlisted.txt"}
+		gets.Store(0)
+		_, err := remote.PullPackage(ctx, manifest, t.TempDir(), 2, first, unlisted)
+		require.ErrorContains(t, err, "is missing from manifest")
+		require.Zero(t, gets.Load())
+	})
+}
 
 func createRegistry(ctx context.Context, t *testing.T) ociref.Namespace {
 	t.Helper()
