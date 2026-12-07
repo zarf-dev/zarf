@@ -26,10 +26,17 @@ Install hooks with `pre-commit install`; they enforce formatting, linting, crede
 
 ## Logging
 
-- Log progress, routine starts, and polling at `debug`.
-- Log successful completion at `info`.
-- Log errors at `warn`, including the reason and relevant operation context.
-- Image pushes are the only progress exception: keep their start/progress logs at `info` because uploads can take a long time.
+Help operators follow the work, know whether it succeeded and understand what failed.
+
+- Use `info` for selected starts, successful completions and intentional skips of bounded work with a clear target and an outcome the operator needs to know. Give a reason for each skip. Long image transfers may report progress at `info` for the whole batch.
+- Use `debug` for internal steps, including routine file copies and retries. Add a `phase` attribute to the enclosing operation's context for internal work. Adding context emits no event. Report completion after all required work, checks and hooks succeed. If readiness checks are disabled, record that in the deployment's completion fields.
+- Use `warn` for unexpected recovery, degraded behavior or a separate cleanup failure. Preserve operation and phase context when returning errors, along with `errors.Is` and `errors.As` behavior. Leave terminal error reporting to the command, request or job boundary. Log it once at `error` after recovery work.
+- Define each operation in the package that owns the work. Describe it with an operation name (`Name: "<operation name>"`), target kind (`Scope: "<target kind>"`) and stable human-readable label (`Message: "<verb-first label>"`). Put target identities and counts in attributes. Use plural scopes for batches, even when the count is one.
+- Bind the operation and its target attributes to the logging context. Log starts and completions through `Info` with a typed event attribute and the same operation label. Use the logger's event constants so callers share the same vocabulary. Let the logger build the lifecycle message and carry operation context into nested work.
+- Define logger-owned attribute keys as package-level constants so the attribute helpers and output formatter use the same names.
+- Keep the existing timestamp and level presentation in console and dev output. Print the event as a plain prefix followed by a colon and the operation label, as in `started: deploy package`. Carry operation and scope as attributes on debug logs. Keep `event`, `operation`, `scope` and target identity as separate JSON fields. Use `failedOperation` and `failedScope` to identify the failing child. Send logs to stderr and requested output to stdout.
+- Pass elapsed time as a `time.Duration` through the logger's typed duration attribute. The logger handles millisecond precision and formats durations at every level. Omit the field when absent and put it last in human-readable output, as in `duration=5ms` or `duration=3s`.
+- Update this guidance alongside code changes that establish or revise a logging convention.
 
 ## Testing Guidelines
 

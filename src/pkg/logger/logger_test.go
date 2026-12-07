@@ -6,11 +6,66 @@ package logger
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"log/slog"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestFormatDuration(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		attr slog.Attr
+		want string
+	}{
+		{Duration(0), "0ms"},
+		{Duration(5*time.Millisecond + 100*time.Microsecond), "5ms"},
+		{Duration(3 * time.Second), "3s"},
+		{Duration(time.Minute), "1m"},
+		{Duration(time.Hour), "1h"},
+		{Duration(time.Minute + 30*time.Second), "1m30s"},
+		{slog.Int("duration", 42), "42ms"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			require.Equal(t, slog.String("duration", tc.want), formatDuration(tc.attr))
+		})
+	}
+}
+
+func TestOperationErrorPropagation(t *testing.T) {
+	rootOperation := Operation{Name: "test", Scope: "root", Message: "run root"}
+	childOperation := Operation{Name: "test", Scope: "child", Message: "run child"}
+	for _, cause := range []error{
+		context.Canceled,
+		context.DeadlineExceeded,
+		&os.PathError{Op: "open", Path: "manifest.yaml", Err: os.ErrPermission},
+	} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			cleanupErr := errors.New("cleanup failed")
+			run := func() (err error) {
+				ctx, root := Start(context.Background(), rootOperation, "root", "demo")
+				defer root.End(&err)
+				_, child := Start(ctx, childOperation, "child", "example")
+				defer child.End(&err)
+				return errors.Join(fmt.Errorf("apply resources: %w", cause), cleanupErr)
+			}
+			err := run()
+			require.ErrorIs(t, err, cause)
+			require.ErrorIs(t, err, cleanupErr)
+			var original *os.PathError
+			if errors.As(cause, &original) {
+				var pathErr *os.PathError
+				require.ErrorAs(t, err, &pathErr)
+				require.Same(t, original, pathErr)
+			}
+		})
+	}
+}
 
 func Test_New(t *testing.T) {
 	t.Parallel()

@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -72,7 +73,7 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 		if err != nil {
 			return err
 		}
-		l.Info("wait action succeeded", "duration", time.Since(start))
+		l.Debug("wait action completed", logger.Duration(time.Since(start)))
 		return nil
 	}
 
@@ -96,7 +97,7 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 	actionDefaults.Dir = filepath.Join(basePath, actionDefaults.Dir)
 
 	if cmd, err = actionCmdMutation(ctx, cmd, actionDefaults.Shell, runtime.GOOS); err != nil {
-		l.Error("error mutating command", "cmd", cmdEscaped, "err", err.Error())
+		l.Debug("error mutating command", "cmd", cmdEscaped, "err", err.Error())
 	}
 
 	duration := time.Duration(actionDefaults.MaxTotalSeconds) * time.Second
@@ -113,7 +114,6 @@ retryCmd:
 			if err != nil {
 				return err
 			}
-			l.Info("action succeeded", "cmd", cmdEscaped)
 
 			outTrimmed := strings.TrimSpace(stdout)
 
@@ -132,7 +132,7 @@ retryCmd:
 				}
 			}
 
-			l.Debug("completed action", "cmd", cmdEscaped, "duration", time.Since(start))
+			l.Debug("completed action", slog.String("cmd", cmdEscaped), logger.Duration(time.Since(start)))
 
 			// If the command ran successfully, continue to the next action.
 			return nil
@@ -160,7 +160,7 @@ retryCmd:
 			ctx, cancel := context.WithTimeout(ctx, duration)
 			defer cancel()
 			if err := tryCmd(ctx); err != nil {
-				l.Warn("action failed", "cmd", cmdEscaped, "err", err.Error())
+				l.Debug("action attempt failed", "cmd", cmdEscaped, "err", err.Error())
 				continue retryCmd
 			}
 
@@ -399,7 +399,7 @@ func actionRun(ctx context.Context, cfg api.ActionDefaults, cmd string) (string,
 	stdout, stderr, err := exec.CmdWithContext(ctx, execCfg, shell, append(shellArgs, cmd)...)
 	// Dump final complete output (respect mute to prevent sensitive values from hitting the logs).
 	if !cfg.Silent {
-		l.Debug("command complete", "stdout", stdout, "stderr", stderr, "duration", time.Since(start))
+		l.Debug("command complete", slog.String("stdout", stdout), slog.String("stderr", stderr), logger.Duration(time.Since(start)))
 	}
 	return stdout, stderr, err
 }
