@@ -5,8 +5,11 @@ package ociv2
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"strings"
 
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
@@ -17,15 +20,28 @@ func IsEmptyDescriptor(descriptor ocispec.Descriptor) bool {
 	return descriptor.Digest == "" && descriptor.Size == 0
 }
 
-// RemoveDuplicateDescriptors removes duplicate descriptors from the given list.
+func validateDescriptor(desc ocispec.Descriptor) error {
+	if err := desc.Digest.Validate(); err != nil {
+		return fmt.Errorf("invalid digest %q: %w", desc.Digest, err)
+	}
+	if desc.MediaType == "" {
+		return errors.New("media type is required")
+	}
+	if desc.Size < 0 {
+		return fmt.Errorf("invalid size %d", desc.Size)
+	}
+	return nil
+}
+
+// RemoveDuplicateDescriptors removes duplicates by their complete digest.
 func RemoveDuplicateDescriptors(descriptors []ocispec.Descriptor) []ocispec.Descriptor {
-	seen := make(map[string]bool, len(descriptors))
+	seen := make(map[digest.Digest]bool, len(descriptors))
 	result := make([]ocispec.Descriptor, 0, len(descriptors))
 	for _, descriptor := range descriptors {
-		if IsEmptyDescriptor(descriptor) || seen[descriptor.Digest.Encoded()] {
+		if IsEmptyDescriptor(descriptor) || seen[descriptor.Digest] {
 			continue
 		}
-		seen[descriptor.Digest.Encoded()] = true
+		seen[descriptor.Digest] = true
 		result = append(result, descriptor)
 	}
 	return result
@@ -60,9 +76,12 @@ func logLayer(ctx context.Context, descriptor ocispec.Descriptor, operation stri
 	if title == "" {
 		title = fmt.Sprintf("[%s]", descriptor.MediaType)
 	}
-	digest := descriptor.Digest.Encoded()
-	if len(digest) > 12 {
-		digest = digest[:12]
+	shortDigest := descriptor.Digest.String()
+	if _, encoded, ok := strings.Cut(shortDigest, ":"); ok {
+		shortDigest = encoded
 	}
-	logger.From(ctx).DebugContext(ctx, "operation successful", "layer", fmt.Sprintf("%s %s", digest, title), "operation", operation)
+	if len(shortDigest) > 12 {
+		shortDigest = shortDigest[:12]
+	}
+	logger.From(ctx).DebugContext(ctx, "operation successful", "layer", fmt.Sprintf("%s %s", shortDigest, title), "operation", operation)
 }

@@ -107,15 +107,15 @@ func selectLayers(root ocispec.Descriptor, manifest *Manifest, layers []ocispec.
 	seen := make([]bool, len(manifest.Layers))
 	for _, layer := range layers {
 		key := keyForLayer(layer)
+		if err := validateDescriptor(layer); err != nil {
+			return nil, fmt.Errorf("invalid layer %q for manifest %s: %w", key.title, root.Digest, err)
+		}
 		index, found := available[key]
 		if !found {
 			return nil, fmt.Errorf("layer %s (%q) is missing from manifest %s: %w", key.digest, key.title, root.Digest, errdef.ErrNotFound)
 		}
 		if seen[index] {
 			continue
-		}
-		if err := layer.Digest.Validate(); err != nil {
-			return nil, fmt.Errorf("invalid digest for layer %q in manifest %s: %w", key.title, root.Digest, err)
 		}
 		selected = append(selected, cloneDescriptor(manifest.Layers[index]))
 		seen[index] = true

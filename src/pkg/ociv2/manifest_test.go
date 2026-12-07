@@ -29,9 +29,22 @@ func TestManifestLocate(t *testing.T) {
 		Size:        3,
 		Annotations: map[string]string{ocispec.AnnotationTitle: digestMatch.Digest.Encoded()},
 	}
-	manifest := &Manifest{Manifest: ocispec.Manifest{Layers: []ocispec.Descriptor{descriptor, titleBeforeDigest, digestMatch}}}
+	malformed := ocispec.Descriptor{Digest: "malformed", Size: 1}
+	manifest := &Manifest{Manifest: ocispec.Manifest{Layers: []ocispec.Descriptor{malformed, descriptor, titleBeforeDigest, digestMatch}}}
 
 	require.Equal(t, descriptor, manifest.Locate("sboms/images/resource.json"))
+	require.Equal(t, digestMatch, manifest.Locate(digestMatch.Digest.String()))
 	require.Equal(t, digestMatch, manifest.Locate(digestMatch.Digest.Encoded()))
 	require.True(t, IsEmptyDescriptor(manifest.Locate("missing")))
+}
+
+func TestRemoveDuplicateDescriptorsUsesCompleteDigests(t *testing.T) {
+	t.Parallel()
+
+	first := ocispec.Descriptor{Digest: godigest.FromString("resource"), Size: 1}
+	otherAlgorithm := ocispec.Descriptor{Digest: godigest.Digest("other:" + first.Digest.Encoded()), Size: 1}
+	malformed := ocispec.Descriptor{Digest: "malformed", Size: 1}
+
+	result := RemoveDuplicateDescriptors([]ocispec.Descriptor{{}, first, otherAlgorithm, first, malformed})
+	require.Equal(t, []ocispec.Descriptor{first, otherAlgorithm, malformed}, result)
 }

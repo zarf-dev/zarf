@@ -13,9 +13,12 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
@@ -24,6 +27,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
+	"github.com/zarf-dev/zarf/src/types"
 )
 
 func TestPull(t *testing.T) {
@@ -130,6 +134,51 @@ func TestLoadPackagePinsManifestWhenTagMoves(t *testing.T) {
 			require.Equal(t, nextIndex.Digest, current.Digest)
 			require.Equal(t, firstName, pulled.Definition().Metadata.Name)
 			require.Equal(t, first.Digest.String(), pulled.Digest())
+		})
+	}
+}
+
+func TestLoadPackageRejectsMalformedOCIManifest(t *testing.T) {
+	t.Parallel()
+
+	const config = `"config":{"mediaType":"application/vnd.oci.empty.v1+json","digest":"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a","size":2}`
+	for _, test := range []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{name: "null manifest", body: `null`, wantErr: "null"},
+		{
+			name:    "missing layer digest",
+			body:    `{"schemaVersion":2,` + config + `,"layers":[{"mediaType":"application/octet-stream","size":1}]}`,
+			wantErr: "layer 0: invalid digest",
+		},
+		{
+			name:    "missing layers array",
+			body:    `{"schemaVersion":2,` + config + `}`,
+			wantErr: "layers must be an array",
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			digestHeader := digest.FromString(test.body).String()
+			server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if !strings.HasPrefix(r.URL.Path, "/v2/package/manifests/") {
+					http.NotFound(w, r)
+					return
+				}
+				w.Header().Set("Content-Type", ocispec.MediaTypeImageManifest)
+				w.Header().Set("Docker-Content-Digest", digestHeader)
+				http.ServeContent(w, r, "manifest", time.Time{}, strings.NewReader(test.body))
+			}))
+			t.Cleanup(server.Close)
+
+			_, err := LoadPackage(testutil.TestContext(t), "oci://"+server.Listener.Addr().String()+"/package:stable", LoadOptions{
+				Architecture:  "amd64",
+				CachePath:     t.TempDir(),
+				RemoteOptions: types.RemoteOptions{InsecureSkipTLSVerify: true},
+			})
+			require.ErrorContains(t, err, test.wantErr)
+			require.ErrorContains(t, err, digestHeader)
 		})
 	}
 }

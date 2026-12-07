@@ -5,15 +5,44 @@ package ociv2
 
 import (
 	"encoding/json"
+	"errors"
+	"fmt"
 	"maps"
 	"path/filepath"
 	"slices"
+	"strings"
 
+	"github.com/opencontainers/go-digest"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 )
 
 // Manifest wraps an OCI image manifest.
 type Manifest struct{ v1.Manifest }
+
+func (manifest *Manifest) validate() error {
+	switch {
+	case manifest == nil:
+		return errors.New("expected a manifest object, got null")
+	case manifest.SchemaVersion != 2:
+		return fmt.Errorf("expected schema version 2, got %d", manifest.SchemaVersion)
+	case manifest.Layers == nil:
+		return errors.New("layers must be an array")
+	}
+	if err := validateDescriptor(manifest.Config); err != nil {
+		return fmt.Errorf("config: %w", err)
+	}
+	for i, layer := range manifest.Layers {
+		if err := validateDescriptor(layer); err != nil {
+			return fmt.Errorf("layer %d: %w", i, err)
+		}
+	}
+	if manifest.Subject != nil {
+		if err := validateDescriptor(*manifest.Subject); err != nil {
+			return fmt.Errorf("subject: %w", err)
+		}
+	}
+	return nil
+}
 
 func (manifest *Manifest) clone() *Manifest {
 	result := *manifest
@@ -42,16 +71,20 @@ func cloneDescriptor(desc v1.Descriptor) v1.Descriptor {
 	return desc
 }
 
-// Locate returns the layer whose title annotation or digest matches pathOrDigest.
+// Locate returns the layer whose title annotation, digest, or digest encoding matches pathOrDigest.
 func (manifest *Manifest) Locate(pathOrDigest string) v1.Descriptor {
+	if manifest == nil {
+		return v1.Descriptor{}
+	}
 	pathOrDigest = filepath.ToSlash(pathOrDigest)
+	lookupDigest := digest.Digest(pathOrDigest)
 	var titleMatch v1.Descriptor
 	foundTitle := false
 	for _, layer := range manifest.Layers {
-		if layer.Digest.Encoded() == pathOrDigest {
+		_, encoded, hasAlgorithm := strings.Cut(layer.Digest.String(), ":")
+		if (layer.Digest == lookupDigest || hasAlgorithm && encoded == pathOrDigest) && layer.Digest.Validate() == nil {
 			return layer
 		}
-		//TODO: evaluate function scope - no production caller looks up a layer by descriptor digest.
 		if !foundTitle && layer.Annotations[v1.AnnotationTitle] == pathOrDigest {
 			titleMatch = layer
 			foundTitle = true
