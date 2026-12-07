@@ -310,7 +310,7 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 	if err != nil {
 		return "", err
 	}
-	_, err = remote.ResolveRoot(ctx)
+	root, manifest, err := remote.FetchRootSnapshot(ctx)
 	if err != nil {
 		// This error likely won't occur as the root has been resolved before this function is invoked.
 		// This serves as a secondary mechanism to highlight the potential for the package existing without a published skeleton.
@@ -318,10 +318,6 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 			return "", fmt.Errorf("package at %s exists but has not been published as a skeleton: %w", component.Import.URL, err)
 		}
 		return "", fmt.Errorf("published skeleton package for %s does not exist: %w", component.Import.URL, err)
-	}
-	manifest, err := remote.FetchRoot(ctx)
-	if err != nil {
-		return "", err
 	}
 	componentDesc := manifest.Locate(filepath.Join(layout.ComponentsDir, fmt.Sprintf("%s.tar", name)))
 	var tarball, dir string
@@ -345,7 +341,8 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 			return "", err
 		}
 		if !exists {
-			err = remote.CopyToTarget(ctx, []ocispec.Descriptor{componentDesc}, store, remote.GetDefaultCopyOpts())
+			copyOpts := remote.GetDefaultCopyOpts()
+			err = remote.CopyLayers(ctx, root, []ocispec.Descriptor{componentDesc}, store, copyOpts.CopyGraphOptions, nil)
 			if err != nil {
 				return "", err
 			}
