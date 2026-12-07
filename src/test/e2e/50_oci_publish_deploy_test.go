@@ -101,7 +101,7 @@ func TestPublishPackageMTLS(t *testing.T) {
 	cache := t.TempDir()
 
 	sourceNamespace := "oci://" + source + "/packages"
-	destinationNamespace := "oci://" + destination + "/packages"
+	destinationNamespace := destination + "/packages"
 	const packageRef = "/simple-package:0.0.1"
 	stdout, stderr, err := e2e.Zarf(t, "package", "create", "src/test/packages/11-simple-package",
 		"--output", sourceNamespace, "--cache", cache, "--skip-sbom", "--confirm",
@@ -110,7 +110,7 @@ func TestPublishPackageMTLS(t *testing.T) {
 		"--destination-tls-key", sourceKey)
 	require.NoError(t, err, stdout, stderr)
 
-	stdout, stderr, err = e2e.Zarf(t, "package", "publish", sourceNamespace+packageRef, destinationNamespace,
+	stdout, stderr, err = e2e.Zarf(t, "package", "publish", sourceNamespace+packageRef, destinationNamespace+"/",
 		"--cache", cache, "--plain-http",
 		"--source-tls-ca", sourceCA,
 		"--source-tls-cert", sourceCert,
@@ -120,7 +120,7 @@ func TestPublishPackageMTLS(t *testing.T) {
 		"--destination-tls-key", destinationKey)
 	require.NoError(t, err, stdout, stderr)
 
-	stdout, stderr, err = e2e.Zarf(t, "package", "inspect", "definition", destinationNamespace+packageRef,
+	stdout, stderr, err = e2e.Zarf(t, "package", "inspect", "definition", "oci://"+destinationNamespace+packageRef,
 		"--cache", cache,
 		"--source-tls-ca", destinationCA,
 		"--source-tls-cert", destinationCert,

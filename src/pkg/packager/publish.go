@@ -129,7 +129,8 @@ type PublishPackageOptions struct {
 }
 
 // PublishPackageToReference takes a package layout and pushes the package to the given registry.
-// dst is the path to the registry namespace, e.g. my-registry.com/my-namespace. The full package ref is created using the package name and returned
+// dst identifies a registry or namespace. The returned artifact reference is
+// derived from the package metadata and any tag override in opts.
 func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLayout, dst ociref.Reference, opts PublishPackageOptions) (ociref.Reference, error) {
 	l := logger.From(ctx)
 
@@ -144,8 +145,8 @@ func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLay
 
 	// Validate inputs
 	l.Debug("validating PublishOpts")
-	if err := dst.ValidateRegistry(); err != nil {
-		return ociref.Reference{}, fmt.Errorf("invalid registry: %w", err)
+	if err := dst.ValidateNamespace(); err != nil {
+		return ociref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
 	if pkgLayout == nil {
 		return ociref.Reference{}, fmt.Errorf("package layout must be specified")
@@ -196,8 +197,8 @@ type PublishSkeletonOptions struct {
 	Tag string
 }
 
-// PublishSkeletonTo publishes a v1alpha1 skeleton to a registry
-// namespace and returns the reference built from the package metadata.
+// PublishSkeletonTo publishes a v1alpha1 skeleton to a registry or namespace
+// and returns the reference built from the package metadata and any tag override.
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 func PublishSkeletonTo(ctx context.Context, path string, ref ociref.Reference, opts PublishSkeletonOptions) (_ ociref.Reference, err error) {
@@ -212,20 +213,20 @@ func PublishSkeletonTo(ctx context.Context, path string, ref ociref.Reference, o
 		opts.Retries = defaultPublishRetries
 	}
 
+	// Validate inputs
+	l.Debug("validating PublishOpts")
+	if err := ref.ValidateNamespace(); err != nil {
+		return ociref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
+	}
+	if path == "" {
+		return ociref.Reference{}, fmt.Errorf("path must be specified")
+	}
+
 	cachePath, err := utils.ResolveCachePath(opts.CachePath)
 	if err != nil {
 		return ociref.Reference{}, err
 	}
 	opts.CachePath = cachePath
-
-	// Validate inputs
-	l.Debug("validating PublishOpts")
-	if err := ref.ValidateRegistry(); err != nil {
-		return ociref.Reference{}, fmt.Errorf("invalid registry: %w", err)
-	}
-	if path == "" {
-		return ociref.Reference{}, fmt.Errorf("path must be specified")
-	}
 
 	// Load package layout
 	l.Info("loading skeleton package", "path", path)
