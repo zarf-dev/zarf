@@ -10,5 +10,8 @@ import "github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The deprec
 // Deprecated: Use [PackageLayout.OCIManifest].
 func (p *PackageLayout) Manifest() (*oci.Manifest, error) {
 	manifest, err := p.OCIManifest()
-	return (*oci.Manifest)(manifest), err
+	if err != nil {
+		return nil, err
+	}
+	return &oci.Manifest{Manifest: *manifest}, nil
 }
