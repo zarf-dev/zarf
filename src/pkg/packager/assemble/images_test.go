@@ -12,6 +12,7 @@ import (
 	clayout "github.com/google/go-containerregistry/pkg/v1/layout"
 	"github.com/google/go-containerregistry/pkg/v1/mutate"
 	"github.com/google/go-containerregistry/pkg/v1/random"
+	"github.com/google/go-containerregistry/pkg/v1/types"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
@@ -91,6 +92,14 @@ func TestCollectImageObservations(t *testing.T) {
 	dupRef := "example.com/dup@" + digestOf(t, dup)
 	appendIndex(dupRef, dup)
 
+	// Generic OCI artifacts (e.g. `oras push`) use an empty config but may carry standard image layer media types.
+	artifactLayer, err := random.Layer(64, types.OCILayer)
+	require.NoError(t, err)
+	artifact, err := mutate.AppendLayers(empty.Image, artifactLayer)
+	require.NoError(t, err)
+	artifact = mutate.ConfigMediaType(mutate.MediaType(artifact, types.OCIManifestSchema1), types.MediaType(ocispec.MediaTypeEmptyJSON))
+	appendImage("example.com/artifact:1.0", artifact)
+
 	amd64 := api.ImagePlatform{OS: "linux", Architecture: "amd64"}
 	arm64 := api.ImagePlatform{OS: "linux", Architecture: "arm64"}
 	appDigest := digestOf(t, app)
@@ -166,6 +175,13 @@ func TestCollectImageObservations(t *testing.T) {
 		{
 			name:       "repeated image in one component records once",
 			components: []api.Component{{Name: "a", Images: []api.Image{{Name: "app:1.0"}, {Name: "app:1.0"}}}},
+			want: []api.ImageObservation{
+				{Component: "a", Reference: "app:1.0", Platform: amd64, Digest: appDigest},
+			},
+		},
+		{
+			name:       "OCI artifact with image layers records nothing",
+			components: []api.Component{{Name: "a", Images: []api.Image{{Name: "example.com/artifact:1.0"}, {Name: "app:1.0"}}}},
 			want: []api.ImageObservation{
 				{Component: "a", Reference: "app:1.0", Platform: amd64, Digest: appDigest},
 			},

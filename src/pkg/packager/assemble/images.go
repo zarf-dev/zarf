@@ -9,6 +9,7 @@ import (
 	"slices"
 
 	"github.com/zarf-dev/zarf/src/api"
+	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 )
 
@@ -41,6 +42,7 @@ type packagedManifest struct {
 }
 
 // loadPackagedManifests returns the platform-specific container image manifests stored for refInfo.
+// Manifests without a container image config, such as generic OCI artifacts, are skipped.
 func loadPackagedManifests(imagesDir string, refInfo transform.Image) ([]packagedManifest, error) {
 	platformImages, err := loadOCIImagePlatforms(imagesDir, refInfo)
 	if err != nil {
@@ -53,6 +55,13 @@ func loadPackagedManifests(imagesDir string, refInfo transform.Image) ([]package
 			return nil, fmt.Errorf("failed to compute manifest digest for image %q: %w", refInfo.Reference, err)
 		}
 		digest := hash.String()
+		manifest, err := pi.image.Manifest()
+		if err != nil {
+			return nil, fmt.Errorf("failed to read image %q manifest %s: %w", refInfo.Reference, digest, err)
+		}
+		if !images.IsImageConfig(string(manifest.Config.MediaType)) {
+			continue
+		}
 		var platform api.ImagePlatform
 		if pi.platform != nil && pi.platform.OS != "" && pi.platform.Architecture != "" {
 			platform = api.ImagePlatform{OS: pi.platform.OS, Architecture: pi.platform.Architecture}

@@ -44,6 +44,8 @@ const (
 	DockerMediaTypeManifest = "application/vnd.docker.distribution.manifest.v2+json"
 	// DockerMediaTypeManifestList is the legacy Docker manifest list, replaced by OCI index
 	DockerMediaTypeManifestList = "application/vnd.docker.distribution.manifest.list.v2+json"
+	// DockerMediaTypeConfig is the legacy Docker container image config, replaced by OCI image config
+	DockerMediaTypeConfig = "application/vnd.docker.container.image.v1+json"
 )
 
 // Legacy Docker image layers
@@ -86,6 +88,16 @@ func IsManifest(mediaType string) bool {
 func IsIndex(mediaType string) bool {
 	switch mediaType {
 	case ocispec.MediaTypeImageIndex, DockerMediaTypeManifestList:
+		return true
+	}
+	return false
+}
+
+// IsImageConfig reports whether the media type represents a container image config.
+// OCI artifacts may use image layer media types, so layers alone do not identify container images.
+func IsImageConfig(mediaType string) bool {
+	switch mediaType {
+	case ocispec.MediaTypeImageConfig, DockerMediaTypeConfig:
 		return true
 	}
 	return false
