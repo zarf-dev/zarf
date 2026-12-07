@@ -43,9 +43,9 @@ type PublishFromOCIOptions struct {
 	DestinationRegistryTLS *pki.GeneratedPKI
 }
 
-// PublishFromReference takes a source and destination registry reference and a PublishFromOCIOpts and copies the package from the source to the destination.
-// src and dst are references to the full package ref, e.g. my-registry.com/my-namespace/my-package:0.0.1
-// therefore any tag manipulation happens from the calling logic
+// PublishFromReference copies a package between OCI repositories. It publishes
+// under the destination selector when present, then falls back to the source tag
+// or digest.
 func PublishFromReference(ctx context.Context, src ociref.Reference, dst ociref.Reference, opts PublishFromOCIOptions) (err error) {
 	l := logger.From(ctx)
 	start := time.Now()
@@ -99,10 +99,6 @@ func PublishFromReference(ctx context.Context, src ociref.Reference, dst ociref.
 	publishOptions := zoci.PublishOptions{
 		OCIConcurrency: opts.OCIConcurrency,
 		Retries:        opts.Retries,
-	}
-
-	if src.GetReference() != dst.GetReference() {
-		publishOptions.Tag = dst.GetReference()
 	}
 
 	// Execute copy

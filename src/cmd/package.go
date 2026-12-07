@@ -1927,12 +1927,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		dstRef := ociref.Reference{
 			Registry:   destination.Registry,
 			Repository: path.Join(destination.Path, path.Base(srcRef.Repository)),
-			Tag:        srcRef.Tag,
-			Digest:     srcRef.Digest,
-		}
-		if o.tag != "" {
-			dstRef.Tag = o.tag
-			dstRef.Digest = ""
+			Tag:        o.tag,
 		}
 
 		return packager.PublishFromReference(ctx, srcRef, dstRef, ociOpts)

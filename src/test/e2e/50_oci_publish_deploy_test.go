@@ -14,6 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
@@ -103,15 +104,24 @@ func TestPublishPackageMTLS(t *testing.T) {
 	sourceNamespace := "oci://" + source + "/packages"
 	destinationNamespace := destination + "/packages"
 	const packageRef = "/simple-package:0.0.1"
-	stdout, stderr, err := e2e.Zarf(t, "package", "create", "src/test/packages/11-simple-package",
-		"--output", sourceNamespace, "--cache", cache, "--skip-sbom", "--confirm",
-		"--destination-tls-ca", sourceCA,
-		"--destination-tls-cert", sourceCert,
-		"--destination-tls-key", sourceKey)
-	require.NoError(t, err, stdout, stderr)
+	for _, arch := range []string{"amd64", "arm64"} {
+		stdout, stderr, err := e2e.Zarf(t, "package", "create", "src/test/packages/11-simple-package",
+			"--output", sourceNamespace, "--architecture", arch, "--cache", cache, "--skip-sbom", "--confirm",
+			"--destination-tls-ca", sourceCA,
+			"--destination-tls-cert", sourceCert,
+			"--destination-tls-key", sourceKey)
+		require.NoError(t, err, stdout, stderr)
+	}
+	ref, err := ociref.Parse(sourceNamespace + packageRef)
+	require.NoError(t, err)
+	remote, err := ociv2.NewOrasRemote(ctx, ref, ociv2.PlatformForArch("amd64"), ociv2.WithRegistryTLS(&sourceTLS))
+	require.NoError(t, err)
+	index, err := remote.Repo().Resolve(ctx, ref.Tag)
+	require.NoError(t, err)
+	ref.Digest = index.Digest.String()
 
-	stdout, stderr, err = e2e.Zarf(t, "package", "publish", sourceNamespace+packageRef, destinationNamespace+"/",
-		"--cache", cache, "--plain-http",
+	stdout, stderr, err := e2e.Zarf(t, "package", "publish", "oci://"+ref.String(), destinationNamespace+"/",
+		"--architecture", "amd64", "--cache", cache, "--plain-http",
 		"--source-tls-ca", sourceCA,
 		"--source-tls-cert", sourceCert,
 		"--source-tls-key", sourceKey,
@@ -121,7 +131,7 @@ func TestPublishPackageMTLS(t *testing.T) {
 	require.NoError(t, err, stdout, stderr)
 
 	stdout, stderr, err = e2e.Zarf(t, "package", "inspect", "definition", "oci://"+destinationNamespace+packageRef,
-		"--cache", cache,
+		"--architecture", "amd64", "--cache", cache,
 		"--source-tls-ca", destinationCA,
 		"--source-tls-cert", destinationCert,
 		"--source-tls-key", destinationKey)

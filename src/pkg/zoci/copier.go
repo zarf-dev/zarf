@@ -5,6 +5,7 @@
 package zoci
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 
@@ -12,10 +13,19 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 )
 
-// CopyPackageV2 copies a zarf package from one OCI registry to another using ORAS with retry.
+// CopyPackageV2 copies a Zarf package from one OCI registry to another using ORAS with retry.
+// It publishes under opts.Tag, the destination selector, the source tag, or at the digest
+// without a tag, in that order.
 func CopyPackageV2(ctx context.Context, src *RemoteV2, dst *RemoteV2, opts PublishOptions) (err error) {
 	if opts.OCIConcurrency <= 0 {
 		opts.OCIConcurrency = DefaultConcurrency
+	}
+
+	sourceRef := src.Reference()
+	destinationRef := dst.Reference()
+	destinationSelector := cmp.Or(opts.Tag, destinationRef.GetReference(), sourceRef.Tag, sourceRef.Digest)
+	if _, err := dst.Repo().ParseReference(destinationSelector); err != nil {
+		return fmt.Errorf("invalid destination selector: %w", err)
 	}
 
 	// Resolve the root digest of the source package (manifest or index)
@@ -28,16 +38,11 @@ func CopyPackageV2(ctx context.Context, src *RemoteV2, dst *RemoteV2, opts Publi
 	copyOpts := dst.OrasRemote.GetDefaultCopyOpts()
 	copyOpts.Concurrency = opts.OCIConcurrency
 
-	tag := src.Reference().GetReference() // keep the source tag on the destination
-	if opts.Tag != "" {
-		tag = opts.Tag
-	}
-
 	err = Retry(ctx, opts.Retries,
 		func() error {
 			logger.From(ctx).Info("copying package",
-				"src", src.Reference().String(),
-				"dst", dst.Reference().String(),
+				"src", sourceRef.String(),
+				"dst", destinationRef.String(),
 				"ref", srcRef,
 			)
 
@@ -50,7 +55,7 @@ func CopyPackageV2(ctx context.Context, src *RemoteV2, dst *RemoteV2, opts Publi
 				return copyErr
 			}
 
-			return dst.publishPackageIndex(ctx, tag, publishedDesc)
+			return dst.publishPackageIndex(ctx, destinationSelector, publishedDesc)
 		},
 	)
 	if err != nil {
@@ -58,9 +63,9 @@ func CopyPackageV2(ctx context.Context, src *RemoteV2, dst *RemoteV2, opts Publi
 	}
 
 	logger.From(ctx).Info("package copied successfully",
-		"source", src.Reference().String(),
-		"destination", dst.Reference().String(),
-		"tag", tag,
+		"source", sourceRef.String(),
+		"destination", destinationRef.String(),
+		"tag", destinationSelector,
 	)
 	return nil
 }

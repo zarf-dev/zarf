@@ -700,6 +700,47 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 	require.NoError(t, err, "images directory should exist when pulled without Connected")
 }
 
+func TestCopyPackageV2DestinationPrecedence(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	remoteOptions := defaultTestRemoteOptions()
+	packagePath := filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst")
+	pkg, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
+	ref, err := PublishPackageToReference(ctx, pkg, createRegistry(ctx, t), PublishPackageOptions{RemoteOptions: remoteOptions})
+	require.NoError(t, err)
+	index, err := testutil.NewRepo(t, ref.Registry+"/"+ref.Repository).Resolve(ctx, ref.Tag)
+	require.NoError(t, err)
+	// The source tag is intentionally absent from the registry to exercise the digest pin.
+	ref.Tag = "source-tag"
+	ref.Digest = index.Digest.String()
+	platform := ociv2.PlatformForArch(pkg.Definition().Build.Architecture)
+	options := zoci.RemoteClientOptionsV2{RemoteOptions: remoteOptions}
+	source, err := zoci.NewRemoteV2(ctx, ref, platform, options)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name           string
+		override       string
+		destinationTag string
+		want           string
+	}{
+		{name: "explicit override", override: "override", destinationTag: "dst-tag", want: "override"},
+		{name: "destination tag", destinationTag: "dst-tag", want: "dst-tag"},
+		{name: "source tag", want: "source-tag"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ref := ociref.Reference{Registry: createRegistry(ctx, t).Registry, Repository: "test", Tag: tc.destinationTag}
+			destination, err := zoci.NewRemoteV2(ctx, ref, platform, options)
+			require.NoError(t, err)
+			require.NoError(t, zoci.CopyPackageV2(ctx, source, destination, zoci.PublishOptions{Tag: tc.override, Retries: 1}))
+			published, err := destination.Repo().Resolve(ctx, tc.want)
+			require.NoError(t, err)
+			require.Equal(t, index.Digest, published.Digest)
+		})
+	}
+}
+
 func TestPublishCopyTag(t *testing.T) {
 	tt := []struct {
 		name             string
