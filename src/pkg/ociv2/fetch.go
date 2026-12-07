@@ -78,14 +78,17 @@ func (o *OrasRemote) fetchRoot(ctx context.Context) (*rootSnapshot, error) {
 	return o.root, nil
 }
 
-// FetchManifest fetches the manifest with the given descriptor from the remote repository.
+// FetchManifest fetches and validates the manifest identified by desc.
 func (o *OrasRemote) FetchManifest(ctx context.Context, desc ocispec.Descriptor) (*Manifest, error) {
+	if err := validateDescriptor(desc); err != nil {
+		return nil, fmt.Errorf("invalid manifest descriptor: %w", err)
+	}
 	manifest, err := FetchUnmarshal[*Manifest](ctx, o, json.Unmarshal, desc)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("reading manifest %s: %w", desc.Digest, err)
 	}
-	if manifest == nil {
-		return nil, fmt.Errorf("manifest %s is null", desc.Digest)
+	if err := manifest.validate(); err != nil {
+		return nil, fmt.Errorf("invalid manifest %s: %w", desc.Digest, err)
 	}
 	return manifest, nil
 }
@@ -129,6 +132,9 @@ func FetchJSONFile[T any](ctx context.Context, fetcher content.Fetcher, manifest
 	descriptor := manifest.Locate(path)
 	if IsEmptyDescriptor(descriptor) {
 		return result, fmt.Errorf("unable to find %s in the manifest", path)
+	}
+	if err := validateDescriptor(descriptor); err != nil {
+		return result, fmt.Errorf("invalid descriptor for %q: %w", path, err)
 	}
 	return FetchUnmarshal[T](ctx, fetcher, json.Unmarshal, descriptor)
 }

@@ -97,6 +97,13 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 		require.ErrorContains(t, err, config.Digest.String())
 	})
 
+	t.Run("rejects a malformed requested digest", func(t *testing.T) {
+		malformed := requested
+		malformed.Digest = "malformed"
+		err := remote.CopyLayers(ctx, root, []ocispec.Descriptor{malformed}, memory.New(), oras.DefaultCopyGraphOptions, nil)
+		require.ErrorContains(t, err, `invalid digest "malformed"`)
+	})
+
 	t.Run("returned manifests cannot change subsequent reads or copies", func(t *testing.T) {
 		root, manifest, err := remote.FetchRootSnapshot(ctx)
 		require.NoError(t, err)
