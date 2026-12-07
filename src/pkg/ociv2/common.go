@@ -64,18 +64,17 @@ func WithPlainHTTP(plainHTTP bool) Modifier {
 
 // WithInsecureSkipVerify sets the insecure TLS flag for the remote.
 // An explicit value takes precedence over WithTransport regardless of modifier order.
+// Construction fails if the base transport cannot be configured.
 func WithInsecureSkipVerify(insecure bool) Modifier {
-	return func(ctx context.Context, o *OrasRemote) error {
-		o.insecureSkipVerify = &insecure
+	return func(_ context.Context, o *OrasRemote) error {
 		transport, ok := o.progTransport.Base.(*http.Transport)
-		if ok {
-			transport = transport.Clone()
-			applyInsecureSkipVerify(transport, insecure)
-			o.progTransport.Base = transport
-			return nil
+		if !ok || transport == nil {
+			return fmt.Errorf("TLS verification setting requires a non-nil *http.Transport")
 		}
-		// FIXME: probably don't need warn context and maybe this should be an error
-		logger.From(ctx).WarnContext(ctx, "unable to set WithInsecureSkipVerify, base transport is not an http.Transport")
+		transport = transport.Clone()
+		applyInsecureSkipVerify(transport, insecure)
+		o.progTransport.Base = transport
+		o.insecureSkipVerify = &insecure
 		return nil
 	}
 }
