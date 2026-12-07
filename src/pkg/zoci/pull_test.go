@@ -34,11 +34,11 @@ import (
 	_ "modernc.org/sqlite"
 )
 
-func createRegistry(ctx context.Context, t *testing.T) ociref.Reference {
+func createRegistry(ctx context.Context, t *testing.T) ociref.Namespace {
 	t.Helper()
-	return ociref.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "my-namespace",
+	return ociref.Namespace{
+		Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t),
+		Path:     "my-namespace",
 	}
 }
 
@@ -156,7 +156,7 @@ func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream str
 	require.NoError(t, err)
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
-	dstRef := ociref.Reference{Registry: upstream, Repository: "zarf-packages"}
+	dstRef := ociref.Namespace{Registry: upstream, Path: "zarf-packages"}
 	packageRef, err := packager.PublishPackageToReference(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,

@@ -18,6 +18,7 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The deprecated SDK signatures expose the original OCI types.
+	"github.com/zarf-dev/zarf/src/pkg/ociref"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -332,14 +333,17 @@ func (r *Remote) LayersFromImages(ctx context.Context, imageList map[string]bool
 //
 // Deprecated: Use [PackageReferenceWithOptions].
 func ReferenceFromMetadata(registryLocation string, pkg api.Package) (registry.Reference, error) {
-	ref, err := PackageReferenceWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
-	return ocicompat.ToLegacy(ref), ocicompat.WithLegacyErrors(err)
+	return ReferenceFromMetadataWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
 }
 
 // ReferenceFromMetadataWithOptions builds a package reference with optional overrides.
 //
 // Deprecated: Use [PackageReferenceWithOptions].
 func ReferenceFromMetadataWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (registry.Reference, error) {
-	ref, err := PackageReferenceWithOptions(registryLocation, pkg, opts)
+	destination, err := ociref.ParseNamespace(registryLocation)
+	if err != nil {
+		return registry.Reference{}, ocicompat.WithLegacyErrors(fmt.Errorf("invalid publishing destination: %w", err))
+	}
+	ref, err := PackageReferenceWithOptions(destination, pkg, opts)
 	return ocicompat.ToLegacy(ref), ocicompat.WithLegacyErrors(err)
 }

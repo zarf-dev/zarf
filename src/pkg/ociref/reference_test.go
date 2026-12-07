@@ -70,7 +70,7 @@ func TestRegistryOnlyReference(t *testing.T) {
 	ref := ociref.Reference{Registry: "localhost:5000"}
 	namespace, err := ociref.ParseNamespace("oci://LOCALHOST:5000/")
 	require.NoError(t, err)
-	require.Equal(t, ref, namespace)
+	require.Equal(t, ociref.Namespace{Registry: ref.Registry}, namespace)
 	require.ErrorIs(t, ref.Validate(), ociref.ErrInvalidReference)
 	require.Equal(t, "localhost:5000", ref.String())
 }
@@ -80,7 +80,8 @@ func TestParseNamespaceNestedPath(t *testing.T) {
 
 	namespace, err := ociref.ParseNamespace("https://Example.com/team/project/")
 	require.NoError(t, err)
-	require.Equal(t, ociref.Reference{Registry: "example.com", Repository: "team/project"}, namespace)
+	require.Equal(t, ociref.Namespace{Registry: "example.com", Path: "team/project"}, namespace)
+	require.Equal(t, "example.com/team/project", namespace.String())
 }
 
 func TestParseNamespaceRejectsInvalidInput(t *testing.T) {

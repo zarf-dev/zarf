@@ -37,13 +37,12 @@ type ReferenceFromMetadataOptions struct {
 
 // PackageReferenceWithOptions builds an artifact reference from a registry or
 // namespace and package metadata, with an optional tag override.
-func PackageReferenceWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (ociref.Reference, error) {
+func PackageReferenceWithOptions(destination ociref.Namespace, pkg api.Package, opts ReferenceFromMetadataOptions) (ociref.Reference, error) {
 	// Explicit requirement for version in order to publish
 	if len(pkg.Metadata.Version) == 0 {
 		return ociref.Reference{}, errors.New("version is required for publishing")
 	}
-	destination, err := ociref.ParseNamespace(registryLocation)
-	if err != nil {
+	if err := destination.Validate(); err != nil {
 		return ociref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
 

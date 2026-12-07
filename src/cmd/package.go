@@ -1861,7 +1861,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		return errors.New("registry must be a valid OCI reference")
 	}
 
-	dstRef, err := ociref.ParseNamespace(packageDestination)
+	destination, err := ociref.ParseNamespace(packageDestination)
 	if err != nil {
 		return fmt.Errorf("invalid publishing destination: %w", err)
 	}
@@ -1871,7 +1871,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	destinationTLS, err := o.destinationRegistryTLS.readForOCI(helpers.OCIURLPrefix + dstRef.String())
+	destinationTLS, err := o.destinationRegistryTLS.readForOCI(helpers.OCIURLPrefix + destination.String())
 	if err != nil {
 		return fmt.Errorf("destination registry: %w", err)
 	}
@@ -1890,7 +1890,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			WithBuildMachineInfo:   o.withBuildMachineInfo,
 			Tag:                    o.tag,
 		}
-		pkgRef, err := packager.PublishSkeletonTo(ctx, packageSource, dstRef, skeletonOpts)
+		pkgRef, err := packager.PublishSkeletonTo(ctx, packageSource, destination, skeletonOpts)
 		if err != nil {
 			return err
 		}
@@ -1924,12 +1924,12 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		// Grab the package name and append it to the ref.repository to ensure package name and tag/digest match
-		srcRepoParts := strings.Split(srcRef.Repository, "/")
-		srcPackageName := srcRepoParts[len(srcRepoParts)-1]
-
-		dstRef.Repository = path.Join(dstRef.Repository, srcPackageName)
-		dstRef.Tag, dstRef.Digest = srcRef.Tag, srcRef.Digest
+		dstRef := ociref.Reference{
+			Registry:   destination.Registry,
+			Repository: path.Join(destination.Path, path.Base(srcRef.Repository)),
+			Tag:        srcRef.Tag,
+			Digest:     srcRef.Digest,
+		}
 		if o.tag != "" {
 			dstRef.Tag = o.tag
 			dstRef.Digest = ""
@@ -1966,7 +1966,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		Tag:            o.tag,
 	}
 
-	_, err = packager.PublishPackageToReference(ctx, pkgLayout, dstRef, publishPackageOpts)
+	_, err = packager.PublishPackageToReference(ctx, pkgLayout, destination, publishPackageOpts)
 	return err
 }
 
@@ -2241,12 +2241,12 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 	}
 
 	if helpers.IsOCIURL(outputDest) {
-		dstRef, err := ociref.ParseNamespace(outputDest)
+		destination, err := ociref.ParseNamespace(outputDest)
 		if err != nil {
 			return fmt.Errorf("invalid destination OCI reference: %w", err)
 		}
 		l.Info("signing and publishing package to OCI registry", "destination", outputDest)
-		_, err = packager.PublishPackageToReference(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
+		_, err = packager.PublishPackageToReference(ctx, pkgLayout, destination, packager.PublishPackageOptions{
 			OCIConcurrency: o.ociConcurrency,
 			Retries:        o.retries,
 			RemoteOptions:  defaultRemoteOptions(),

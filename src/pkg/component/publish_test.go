@@ -30,6 +30,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
+	"oras.land/oras-go/v2/registry"
 )
 
 func defaultTestRemoteOptions() types.RemoteOptions {
@@ -40,11 +41,11 @@ func localComponentResourceSet(componentPath string) *load.ResourceSet {
 	return load.NewResourceSet(filepath.Dir(componentPath))
 }
 
-func createRegistry(ctx context.Context, t *testing.T) ociref.Reference {
+func createRegistry(ctx context.Context, t *testing.T) ociref.Namespace {
 	t.Helper()
-	return ociref.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "my-namespace",
+	return ociref.Namespace{
+		Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t),
+		Path:     "my-namespace",
 	}
 }
 
@@ -355,12 +356,19 @@ func TestPublishComponentRejectsNegativeRetries(t *testing.T) {
 	require.EqualError(t, err, "component publish failed: retries cannot be negative")
 }
 
-func TestPublishComponentRejectsArtifactDestination(t *testing.T) {
+func TestLegacyPublishComponentIgnoresDestinationSelector(t *testing.T) {
 	t.Parallel()
 
-	destination := ociref.Reference{Registry: "registry.example.com", Repository: "team", Tag: "release"}
-	_, err := PublishTo(t.Context(), "", destination, PublishOptions{})
-	require.ErrorIs(t, err, ociref.ErrInvalidReference)
+	destination := registry.Reference{
+		Registry:   testutil.SetupInMemoryRegistryDynamic(t.Context(), t),
+		Repository: "team",
+		Reference:  "ignored",
+	}
+	componentPath := filepath.Join("testdata", "publish-component-v1beta1", "component-flavor.yaml")
+	ref, err := Publish(t.Context(), componentPath, destination, PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
+	require.NoError(t, err)
+	require.Equal(t, "team/published-component", ref.Repository)
+	require.Equal(t, "0.0.1-test", ref.Reference)
 }
 
 func TestPublishComponentResolvesRemoteImportsFromLocalConfig(t *testing.T) {
@@ -706,7 +714,7 @@ component:
 		require.Equal(t, "0.0.1-hardened", published.Tag)
 	}
 
-	published, err := ociref.Parse(fmt.Sprintf("%s/%s/architecture-variant:0.0.1-%s", destination.Registry, destination.Repository, flavor))
+	published, err := ociref.Parse(fmt.Sprintf("%s/architecture-variant:0.0.1-%s", destination, flavor))
 	require.NoError(t, err)
 	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
 	require.NoError(t, err)
