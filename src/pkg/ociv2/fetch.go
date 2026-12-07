@@ -118,15 +118,6 @@ func (o *OrasRemote) FetchLayer(ctx context.Context, desc ocispec.Descriptor) (b
 	return content.FetchAll(ctx, o, desc)
 }
 
-// FetchLayerReader fetches the layer with the given descriptor from the remote repository.
-func (o *OrasRemote) FetchLayerReader(ctx context.Context, desc ocispec.Descriptor) (*content.VerifyReader, error) {
-	r, err := o.Fetch(ctx, desc)
-	if err != nil {
-		return nil, err
-	}
-	return content.NewVerifyReader(r, desc), nil
-}
-
 // FetchJSONFile fetches and unmarshals the JSON file at path, located via the manifest.
 func FetchJSONFile[T any](ctx context.Context, fetcher content.Fetcher, manifest *Manifest, path string) (result T, err error) {
 	descriptor := manifest.Locate(path)
