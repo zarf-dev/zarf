@@ -65,7 +65,7 @@ func AllLayerSelection() LayerSelection {
 
 const (
 	// DefaultConcurrency is the default concurrency used for operations.
-	DefaultConcurrency = 6
+	DefaultConcurrency = ociv2.DefaultConcurrency
 	// DefaultRetries is the default number of retries for operations.
 	DefaultRetries = 1
 	// ImageCacheDirectory is the directory within the Zarf cache containing OCI blobs.

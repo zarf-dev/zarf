@@ -19,8 +19,9 @@ import (
 // CopyLayers copies selected layers from the specified root by digest. Use
 // the manifest's layer descriptors, including their titles. Each requested
 // layer is present in the target on success. The copy options apply to each
-// layer as a single object. Use [oras.Copy] with explicit references to copy
-// and tag an artifact graph. A nil report disables progress.
+// layer as a single object. If concurrency is non-positive, CopyLayers uses
+// [DefaultConcurrency]. Use [oras.Copy] with explicit references to copy and tag
+// an artifact graph. A nil report disables progress.
 func (o *OrasRemote) CopyLayers(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor, target oras.Target, opts oras.CopyGraphOptions, report Report) error {
 	o.rootMu.Lock()
 	snapshot := o.root
@@ -43,9 +44,8 @@ func (o *OrasRemote) CopyLayers(ctx context.Context, root ocispec.Descriptor, la
 	if target == nil {
 		return errors.New("nil layer copy target")
 	}
-	concurrency := opts.Concurrency
-	if concurrency <= 0 {
-		concurrency = 8 // Match the default ORAS copy concurrency.
+	if opts.Concurrency <= 0 {
+		opts.Concurrency = DefaultConcurrency
 	}
 	// Each layer is an independent copy root so a manifest already in the
 	// destination cannot suppress a copy, and layer content stays opaque.
@@ -72,7 +72,7 @@ func (o *OrasRemote) CopyLayers(ctx context.Context, root ocispec.Descriptor, la
 	source := o.src()
 	return WithCopyProgress(ctx, target, SumDescsSize(selected), report, func(dst oras.Target) error {
 		group, copyCtx := errgroup.WithContext(ctx)
-		group.SetLimit(concurrency)
+		group.SetLimit(opts.Concurrency)
 		for _, layer := range selected {
 			group.Go(func() error {
 				if err := copyCtx.Err(); err != nil {

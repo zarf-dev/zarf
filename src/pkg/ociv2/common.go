@@ -23,6 +23,8 @@ import (
 )
 
 const (
+	// DefaultConcurrency is the maximum number of concurrent copy tasks by default.
+	DefaultConcurrency = 6
 	// MultiOS is the OS used for multi-platform packages
 	MultiOS = "multi"
 )
