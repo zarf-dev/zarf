@@ -45,7 +45,8 @@ type PublishFromOCIOptions struct {
 
 // PublishFromReference copies a package between OCI repositories. It publishes
 // under the destination selector when present, then falls back to the source tag
-// or digest.
+// or digest. A digest selector preserves the complete source graph and must match
+// its root digest.
 func PublishFromReference(ctx context.Context, src ociref.Reference, dst ociref.Reference, opts PublishFromOCIOptions) (err error) {
 	l := logger.From(ctx)
 	start := time.Now()
