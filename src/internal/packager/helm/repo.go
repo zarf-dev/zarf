@@ -31,7 +31,7 @@ import (
 	repov1 "helm.sh/helm/v4/pkg/repo/v1"
 
 	retry "github.com/avast/retry-go/v4"
-	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
 
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/config/lang"

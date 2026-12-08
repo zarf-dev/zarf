@@ -10,7 +10,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
 )
 
 func TestNewOrasRemoteReturnsModifierError(t *testing.T) {

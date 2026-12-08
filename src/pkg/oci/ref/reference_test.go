@@ -8,7 +8,7 @@ import (
 
 	"github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/require"
-	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
 )
 
 func TestParseReferencePreservesTagAndDigest(t *testing.T) {

@@ -21,9 +21,9 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/dns"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
 )
 
 // registryListResponseHeaderTimeout matches the default used by images.PushOptions/PullOptions.

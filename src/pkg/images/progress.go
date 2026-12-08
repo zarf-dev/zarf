@@ -9,7 +9,7 @@ import (
 	"log/slog"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
 )
