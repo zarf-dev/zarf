@@ -8,6 +8,12 @@ import (
 	"time"
 )
 
+// String adds a string field to a log entry.
+func String(key, value string) slog.Attr { return slog.String(key, value) }
+
+// Int adds an integer field to a log entry.
+func Int(key string, value int) slog.Attr { return slog.Int(key, value) }
+
 const (
 	eventKey           = "event"
 	operationKey       = "operation"

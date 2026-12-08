@@ -7,7 +7,6 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"os"
 	"slices"
 	"strconv"
@@ -103,14 +102,12 @@ func preRun(cmd *cobra.Command, _ []string) error {
 		return nil
 	}
 
-	// Configure logger and add it to cmd context. We flip NoColor because setLogger wants "isColor"
-	l, err := setupLogger(LogLevelCLI, LogFormat, !IsColorDisabled)
+	l, err := setupCommandLogger(cmd)
 	if err != nil {
 		return err
 	}
-	ctx := logger.WithContext(cmd.Context(), l)
 	// One negotiator per CLI invocation; decisions never expire (TTL 0) since Zarf is a short-lived process
-	ctx = ocischeme.WithNegotiator(ctx, ocischeme.New(ocischeme.Options{}))
+	ctx := ocischeme.WithNegotiator(cmd.Context(), ocischeme.New(ocischeme.Options{}))
 	cmd.SetContext(ctx)
 
 	// Print enabled features once we have a logger available
@@ -272,9 +269,18 @@ func setupRootFlags(rootCmd *cobra.Command, architecture *architectureOptions) {
 
 // Execute is the entrypoint for the CLI.
 func Execute(ctx context.Context) error {
+	_, err := ExecuteWithContext(ctx)
+	return err
+}
+
+// ExecuteWithContext returns the executed command's context for terminal error reporting.
+func ExecuteWithContext(ctx context.Context) (context.Context, error) {
 	cmd, err := rootCmd.ExecuteContextC(ctx)
+	if cmd.Context() != nil {
+		ctx = cmd.Context()
+	}
 	if err == nil {
-		return nil
+		return ctx, nil
 	}
 
 	// Check if we need to use the default err printer
@@ -285,30 +291,22 @@ func Execute(ctx context.Context) error {
 		os.Exit(1)
 	}
 
-	return err
+	return ctx, err
 }
 
-// setupLogger handles creating a logger and setting it as the global default.
-func setupLogger(level, format string, isColor bool) (*slog.Logger, error) {
-	// If we didn't get a level from config, fallback to "info"
-	if level == "" {
-		level = "info"
+func setupCommandLogger(cmd *cobra.Command) (*logger.Logger, error) {
+	level := logger.Info
+	if LogLevelCLI != "" {
+		var err error
+		level, err = logger.ParseLevel(LogLevelCLI)
+		if err != nil {
+			return nil, err
+		}
 	}
-	sLevel, err := logger.ParseLevel(level)
+	l, err := logger.New(logger.WithLevel(level), logger.WithFormat(logger.Format(LogFormat)), logger.WithColor(!IsColorDisabled))
 	if err != nil {
 		return nil, err
 	}
-	cfg := logger.Config{
-		Level:       sLevel,
-		Format:      logger.Format(format),
-		Destination: logger.DestinationDefault,
-		Color:       logger.Color(isColor),
-	}
-	l, err := logger.New(cfg)
-	if err != nil {
-		return nil, err
-	}
-	logger.SetDefault(l)
-	l.Debug("logger successfully initialized", "cfg", cfg)
+	cmd.SetContext(logger.WithContext(cmd.Context(), l))
 	return l, nil
 }

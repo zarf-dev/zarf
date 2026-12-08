@@ -595,7 +595,7 @@ func TestVerifyClusterCompatibilityArchitectureOverride(t *testing.T) {
 				require.NoError(t, err)
 			}
 			var output bytes.Buffer
-			l, err := logger.New(logger.Config{Level: logger.Info, Format: logger.FormatJSON, Destination: logger.Destination(&output)})
+			l, err := logger.New(logger.WithLevel(logger.Info), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
 			require.NoError(t, err)
 			ctx := logger.WithContext(t.Context(), l)
 			err = verifyClusterCompatibility(ctx, &cluster.Cluster{Clientset: cs}, pkgLayout, tt.skip)

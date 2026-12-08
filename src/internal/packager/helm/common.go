@@ -9,7 +9,6 @@ import (
 	"crypto/sha1"
 	"encoding/hex"
 	"fmt"
-	"log/slog"
 	"os"
 	"path"
 	"path/filepath"
@@ -128,7 +127,7 @@ func createActionConfig(ctx context.Context, namespace string) (*action.Configur
 	// Set the settings for the helm SDK
 	settings := cli.New()
 	settings.SetNamespace(namespace)
-	if l.Enabled(ctx, slog.LevelDebug) {
+	if l.Enabled(ctx, logger.Debug) {
 		settings.Debug = true
 	}
 	err := actionConfig.Init(settings.RESTClientGetter(), namespace, "")

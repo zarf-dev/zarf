@@ -25,7 +25,7 @@ import (
 func TestWaitActionDoesNotLogExpandedCredentials(t *testing.T) {
 	const credential = "test-git-credential"
 	var output bytes.Buffer
-	l, err := logger.New(logger.Config{Level: logger.Debug, Format: logger.FormatJSON, Destination: &output})
+	l, err := logger.New(logger.WithLevel(logger.Debug), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
 	require.NoError(t, err)
 	ctx := logger.WithContext(t.Context(), l)
 	seconds := 1
@@ -61,7 +61,7 @@ func TestRunActionPreservesFailureCause(t *testing.T) {
 
 func TestRunActionLogsRetryError(t *testing.T) {
 	var output bytes.Buffer
-	l, err := logger.New(logger.Config{Level: logger.Debug, Format: logger.FormatJSON, Destination: &output})
+	l, err := logger.New(logger.WithLevel(logger.Debug), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
 	require.NoError(t, err)
 	ctx := logger.WithContext(t.Context(), l)
 	err = Run(ctx, t.TempDir(), []api.Action{{Cmd: "exit 7"}}, RunOptions{

@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -242,8 +241,8 @@ func Deploy(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOpt
 		return DeployResult{}, err
 	}
 	if len(deployedComponents) == 0 {
-		l.Info(packageDeployment.Message, logger.Event(logger.Skipped), slog.String("reason", "no components selected"),
-			slog.String("hint", "Inspect the package for available components and select them interactively or with --components"),
+		l.Info(packageDeployment.Message, logger.Event(logger.Skipped), logger.String("reason", "no components selected"),
+			logger.String("hint", "Inspect the package for available components and select them interactively or with --components"),
 			logger.Duration(time.Since(start)))
 	} else {
 		l.Info(packageDeployment.Message, logger.Event(logger.Completed), logger.Duration(time.Since(start)))
@@ -532,7 +531,7 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 			}
 		}
 		if skipped {
-			l.Info(componentDeployment.Message, logger.Event(logger.Skipped), slog.String("reason", "external registry information was provided"),
+			l.Info(componentDeployment.Message, logger.Event(logger.Skipped), logger.String("reason", "external registry information was provided"),
 				logger.Duration(time.Since(start)))
 		} else {
 			l.Info(componentDeployment.Message, logger.Event(logger.Completed), logger.Duration(time.Since(start)))

@@ -23,7 +23,7 @@ import (
 func TestNetworkWaitLogsStatusWithoutAddress(t *testing.T) {
 	const address = "user:password@example.test:8443/private-path?token=private-query"
 	var output bytes.Buffer
-	l, err := logger.New(logger.Config{Level: logger.Debug, Format: logger.FormatJSON, Destination: &output})
+	l, err := logger.New(logger.WithLevel(logger.Debug), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
 	require.NoError(t, err)
 	ctx := logger.WithContext(t.Context(), l)
 	probe := func(_ context.Context, _, target, status string, _ time.Duration) (bool, error) {
