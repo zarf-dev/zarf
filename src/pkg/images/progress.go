@@ -8,12 +8,12 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log/slog"
 	"sync"
 	"sync/atomic"
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
@@ -23,7 +23,7 @@ import (
 type Report func(bytesRead, totalBytes int64)
 
 // DefaultReport returns a default report function
-func DefaultReport(l *slog.Logger, msg string, imageName string) Report {
+func DefaultReport(l *logger.Logger, msg string, imageName string) Report {
 	return func(bytesRead, totalBytes int64) {
 		if totalBytes <= 0 {
 			l.Warn("total bytes is a non-positive integer, can't report progress")

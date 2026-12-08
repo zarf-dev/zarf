@@ -11,7 +11,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"io"
-	"log/slog"
 	"math/rand/v2"
 	"strings"
 	"testing"
@@ -95,7 +94,9 @@ func TestGetDeployedPackageWarnsOnUnrecognizedAPIVersion(t *testing.T) {
 	}
 	c := &Cluster{Clientset: fake.NewClientset(secret)}
 	var logs bytes.Buffer
-	ctx := logger.WithContext(t.Context(), slog.New(slog.NewJSONHandler(&logs, nil)))
+	l, err := logger.New(logger.WithDestination(&logs), logger.WithFormat(logger.FormatJSON))
+	require.NoError(t, err)
+	ctx := logger.WithContext(t.Context(), l)
 	known := deployed
 	known.Name = "known-package"
 	known.PackageData = nil

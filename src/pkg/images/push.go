@@ -7,7 +7,6 @@ package images
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 	"time"
@@ -177,7 +176,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 		for img := range toPush {
 			index++
 			pushCtx := logger.With(ctx, "image", img)
-			logger.From(pushCtx).Info(imagePushOperation.Message, logger.Event(logger.Progress), slog.Int("remaining", total-index+1))
+			logger.From(pushCtx).Info(imagePushOperation.Message, logger.Event(logger.Progress), logger.Int("remaining", total-index+1))
 			// If this is not a no checksum image push it for use with the Zarf agent
 			if !cfg.NoChecksum {
 				offlineNameCRC, err := transform.ImageTransformHost(registryRef.String(), img)

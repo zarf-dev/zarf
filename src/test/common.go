@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net/http"
 	"os"
 	"runtime"
@@ -32,15 +31,9 @@ type ZarfE2ETest struct {
 }
 
 // GetLogger returns the default log configuration for the tests.
-func GetLogger(t *testing.T) *slog.Logger {
+func GetLogger(t *testing.T) *logger.Logger {
 	t.Helper()
-	cfg := logger.Config{
-		Level:       logger.Info,
-		Format:      logger.FormatConsole,
-		Destination: logger.DestinationDefault, // Stderr
-		Color:       false,
-	}
-	l, err := logger.New(cfg)
+	l, err := logger.New(logger.WithColor(false))
 	require.NoError(t, err)
 	return l
 }

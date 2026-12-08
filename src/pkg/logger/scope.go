@@ -45,16 +45,16 @@ type Scope struct {
 
 // NewScope binds operation context without emitting a lifecycle event.
 func NewScope(ctx context.Context, operation Operation, attrs ...any) *Scope {
-	l := From(ctx).With(attrs...)
+	handler := From(ctx).With(attrs...).Handler()
 	var inherited []slog.Attr
-	if h, ok := l.Handler().(*scopeHandler); ok {
+	if h, ok := handler.(*scopeHandler); ok {
 		inherited = h.attrs
-		l = slog.New(h.Handler)
+		handler = h.Handler
 	} else {
 		inherited = attributes(attrs...)
 	}
 	started := time.Now()
-	l = slog.New(&scopeHandler{Handler: l.Handler(), operation: operation, attrs: inherited, started: started})
+	l := slog.New(&scopeHandler{Handler: handler, operation: operation, attrs: inherited, started: started})
 	return &Scope{Logger: l, ctx: WithContext(ctx, l), operation: operation, started: started}
 }
 

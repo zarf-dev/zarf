@@ -53,11 +53,11 @@ func newRegistryCommand() *cobra.Command {
 		Args:    cobra.NoArgs,
 		RunE:    func(cmd *cobra.Command, _ []string) error { return cmd.Help() },
 		PersistentPreRunE: func(cmd *cobra.Command, _ []string) error {
-			// TODO (@austinabro321) once the code in cmd is simplified, we should change this to respect
-			// the log-format flag
-			l := logger.Default()
-			ctx := logger.WithContext(cmd.Context(), l)
-			cmd.SetContext(ctx)
+			if cmd.Root().PersistentFlags().Lookup("log-format") == nil {
+				cmd.SetContext(logger.WithContext(cmd.Context(), logger.Default()))
+			} else if _, err := setupCommandLogger(cmd); err != nil {
+				return err
+			}
 			// The crane options loading here comes from the rootCmd of crane
 			craneOptions = append(craneOptions, crane.WithContext(cmd.Context()))
 			// TODO(jonjohnsonjr): crane.Verbose option?

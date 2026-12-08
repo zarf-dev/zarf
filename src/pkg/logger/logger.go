@@ -11,77 +11,55 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"sync/atomic"
 
 	"github.com/phsym/console-slog"
 
 	"github.com/golang-cz/devslog"
 )
 
-var defaultLogger atomic.Pointer[slog.Logger]
+var discardLogger = slog.New(slog.DiscardHandler)
 
-// init sets a logger with default config when the package is initialized.
-func init() {
-	l, _ := New(ConfigDefault()) //nolint:errcheck
-	SetDefault(l)
-}
+var defaultLogger = func() *Logger {
+	l, err := New()
+	if err != nil {
+		panic(err)
+	}
+	return l
+}()
 
-// Level declares each supported log level. These are 1:1 what log/slog supports by default. Info is the default level.
-type Level int
+// Logger is the structured logger used by Zarf.
+type Logger = slog.Logger
 
-// Store names for Levels
-var (
-	Debug = Level(slog.LevelDebug) // -4
-	Info  = Level(slog.LevelInfo)  // 0
-	Warn  = Level(slog.LevelWarn)  // 4
-	Error = Level(slog.LevelError) // 8
+// Level is a standard slog level.
+type Level = slog.Level
+
+// Standard slog levels exposed for existing callers.
+const (
+	Debug = slog.LevelDebug
+	Info  = slog.LevelInfo
+	Warn  = slog.LevelWarn
+	Error = slog.LevelError
 )
 
-// String returns the string representation of the Level.
-func (l Level) String() string {
-	switch l {
-	case Debug:
-		return "debug"
-	case Info:
-		return "info"
-	case Warn:
-		return "warn"
-	case Error:
-		return "error"
+func validLevel(level slog.Level) bool {
+	switch level {
+	case slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError:
+		return true
 	default:
-		return "unknown"
+		return false
 	}
 }
 
-// validLevels is a set that provides an ergonomic way to check if a level is a member of the set.
-var validLevels = map[Level]bool{
-	Debug: true,
-	Info:  true,
-	Warn:  true,
-	Error: true,
-}
-
-// strLevels maps a string to its Level.
-var strLevels = map[string]Level{
-	"debug": Debug,
-	"info":  Info,
-	"warn":  Warn,
-	"error": Error,
-}
-
-// ParseLevel takes a string representation of a Level, ensure it exists, and then converts it into a Level.
+// ParseLevel parses one of Zarf's supported log level names.
 func ParseLevel(s string) (Level, error) {
-	k := strings.ToLower(s)
-	l, ok := strLevels[k]
-	if !ok {
-		return 0, fmt.Errorf("invalid log level: %s", k)
+	var level slog.Level
+	if err := level.UnmarshalText([]byte(s)); err != nil || !strings.EqualFold(s, level.String()) {
+		return 0, fmt.Errorf("invalid log level: %s", strings.ToLower(s))
 	}
-	return l, nil
+	return level, nil
 }
 
-// Format declares the kind of logging handler to use.
-// NOTE(mkcp): An empty Format defaults to "none" while logger is being worked on, but this is intended to use "text"
-// on release.
+// Format declares the kind of logging handler to use. An empty format disables output.
 type Format string
 
 // ToLower takes a Format string and converts it to lowercase for case-agnostic validation. Users shouldn't have to care
@@ -97,106 +75,105 @@ var (
 	FormatConsole Format = "console"
 	// FormatDev uses a verbose and pretty printing devslog handler
 	FormatDev Format = "dev"
-	// FormatNone sends log writes to DestinationNone / io.Discard
+	// FormatNone disables log output
 	FormatNone Format = "none"
 )
 
-// Destination declares an io.Writer to send logs to.
-type Destination io.Writer
+type settings struct {
+	level       Level
+	format      Format
+	destination io.Writer
+	color       bool
+}
 
-var (
-	// DestinationDefault points to Stderr
-	DestinationDefault Destination = os.Stderr
-	// DestinationNone discards logs as they are received
-	DestinationNone Destination = io.Discard
-)
+// Option configures one logger at construction time.
+type Option func(*settings)
 
-// can't define method on Destination type
-func destinationString(d Destination) string {
-	switch d {
-	case DestinationDefault:
-		return "os.Stderr"
-	case DestinationNone:
-		return "io.Discard"
-	default:
-		return "unknown"
+// WithLevel sets the minimum log level.
+func WithLevel(level Level) Option {
+	return func(cfg *settings) { cfg.level = level }
+}
+
+// WithFormat selects the output format.
+func WithFormat(format Format) Option {
+	return func(cfg *settings) { cfg.format = format }
+}
+
+// WithDestination sets the output writer. A nil writer uses stderr.
+func WithDestination(destination io.Writer) Option {
+	return func(cfg *settings) { cfg.destination = destination }
+}
+
+// WithColor controls color in human-readable formats.
+func WithColor(color bool) Option {
+	return func(cfg *settings) { cfg.color = color }
+}
+
+// New creates a logger. The default is color console output at info level on stderr.
+func New(options ...Option) (*Logger, error) {
+	cfg := settings{format: FormatConsole, color: true}
+	for _, option := range options {
+		option(&cfg)
 	}
-}
-
-// Config is configuration for a logger.
-type Config struct {
-	// Level sets the log level. An empty value corresponds to Info aka 0.
-	Level
-	Format
-	Destination
-	Color
-}
-
-// Color is a type that represents whether or not to use color in the logger.
-type Color bool
-
-// LogValue of config
-func (c Config) LogValue() slog.Value {
-	return slog.GroupValue(
-		slog.String("level", c.Level.String()),
-		slog.Any("format", c.Format),
-		slog.Any("destination", destinationString(c.Destination)),
-		slog.Bool("color", bool(c.Color)),
-	)
-}
-
-// ConfigDefault returns a Config with defaults like Text formatting at Info level writing to Stderr.
-func ConfigDefault() Config {
-	return Config{
-		Level:       Info,
-		Format:      FormatConsole,
-		Destination: DestinationDefault, // Stderr
-		Color:       true,
-	}
-}
-
-// New takes a Config and returns a validated logger.
-func New(cfg Config) (*slog.Logger, error) {
-	// Use default destination if none
-	if cfg.Destination == nil {
-		cfg.Destination = DestinationDefault
+	if cfg.destination == nil {
+		cfg.destination = os.Stderr
 	}
 
 	// Check that we have a valid log level.
-	if !validLevels[cfg.Level] {
-		return nil, fmt.Errorf("unsupported log level: %d", cfg.Level)
+	if !validLevel(cfg.level) {
+		return nil, fmt.Errorf("unsupported log level: %d", cfg.level)
 	}
 
 	opts := slog.HandlerOptions{
-		Level: slog.Level(cfg.Level),
+		Level: cfg.level,
 	}
 
+	format := cfg.format.ToLower()
 	var handler slog.Handler
-	switch cfg.Format.ToLower() {
+	switch format {
 	case FormatConsole:
-		handler = console.NewHandler(cfg.Destination, &console.HandlerOptions{
-			Level:   slog.Level(cfg.Level),
-			NoColor: !bool(cfg.Color),
+		handler = console.NewHandler(cfg.destination, &console.HandlerOptions{
+			Level:   opts.Level,
+			NoColor: !cfg.color,
 		})
 	case FormatJSON:
-		handler = slog.NewJSONHandler(cfg.Destination, &opts)
+		handler = slog.NewJSONHandler(cfg.destination, &opts)
 	case FormatDev:
 		opts.AddSource = true
-		handler = devslog.NewHandler(cfg.Destination, &devslog.Options{
+		handler = devslog.NewHandler(cfg.destination, &devslog.Options{
 			HandlerOptions:  &opts,
 			NewLineAfterLog: true,
-			NoColor:         !bool(cfg.Color),
+			NoColor:         !cfg.color,
 		})
-	// Use discard handler if no format provided
 	case "", FormatNone:
-		handler = slog.NewTextHandler(DestinationNone, &slog.HandlerOptions{})
-	// Format not found, let's error out
+		return discardLogger, nil
 	default:
-		return nil, fmt.Errorf("unsupported log format: %s", cfg.Format)
+		return nil, fmt.Errorf("unsupported log format: %s", cfg.format)
 	}
 
-	human := cfg.Format.ToLower() == FormatConsole || cfg.Format.ToLower() == FormatDev
-	return slog.New(&outputHandler{Handler: handler, human: human}), nil
+	l := NewWithHandler(handler, format)
+	destination := "unknown"
+	switch cfg.destination {
+	case os.Stderr:
+		destination = "os.Stderr"
+	case io.Discard:
+		destination = "io.Discard"
+	}
+	l.Debug("logger successfully initialized", slog.Group("cfg",
+		slog.String("level", strings.ToLower(cfg.level.String())),
+		slog.String("format", string(format)),
+		slog.String("destination", destination),
+		slog.Bool("color", cfg.color),
+	))
+	return l, nil
+}
+
+// NewWithHandler wraps a backend with Zarf's output conventions. The handler controls filtering and output.
+// The format selects human-readable lifecycle messages for console and dev output.
+func NewWithHandler(handler slog.Handler, format Format) *slog.Logger {
+	format = format.ToLower()
+	human := format == FormatConsole || format == FormatDev
+	return slog.New(&outputHandler{Handler: handler, human: human})
 }
 
 // ctxKey provides a location to store a logger in a context.
@@ -213,70 +190,39 @@ func WithContext(ctx context.Context, logger *slog.Logger) context.Context {
 // From takes a context and reads out a *slog.Logger. If From does not find a value it will return a discarding logger
 // similar to log-format "none".
 func From(ctx context.Context) *slog.Logger {
-	// Check that we have a ctx
-	if ctx == nil {
-		return newDiscard()
+	if ctx != nil {
+		if l, ok := ctx.Value(defaultCtxKey).(*slog.Logger); ok && l != nil {
+			return l
+		}
 	}
-	// Grab value from key
-	log := ctx.Value(defaultCtxKey)
-	if log == nil {
-		return newDiscard()
+	return discardLogger
+}
+
+// Default returns Zarf's startup and library fallback logger.
+func Default() *Logger {
+	return defaultLogger
+}
+
+// Writer forwards text to l at the given level. It accepts writes even when that level is disabled.
+func Writer(l *Logger, level Level) io.Writer {
+	if !validLevel(level) {
+		level = Debug
 	}
-
-	// Ensure our value is a *slog.Logger before we cast.
-	switch l := log.(type) {
-	case *slog.Logger:
-		return l
-	default:
-		// Not reached
-		panic(fmt.Sprintf("unexpected value type on context key: %T", log))
-	}
+	return &logWriter{logger: l, level: level}
 }
 
-// newDiscard returns a logger without any settings that goes to io.Discard
-func newDiscard() *slog.Logger {
-	h := slog.NewTextHandler(DestinationNone, &slog.HandlerOptions{})
-	return slog.New(h)
+type logWriter struct {
+	logger *Logger
+	level  Level
 }
 
-// Default retrieves a logger from the package default. This is intended as a fallback when a logger cannot easily be
-// passed in as a dependency, like when developing a new function. Use it like you would use context.TODO().
-func Default() *slog.Logger {
-	return defaultLogger.Load()
-}
-
-// SetDefault takes a logger and atomically stores it as the package default. This is intended to be called when the
-// application starts to override the default config with application-specific config. See Default() for more usage
-// details.
-func SetDefault(l *slog.Logger) {
-	defaultLogger.Store(l)
-}
-
-// LogWriter is a custom io.Writer that forwards to slog at a configurable level.
-// If Level is not set, it defaults to Debug.
-type LogWriter struct {
-	Logger *slog.Logger
-	Level  Level
-}
-
-func (w *LogWriter) Write(p []byte) (n int, err error) {
+func (w *logWriter) Write(p []byte) (n int, err error) {
 	msg := strings.TrimSpace(string(p))
 	if msg == "" {
 		return len(p), nil
 	}
 
-	switch w.Level {
-	case Debug:
-		w.Logger.Debug(msg)
-	case Info:
-		w.Logger.Info(msg)
-	case Warn:
-		w.Logger.Warn(msg)
-	case Error:
-		w.Logger.Error(msg)
-	default:
-		w.Logger.Debug(msg)
-	}
+	w.logger.Log(context.Background(), w.level, msg)
 
 	return len(p), nil
 }

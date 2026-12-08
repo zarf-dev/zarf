@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"path/filepath"
 	"regexp"
 	"runtime"
@@ -147,7 +146,7 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 	for remaining := actionDefaults.Retries + 1; remaining > 0 && runCtx.Err() == nil; remaining-- {
 		lastErr = tryCmd()
 		if lastErr == nil {
-			l.Debug("completed action", slog.String("cmd", cmdEscaped), logger.Duration(time.Since(start)))
+			l.Debug("completed action", logger.String("cmd", cmdEscaped), logger.Duration(time.Since(start)))
 			return nil
 		}
 		if remaining > 1 && runCtx.Err() == nil {
@@ -386,7 +385,7 @@ func actionRun(ctx context.Context, cfg api.ActionDefaults, cmd string) (string,
 	stdout, stderr, err := exec.CmdWithContext(ctx, execCfg, shell, append(shellArgs, cmd)...)
 	// Dump final complete output (respect mute to prevent sensitive values from hitting the logs).
 	if !cfg.Silent {
-		l.Debug("command complete", slog.String("stdout", stdout), slog.String("stderr", stderr), logger.Duration(time.Since(start)))
+		l.Debug("command complete", logger.String("stdout", stdout), logger.String("stderr", stderr), logger.Duration(time.Since(start)))
 	}
 	return stdout, stderr, err
 }

@@ -51,11 +51,7 @@ func TestLogBootstrapRuntimeDiagnostics(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var output bytes.Buffer
-			l, err := logger.New(logger.Config{
-				Level:       logger.Debug,
-				Format:      logger.FormatJSON,
-				Destination: logger.Destination(&output),
-			})
+			l, err := logger.New(logger.WithLevel(logger.Debug), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
 			require.NoError(t, err)
 
 			cs := fake.NewClientset(tt.objects...)

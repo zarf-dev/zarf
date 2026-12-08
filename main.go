@@ -20,6 +20,7 @@ func main() {
 	config.ActionsUseSystemZarf = false
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
+	ctx = logger.WithContext(ctx, logger.Default())
 	signalCh := make(chan os.Signal, 1)
 	signal.Notify(signalCh, syscall.SIGINT, syscall.SIGTERM)
 	go func() {
@@ -35,9 +36,8 @@ func main() {
 		}
 	}()
 
-	if err := cmd.Execute(ctx); err != nil {
-		// Use the default logger so startup errors are reported before CLI logging is configured.
-		logger.ReportError(logger.WithContext(ctx, logger.Default()), err)
+	if commandCtx, err := cmd.ExecuteWithContext(ctx); err != nil {
+		logger.ReportError(commandCtx, err)
 		os.Exit(1)
 	}
 }
