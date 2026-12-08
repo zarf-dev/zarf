@@ -5,7 +5,7 @@
 //
 // Use [NewOrasRemote] to configure registry access, [WithCacheDir] to cache blobs
 // on disk, and [WithRetryPolicy] to enable resumable blob reads.
-// Use [github.com/zarf-dev/zarf/src/pkg/ociref.Parse] to parse a reference before
+// Use [github.com/zarf-dev/zarf/src/pkg/oci/ref.Parse] to parse a reference before
 // constructing a remote. The remote uses the configured platform to resolve manifests from an index.
 //
 // When migrating from the oci package, use [OrasRemote.Reference] for the
@@ -13,7 +13,7 @@
 // Credential providers receive the registry and repository path through an ORAS
 // properties.Resource. For Docker Hub, the registry is docker.io.
 //
-// Zarf package and component publishing APIs use [github.com/zarf-dev/zarf/src/pkg/ociref.Reference].
+// Zarf package and component publishing APIs use [github.com/zarf-dev/zarf/src/pkg/oci/ref.Reference].
 // When migrating from an ORAS v2 registry.Reference, parse the reference or set
 // Tag and Digest explicitly.
 package ociv2
