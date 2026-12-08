@@ -152,6 +152,18 @@ Images can either be discovered manually, or automatically by using [`zarf dev f
 
 <ExampleYAML src={import("../../../../../examples/podinfo-flux/zarf.yaml?raw")} component="flux" />
 
+#### Platform-Specific Manifests
+
+In `v1beta1` packages, an image may list `manifests`, each with a `platform` (`os` and `architecture`) and an optional image manifest `digest`. During `zarf package create`:
+
+- For a tag reference, only the declaration for the package platform (`linux/<architecture>`) applies, so one definition can serve every package architecture. When that declaration has a `digest`, Zarf packages that manifest from the image's repository instead of the manifest the tag currently resolves to. The digest must identify an image manifest, not an image index.
+- For a digest reference, every declaration applies.
+- Each applicable declaration is checked against the packaged image: a declared `digest` must be packaged with the declared platform, and a declaration without a `digest` must match exactly one packaged manifest. Platform variants are not compared. Images with `source: daemon` are checked but are not selected by `digest`.
+
+<ExampleYAML src={import("../../../../../examples/podinfo-flux/zarf.yaml?raw")} component="podinfo-via-flux-git" />
+
+Zarf records each packaged platform-specific image in the package's `build.images` with the component name, the image reference as declared, the platform, and the manifest digest. This includes images from `imageArchives`. OCI artifacts without a container image config, such as Helm charts, are packaged but not recorded.
+
 ### Container Image Archives
 
 <Properties apiVersion="v1beta1" item="Component" include={["imageArchives"]} />
@@ -278,7 +290,7 @@ When merging components together Zarf will adopt the following strategies depend
 | Component Settings | `target.os`, `service` | These keys take the value of the importing component if it is not empty, otherwise they keep the imported value |
 | Un'name'd Primitive Arrays | `files`, `imageArchives`, `repositories`, `stateAccess` | These keys will append the importing component's array to the end of the imported component's array |
 | Actions | `actions` | Each lifecycle action list is appended to the imported list. Action defaults are replaced when provided by the importing component |
-| Images | `images` | Images match by a nonempty `id` first, then by `name`. Matching images take nonempty fields from the importing component; unmatched images are appended |
+| Images | `images` | Images match by a nonempty `id` first, then by `name`. Matching images take nonempty fields from the importing component, and a nonempty `manifests` list replaces the imported list; unmatched images are appended |
 | 'name'd Primitive Arrays | `charts`, `manifests` | Elements match by `name`. Matching elements merge their arrays and take nonempty settings from the importing component; unmatched elements are appended. Boolean options are enabled when either component sets them to `true` |
 
 An importing component can override a chart source's version or reference, but cannot change its source type, URL, chart name, or path.

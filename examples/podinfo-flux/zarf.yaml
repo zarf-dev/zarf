@@ -32,6 +32,16 @@ components:
       - url: https://github.com/stefanprodan/podinfo.git
     images:
       - name: ghcr.io/stefanprodan/podinfo:6.4.0
+        # Zarf packages the declared manifest for the package architecture instead of the tag's current target
+        manifests:
+          - platform:
+              os: linux
+              architecture: amd64
+            digest: sha256:d37d27b92cce4fb1383d5fbe32540382ea3d9662c7be3555f5a0f6a044099e1b
+          - platform:
+              os: linux
+              architecture: arm64
+            digest: sha256:ae7a741c67feb6426db3ffc24ac426a57b4903f0ab6b00e27324499aefc4b22e
 
   - name: podinfo-via-flux-helm
     description: Example deployment via flux (helm oci) using the famous podinfo example
