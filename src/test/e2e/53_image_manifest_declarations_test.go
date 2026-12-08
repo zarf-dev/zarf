@@ -19,34 +19,32 @@ import (
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
-// TestImageManifestDeclarations creates a v1beta1 package whose images resolve through multi-platform
-// indexes, one of them pinned to a manifest digest the tag does not point at, and checks build.images.
+// TestImageManifestDeclarations creates a v1beta1 package whose images resolve through multi-platform indexes,
+// one of them pinned to a manifest the tag's index lists but platform resolution would not select, and checks
+// build.images and pin verification failures.
 func TestImageManifestDeclarations(t *testing.T) {
 	t.Log("E2E: image manifest declarations and build.images")
 	ctx := testutil.TestContext(t)
 	registryURL := testutil.SetupInMemoryRegistryDynamic(ctx, t)
 
-	pushIndex := func(repo *remote.Repository, tag string) map[string]ocispec.Descriptor {
+	pushIndex := func(repo *remote.Repository, tag string, archs ...string) []ocispec.Descriptor {
 		t.Helper()
-		children := map[string]ocispec.Descriptor{}
-		var descs []ocispec.Descriptor
-		for _, arch := range []string{"amd64", "arm64"} {
+		var children []ocispec.Descriptor
+		for _, arch := range archs {
 			desc := testutil.PushSinglePlatformImage(ctx, t, repo, arch)
 			desc.Platform = &ocispec.Platform{OS: "linux", Architecture: arch}
-			children[arch] = desc
-			descs = append(descs, desc)
+			children = append(children, desc)
 		}
-		idx := testutil.PushIndex(ctx, t, repo, descs)
+		idx := testutil.PushIndex(ctx, t, repo, children)
 		require.NoError(t, repo.Tag(ctx, idx, tag))
 		return children
 	}
-	appRepo := testutil.NewRepo(t, registryURL+"/app")
-	appChildren := pushIndex(appRepo, "1.0")
+	appChildren := pushIndex(testutil.NewRepo(t, registryURL+"/app"), "1.0", "amd64", "arm64")
+	// Platform resolution selects the first linux/amd64 manifest; the pin selects the second.
 	pinnedRepo := testutil.NewRepo(t, registryURL+"/pinned")
-	pinnedChildren := pushIndex(pinnedRepo, "1.0")
-	pinnedAMD64 := testutil.PushSinglePlatformImage(ctx, t, pinnedRepo, "amd64")
-	wrongPlatform := testutil.PushSinglePlatformImage(ctx, t, pinnedRepo, "arm64")
-	require.NotEqual(t, pinnedChildren["amd64"].Digest, pinnedAMD64.Digest)
+	pinnedChildren := pushIndex(pinnedRepo, "1.0", "amd64", "amd64", "arm64")
+	pinnedAMD64, pinnedARM64 := pinnedChildren[1], pinnedChildren[2]
+	untagged := testutil.PushSinglePlatformImage(ctx, t, pinnedRepo, "amd64")
 
 	appRef := registryURL + "/app:1.0"
 	pinnedRef := registryURL + "/pinned:1.0"
@@ -86,11 +84,22 @@ components:
 	t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
 	amd64 := api.ImagePlatform{OS: "linux", Architecture: "amd64"}
 	require.Equal(t, []api.ImageObservation{
-		{Component: "tagged", Reference: appRef, Platform: amd64, Digest: appChildren["amd64"].Digest.String()},
+		{Component: "tagged", Reference: appRef, Platform: amd64, Digest: appChildren[0].Digest.String()},
 		{Component: "pinned", Reference: pinnedRef, Platform: amd64, Digest: pinnedAMD64.Digest.String()},
 	}, pkgLayout.Definition().Build.Images)
 
-	_, stdErr, err = e2e.Zarf(t, "package", "create", writeDefinition(wrongPlatform.Digest.String()), "-o", t.TempDir(), "--architecture", "amd64", "--skip-sbom", "--confirm")
-	require.Error(t, err)
-	require.Contains(t, stdErr, "has platform linux/arm64, declared linux/amd64")
+	for _, tc := range []struct {
+		name    string
+		pin     string
+		wantErr string
+	}{
+		{name: "pin for another platform", pin: pinnedARM64.Digest.String(), wantErr: "has platform linux/arm64, declared linux/amd64"},
+		{name: "pin not referenced by tag", pin: untagged.Digest.String(), wantErr: "does not reference pinned manifest " + untagged.Digest.String()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, stdErr, err := e2e.Zarf(t, "package", "create", writeDefinition(tc.pin), "-o", t.TempDir(), "--architecture", "amd64", "--skip-sbom", "--confirm")
+			require.Error(t, err)
+			require.Contains(t, stdErr, tc.wantErr)
+		})
+	}
 }

@@ -13,7 +13,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 	"testing"
 
 	"github.com/opencontainers/go-digest"
@@ -21,7 +20,6 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
-	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"oras.land/oras-go/v2/registry/remote"
@@ -361,17 +359,17 @@ func TestPull_ManifestDigestPin(t *testing.T) {
 	ctx := testutil.TestContext(t)
 	upstream := testutil.SetupInMemoryRegistryDynamic(ctx, t)
 
+	// The index lists two linux/amd64 manifests; platform resolution selects the first.
 	repo := testutil.NewRepo(t, upstream+"/fixtures/app")
 	var children []ocispec.Descriptor
-	for _, arch := range []string{"amd64", "arm64"} {
+	for _, arch := range []string{"amd64", "amd64", "arm64"} {
 		desc := testutil.PushSinglePlatformImage(ctx, t, repo, arch)
 		desc.Platform = &ocispec.Platform{OS: "linux", Architecture: arch}
 		children = append(children, desc)
 	}
+	first, second := children[0], children[1]
 	index := testutil.PushIndex(ctx, t, repo, children)
 	require.NoError(t, repo.Tag(ctx, index, "1.0"))
-	pinned := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
-	other := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
 
 	ref, err := transform.ParseImageRef(upstream + "/fixtures/app:1.0")
 	require.NoError(t, err)
@@ -381,9 +379,9 @@ func TestPull_ManifestDigestPin(t *testing.T) {
 		return dst, err
 	}
 
-	t.Run("pinned request selects manifest instead of tag target", func(t *testing.T) {
+	t.Run("pinned request selects manifest instead of platform default", func(t *testing.T) {
 		t.Parallel()
-		dst, err := pull(ImageRequest{Image: ref}, ImageRequest{Image: ref, ManifestDigest: pinned.Digest.String()})
+		dst, err := pull(ImageRequest{Image: ref}, ImageRequest{Image: ref, ManifestDigest: second.Digest.String()})
 		require.NoError(t, err)
 		b, err := os.ReadFile(filepath.Join(dst, "index.json"))
 		require.NoError(t, err)
@@ -395,7 +393,7 @@ func TestPull_ManifestDigestPin(t *testing.T) {
 				roots = append(roots, desc.Digest.String())
 			}
 		}
-		require.Equal(t, []string{pinned.Digest.String()}, roots)
+		require.Equal(t, []string{second.Digest.String()}, roots)
 	})
 	t.Run("index digest is rejected", func(t *testing.T) {
 		t.Parallel()
@@ -405,32 +403,14 @@ func TestPull_ManifestDigestPin(t *testing.T) {
 	t.Run("conflicting pins are rejected", func(t *testing.T) {
 		t.Parallel()
 		_, err := pull(
-			ImageRequest{Image: ref, ManifestDigest: pinned.Digest.String()},
-			ImageRequest{Image: ref, ManifestDigest: other.Digest.String()},
+			ImageRequest{Image: ref, ManifestDigest: first.Digest.String()},
+			ImageRequest{Image: ref, ManifestDigest: second.Digest.String()},
 		)
 		require.ErrorContains(t, err, "conflicting manifest digests")
 	})
 }
 
-// syncWriter serializes writes from Pull's concurrent goroutines into one buffer.
-type syncWriter struct {
-	mu  sync.Mutex
-	buf bytes.Buffer
-}
-
-func (w *syncWriter) Write(p []byte) (int, error) {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.buf.Write(p)
-}
-
-func (w *syncWriter) String() string {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	return w.buf.String()
-}
-
-func TestPull_ManifestDigestPinWarnsWhenTagMoves(t *testing.T) {
+func TestPull_ManifestDigestPinMustBeReferencedByTag(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.TestContext(t)
 	upstream := testutil.SetupInMemoryRegistryDynamic(ctx, t)
@@ -440,41 +420,40 @@ func TestPull_ManifestDigestPinWarnsWhenTagMoves(t *testing.T) {
 	child.Platform = &ocispec.Platform{OS: "linux", Architecture: "amd64"}
 	index := testutil.PushIndex(ctx, t, repo, []ocispec.Descriptor{child})
 	require.NoError(t, repo.Tag(ctx, index, "index"))
+	nestedChild := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+	nestedChild.Platform = &ocispec.Platform{OS: "linux", Architecture: "amd64"}
+	nested := testutil.PushIndex(ctx, t, repo, []ocispec.Descriptor{testutil.PushIndex(ctx, t, repo, []ocispec.Descriptor{nestedChild})})
+	require.NoError(t, repo.Tag(ctx, nested, "nested"))
 	direct := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
 	require.NoError(t, repo.Tag(ctx, direct, "direct"))
-	moved := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+	untagged := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
 
-	const warning = "tag no longer references the pinned manifest digest"
 	for _, tc := range []struct {
-		name      string
-		tag       string
-		pin       ocispec.Descriptor
-		tagDigest string
+		name    string
+		tag     string
+		pin     ocispec.Descriptor
+		wantErr string
 	}{
 		{name: "pin listed in tag index", tag: "index", pin: child},
+		{name: "pin listed in nested index", tag: "nested", pin: nestedChild},
 		{name: "tag resolves to pin", tag: "direct", pin: direct},
-		{name: "tag index no longer lists pin", tag: "index", pin: moved, tagDigest: index.Digest.String()},
-		{name: "tag resolves to another manifest", tag: "direct", pin: moved, tagDigest: direct.Digest.String()},
+		{name: "tag index does not list pin", tag: "index", pin: untagged, wantErr: "does not reference pinned manifest " + untagged.Digest.String() + " (it resolves to " + index.Digest.String() + ")"},
+		{name: "tag resolves to another manifest", tag: "direct", pin: untagged, wantErr: "(it resolves to " + direct.Digest.String() + ")"},
+		{name: "tag does not exist", tag: "missing", pin: untagged, wantErr: "unable to resolve"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			out := &syncWriter{}
-			l, err := logger.New(logger.Config{Level: logger.Info, Format: logger.FormatJSON, Destination: out})
-			require.NoError(t, err)
 			ref, err := transform.ParseImageRef(fmt.Sprintf("%s/fixtures/drift:%s", upstream, tc.tag))
 			require.NoError(t, err)
-
-			_, err = Pull(logger.WithContext(ctx, l), []ImageRequest{{Image: ref, ManifestDigest: tc.pin.Digest.String()}}, t.TempDir(), PullOptions{
+			_, err = Pull(ctx, []ImageRequest{{Image: ref, ManifestDigest: tc.pin.Digest.String()}}, t.TempDir(), PullOptions{
 				Arch:           "amd64",
 				CacheDirectory: t.TempDir(),
 			})
-			require.NoError(t, err)
-			if tc.tagDigest == "" {
-				require.NotContains(t, out.String(), warning)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
 				return
 			}
-			require.Contains(t, out.String(), warning)
-			require.Contains(t, out.String(), tc.tagDigest)
+			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }

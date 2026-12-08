@@ -32,7 +32,7 @@ components:
       - url: https://github.com/stefanprodan/podinfo.git
     images:
       - name: ghcr.io/stefanprodan/podinfo:6.4.0
-        # Zarf packages the declared manifest for the package architecture instead of the tag's current target
+        # Zarf packages the declared manifest for the package architecture and fails if the tag no longer references it
         manifests:
           - platform:
               os: linux

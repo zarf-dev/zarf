@@ -252,7 +252,9 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 				return fmt.Errorf("manifest digest %s for image %q does not identify an image manifest (media type %s)", image.request.ManifestDigest, image.request.Image.Reference, desc.MediaType)
 			}
 			if pinned {
-				warnIfTagMovedFromPin(ectx, repo, image.overridden.Reference, image.request.ManifestDigest)
+				if err := verifyTagReferencesPin(ectx, repo, image.overridden.Reference, image.request.ManifestDigest); err != nil {
+					return err
+				}
 			}
 
 			isIndexSha := image.request.Image.Digest != "" && IsIndex(desc.MediaType)
@@ -521,46 +523,45 @@ func orasSave(ctx context.Context, imageInfo imagePullInfo, index, count int, op
 	return nil
 }
 
-// warnIfTagMovedFromPin warns when tagRef no longer references the pinned manifest, either directly or as a
-// child of the index it resolves to. Nested indexes are not walked. The pin alone determines the packaged
-// image, so lookup failures are only logged at debug level.
-func warnIfTagMovedFromPin(ctx context.Context, repo *orasRemote.Repository, tagRef, manifestDigest string) {
-	l := logger.From(ctx)
-	current, err := tagReferencesManifest(ctx, repo, tagRef, manifestDigest)
-	if err != nil {
-		l.Debug("unable to compare pinned manifest with tag", "image", tagRef, "manifestDigest", manifestDigest, "err", err)
-		return
-	}
-	if current != "" {
-		l.Warn("tag no longer references the pinned manifest digest; packaging the pinned manifest", "image", tagRef, "manifestDigest", manifestDigest, "tagDigest", current)
-	}
-}
-
-// tagReferencesManifest returns "" when tagRef resolves to manifestDigest or to an index listing it, and
-// otherwise returns the digest tagRef currently resolves to.
-func tagReferencesManifest(ctx context.Context, repo *orasRemote.Repository, tagRef, manifestDigest string) (string, error) {
+// verifyTagReferencesPin returns an error unless tagRef resolves to manifestDigest or to an image index that
+// references it, directly or through nested indexes. A pin selects a build that the tag still identifies; it
+// cannot relabel another build with the tag.
+func verifyTagReferencesPin(ctx context.Context, repo *orasRemote.Repository, tagRef, manifestDigest string) error {
 	desc, err := repo.Resolve(ctx, tagRef)
 	if err != nil {
-		return "", err
+		return fmt.Errorf("unable to resolve %q to verify pinned manifest %s: %w", tagRef, manifestDigest, err)
 	}
+	found, err := descriptorReferences(ctx, repo, desc, manifestDigest)
+	if err != nil {
+		return fmt.Errorf("unable to verify that %q references pinned manifest %s: %w", tagRef, manifestDigest, err)
+	}
+	if !found {
+		return fmt.Errorf("%q does not reference pinned manifest %s (it resolves to %s); update the manifest digest or reference the image by digest", tagRef, manifestDigest, desc.Digest)
+	}
+	return nil
+}
+
+// descriptorReferences reports whether desc is manifestDigest or an image index that references it.
+func descriptorReferences(ctx context.Context, fetcher content.Fetcher, desc ocispec.Descriptor, manifestDigest string) (bool, error) {
 	if desc.Digest.String() == manifestDigest {
-		return "", nil
+		return true, nil
 	}
 	if !IsIndex(desc.MediaType) {
-		return desc.Digest.String(), nil
+		return false, nil
 	}
-	b, err := content.FetchAll(ctx, repo, desc)
+	b, err := content.FetchAll(ctx, fetcher, desc)
 	if err != nil {
-		return "", err
+		return false, err
 	}
 	var index ocispec.Index
 	if err := json.Unmarshal(b, &index); err != nil {
-		return "", err
+		return false, err
 	}
 	for _, child := range index.Manifests {
-		if child.Digest.String() == manifestDigest {
-			return "", nil
+		found, err := descriptorReferences(ctx, fetcher, child, manifestDigest)
+		if err != nil || found {
+			return found, err
 		}
 	}
-	return desc.Digest.String(), nil
+	return false, nil
 }
