@@ -6,6 +6,7 @@ package images
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -27,6 +28,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"golang.org/x/sync/errgroup"
 	"oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry"
 
@@ -248,6 +250,9 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			}
 			if pinned && !IsManifest(desc.MediaType) {
 				return fmt.Errorf("manifest digest %s for image %q does not identify an image manifest (media type %s)", image.request.ManifestDigest, image.request.Image.Reference, desc.MediaType)
+			}
+			if pinned {
+				warnIfTagMovedFromPin(ectx, repo, image.overridden.Reference, image.request.ManifestDigest)
 			}
 
 			isIndexSha := image.request.Image.Digest != "" && IsIndex(desc.MediaType)
@@ -514,4 +519,48 @@ func orasSave(ctx context.Context, imageInfo imagePullInfo, index, count int, op
 		return fmt.Errorf("failed to tag image: %w", err)
 	}
 	return nil
+}
+
+// warnIfTagMovedFromPin warns when tagRef no longer references the pinned manifest, either directly or as a
+// child of the index it resolves to. Nested indexes are not walked. The pin alone determines the packaged
+// image, so lookup failures are only logged at debug level.
+func warnIfTagMovedFromPin(ctx context.Context, repo *orasRemote.Repository, tagRef, manifestDigest string) {
+	l := logger.From(ctx)
+	current, err := tagReferencesManifest(ctx, repo, tagRef, manifestDigest)
+	if err != nil {
+		l.Debug("unable to compare pinned manifest with tag", "image", tagRef, "manifestDigest", manifestDigest, "err", err)
+		return
+	}
+	if current != "" {
+		l.Warn("tag no longer references the pinned manifest digest; packaging the pinned manifest", "image", tagRef, "manifestDigest", manifestDigest, "tagDigest", current)
+	}
+}
+
+// tagReferencesManifest returns "" when tagRef resolves to manifestDigest or to an index listing it, and
+// otherwise returns the digest tagRef currently resolves to.
+func tagReferencesManifest(ctx context.Context, repo *orasRemote.Repository, tagRef, manifestDigest string) (string, error) {
+	desc, err := repo.Resolve(ctx, tagRef)
+	if err != nil {
+		return "", err
+	}
+	if desc.Digest.String() == manifestDigest {
+		return "", nil
+	}
+	if !IsIndex(desc.MediaType) {
+		return desc.Digest.String(), nil
+	}
+	b, err := content.FetchAll(ctx, repo, desc)
+	if err != nil {
+		return "", err
+	}
+	var index ocispec.Index
+	if err := json.Unmarshal(b, &index); err != nil {
+		return "", err
+	}
+	for _, child := range index.Manifests {
+		if child.Digest.String() == manifestDigest {
+			return "", nil
+		}
+	}
+	return desc.Digest.String(), nil
 }

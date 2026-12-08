@@ -156,7 +156,7 @@ Images can either be discovered manually, or automatically by using [`zarf dev f
 
 In `v1beta1` packages, an image may list `manifests`, each with a `platform` (`os` and `architecture`) and an optional image manifest `digest`. During `zarf package create`:
 
-- For a tag reference, only the declaration for the package platform (`linux/<architecture>`) applies, so one definition can serve every package architecture. When that declaration has a `digest`, Zarf packages that manifest from the image's repository instead of the manifest the tag currently resolves to. The digest must identify an image manifest, not an image index.
+- For a tag reference, only the declaration for the package platform (`linux/<architecture>`) applies, so one definition can serve every package architecture. When that declaration has a `digest`, Zarf packages that manifest from the image's repository instead of the manifest the tag currently resolves to, and warns when the tag, or the index it resolves to, no longer references the pinned manifest. The digest must identify an image manifest, not an image index.
 - For a digest reference, every declaration applies.
 - Each applicable declaration is checked against the packaged image: a declared `digest` must be packaged with the declared platform, and a declaration without a `digest` must match exactly one packaged manifest. Platform variants are not compared. Images with `source: daemon` are checked but are not selected by `digest`.
 

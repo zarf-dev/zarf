@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/opencontainers/go-digest"
@@ -20,6 +21,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"oras.land/oras-go/v2/registry/remote"
@@ -408,6 +410,73 @@ func TestPull_ManifestDigestPin(t *testing.T) {
 		)
 		require.ErrorContains(t, err, "conflicting manifest digests")
 	})
+}
+
+// syncWriter serializes writes from Pull's concurrent goroutines into one buffer.
+type syncWriter struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.Write(p)
+}
+
+func (w *syncWriter) String() string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.buf.String()
+}
+
+func TestPull_ManifestDigestPinWarnsWhenTagMoves(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	upstream := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+
+	repo := testutil.NewRepo(t, upstream+"/fixtures/drift")
+	child := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+	child.Platform = &ocispec.Platform{OS: "linux", Architecture: "amd64"}
+	index := testutil.PushIndex(ctx, t, repo, []ocispec.Descriptor{child})
+	require.NoError(t, repo.Tag(ctx, index, "index"))
+	direct := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+	require.NoError(t, repo.Tag(ctx, direct, "direct"))
+	moved := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+
+	const warning = "tag no longer references the pinned manifest digest"
+	for _, tc := range []struct {
+		name      string
+		tag       string
+		pin       ocispec.Descriptor
+		tagDigest string
+	}{
+		{name: "pin listed in tag index", tag: "index", pin: child},
+		{name: "tag resolves to pin", tag: "direct", pin: direct},
+		{name: "tag index no longer lists pin", tag: "index", pin: moved, tagDigest: index.Digest.String()},
+		{name: "tag resolves to another manifest", tag: "direct", pin: moved, tagDigest: direct.Digest.String()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			out := &syncWriter{}
+			l, err := logger.New(logger.Config{Level: logger.Info, Format: logger.FormatJSON, Destination: out})
+			require.NoError(t, err)
+			ref, err := transform.ParseImageRef(fmt.Sprintf("%s/fixtures/drift:%s", upstream, tc.tag))
+			require.NoError(t, err)
+
+			_, err = Pull(logger.WithContext(ctx, l), []ImageRequest{{Image: ref, ManifestDigest: tc.pin.Digest.String()}}, t.TempDir(), PullOptions{
+				Arch:           "amd64",
+				CacheDirectory: t.TempDir(),
+			})
+			require.NoError(t, err)
+			if tc.tagDigest == "" {
+				require.NotContains(t, out.String(), warning)
+				return
+			}
+			require.Contains(t, out.String(), warning)
+			require.Contains(t, out.String(), tc.tagDigest)
+		})
+	}
 }
 
 func TestPullInvalidCache(t *testing.T) {
