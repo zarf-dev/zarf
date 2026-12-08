@@ -165,6 +165,32 @@ async function violationsFor(pr, repository, projects, projectId) {
   return violations.length ? violations : ['The PR description must reference an issue; pull request links do not count.'];
 }
 
+async function ensureViolationLabel(issues, repository) {
+  const label = { ...repository, name: LABEL };
+  try {
+    await issues.getLabel(label);
+    return;
+  } catch (error) {
+    if (error.status !== 404) throw error;
+  }
+
+  try {
+    await issues.createLabel({
+      ...label, color: 'B60205',
+      description: 'No referenced issue has an eligible project status and is assigned to the PR author',
+    });
+  } catch (error) {
+    if (error.status !== 422) throw error;
+    // Another PR's run may have created the repository label in the meantime.
+    try {
+      await issues.getLabel(label);
+    } catch (lookupError) {
+      if (lookupError.status === 404) throw error;
+      throw lookupError;
+    }
+  }
+}
+
 module.exports = async function checkContributionRules({ github, projects, context, core, projectNumber, dryRun = false }) {
   const repository = context.repo;
   const requested = context.payload.pull_request?.number || context.payload.inputs?.pull_request?.trim();
@@ -209,15 +235,7 @@ module.exports = async function checkContributionRules({ github, projects, conte
         core.info(`[dry run] PR #${number}: would ${action} ${LABEL}`);
       } else if (violations.length && !hasLabel) {
         if (!labelExists) {
-          try {
-            await github.rest.issues.getLabel({ ...repository, name: LABEL });
-          } catch (error) {
-            if (error.status !== 404) throw error;
-            await github.rest.issues.createLabel({
-              ...repository, name: LABEL, color: 'B60205',
-              description: 'No referenced issue has an eligible project status and is assigned to the PR author',
-            });
-          }
+          await ensureViolationLabel(github.rest.issues, repository);
           labelExists = true;
         }
         await github.rest.issues.addLabels({ ...target, labels: [LABEL] });

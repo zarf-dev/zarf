@@ -6,9 +6,9 @@ on:
 
 permissions: {}
 
-# Serialize PR checks so they cannot race to change a label.
+# Serialize checks for the same PR so they cannot race to change its label.
 concurrency:
-  group: contribution-rules
+  group: contribution-rules-pr-${{ github.event.pull_request.number }}
   cancel-in-progress: false
 
 jobs:
@@ -37,7 +37,7 @@ jobs:
         with:
           script: |
             if (!process.env.CONTRIBUTION_PROJECT_TOKEN) {
-              throw new Error('Set the Actions secret CONTRIBUTION_PROJECT_TOKEN with organization Projects: read and repository Issues: read access');
+              throw new Error('Set the Actions secret CONTRIBUTION_PROJECT_TOKEN with organization Projects: read');
             }
             const check = require('./.github/scripts/check-contribution-rules.cjs');
             await check({

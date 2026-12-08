@@ -195,6 +195,33 @@ test('creates the label only when it is needed', async () => {
   assert.equal(h.state.mutations[0][1].name, label);
 });
 
+test('adds the violation label when another run creates it first', async () => {
+  const h = harness();
+  h.state.labelExists = false;
+  h.state.prs[0].body = '';
+  h.options.github.rest.issues.createLabel = async () => {
+    h.state.labelExists = true;
+    throw apiError(422);
+  };
+
+  const result = await h.run();
+
+  assert.equal(result.failures, 0);
+  assert.deepEqual(h.state.labels.get(101), [label]);
+});
+
+test('fails the check if label creation is rejected and the label is still missing', async () => {
+  const h = harness();
+  h.state.labelExists = false;
+  h.state.prs[0].body = '';
+  h.options.github.rest.issues.createLabel = async () => { throw apiError(422); };
+
+  const result = await h.run();
+
+  assert.equal(result.failures, 1);
+  assert.deepEqual(h.state.mutations, []);
+});
+
 test('accepts the author among multiple assignees, ignoring login case', async () => {
   const h = harness();
   h.state.issues.set('zarf-dev/zarf#42', issue(42, ['bob', 'ALICE']));

@@ -10,8 +10,8 @@
 // (GH_TOKEN or stored login). Read access to the project and issue repositories
 // is required; write access is unnecessary. To add project read scope to a stored
 // gh login: gh auth refresh --hostname github.com --scopes read:project
-// A fine-grained PAT instead needs organization Projects: read and repository
-// Issues: read, and its owner must have project access. Do not paste tokens here.
+// A fine-grained PAT needs organization Projects: read, and its owner must
+// have project access. Public repositories are already readable. Do not paste tokens here.
 // CONTRIBUTION_PROJECT_NUMBER overrides the default board number 1.
 
 const { spawnSync } = require('node:child_process');
