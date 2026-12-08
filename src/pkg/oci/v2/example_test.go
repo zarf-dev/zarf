@@ -8,8 +8,8 @@ import (
 	"time"
 
 	"github.com/oras-project/oras-go/v3/registry/remote/retry"
-	"github.com/zarf-dev/zarf/src/pkg/ociref"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 )
 
 func ExampleWithRetryPolicy() {

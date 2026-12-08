@@ -12,7 +12,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2/cache"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2/cache"
 )
 
 type rootSnapshot struct {

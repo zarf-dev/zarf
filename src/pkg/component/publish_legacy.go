@@ -7,7 +7,7 @@ import (
 	"context"
 
 	"github.com/zarf-dev/zarf/src/internal/ocicompat"
-	"github.com/zarf-dev/zarf/src/pkg/ociref"
+	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"oras.land/oras-go/v2/registry"
 )
 

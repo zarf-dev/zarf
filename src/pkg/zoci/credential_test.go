@@ -16,8 +16,8 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/stretchr/testify/require"
-	"github.com/zarf-dev/zarf/src/pkg/ociref"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 )
 
 func TestNewRemoteCredentialFunc(t *testing.T) {

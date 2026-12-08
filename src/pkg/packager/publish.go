@@ -18,8 +18,8 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/types"
 
-	"github.com/zarf-dev/zarf/src/pkg/ociref"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"

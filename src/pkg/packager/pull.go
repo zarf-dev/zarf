@@ -26,8 +26,8 @@ import (
 
 	"github.com/mholt/archives"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/zarf-dev/zarf/src/pkg/ociref"
-	"github.com/zarf-dev/zarf/src/pkg/ociv2"
+	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
