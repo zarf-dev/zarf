@@ -159,7 +159,7 @@ func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci
 	pkgLayout, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	packageRef, err := packager.PublishPackageToReference(ctx, pkgLayout, registryRef, packager.PublishPackageOptions{
+	packageRef, err := packager.PublishPackageToRegistry(ctx, pkgLayout, registryRef, packager.PublishPackageOptions{
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,
 	})
@@ -258,7 +258,7 @@ func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream str
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
 	dstRef := ref.Namespace{Registry: upstream, Path: "zarf-packages"}
-	packageRef, err := packager.PublishPackageToReference(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
+	packageRef, err := packager.PublishPackageToRegistry(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,
 	})

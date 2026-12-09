@@ -147,10 +147,10 @@ func publishRemoteComponent(ctx context.Context, t *testing.T, reference string,
 		Repository: "components",
 		Tag:        reference,
 	}
-	return publishRemoteComponentToReference(ctx, t, ref, resourcePaths...)
+	return publishComponentToRegistry(ctx, t, ref, resourcePaths...)
 }
 
-func publishRemoteComponentToReference(ctx context.Context, t *testing.T, ref ref.Reference, resourcePaths ...string) ref.Reference {
+func publishComponentToRegistry(ctx context.Context, t *testing.T, ref ref.Reference, resourcePaths ...string) ref.Reference {
 	t.Helper()
 
 	component := v1beta1.ComponentConfig{
@@ -411,14 +411,14 @@ func TestRemoteImportResolutionPinsReferencesForOneInvocation(t *testing.T) {
 		Repository: "components",
 		Tag:        "mutable",
 	}
-	publishRemoteComponentToReference(ctx, t, ref, "resources/0/first.txt")
+	publishComponentToRegistry(ctx, t, ref, "resources/0/first.txt")
 	imports := v1beta1.ComponentImport{Remote: []v1beta1.ComponentImportRemote{{URL: "oci://" + ref.String()}}}
 	cache := remoteReferenceCache{}
 
 	first, err := selectImportVariant(ctx, imports, t.TempDir(), "amd64", "", nil, zoci.RemoteClientOptionsV2{RemoteOptions: types.RemoteOptions{PlainHTTP: true}}, cache)
 	require.NoError(t, err)
 
-	publishRemoteComponentToReference(ctx, t, ref, "resources/0/second.txt")
+	publishComponentToRegistry(ctx, t, ref, "resources/0/second.txt")
 	second, err := selectImportVariant(ctx, imports, t.TempDir(), "amd64", "", nil, zoci.RemoteClientOptionsV2{RemoteOptions: types.RemoteOptions{PlainHTTP: true}}, cache)
 	require.NoError(t, err)
 	for _, imported := range []loadedComponentConfig{first, second} {

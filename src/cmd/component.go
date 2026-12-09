@@ -91,7 +91,7 @@ func (o *componentPublishOptions) run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	_, err = component.PublishTo(cmd.Context(), args[0], destination, component.PublishOptions{
+	_, err = component.PublishToRegistry(cmd.Context(), args[0], destination, component.PublishOptions{
 		CachePath:           cachePath,
 		OCIConcurrency:      o.ociConcurrency,
 		Retries:             o.retries,

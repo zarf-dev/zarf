@@ -27,7 +27,7 @@ import (
 
 const defaultPublishRetries = 1
 
-// PublishFromOCIOptions declares the parameters to publish a package.
+// PublishFromOCIOptions configures copying a package between OCI repositories.
 type PublishFromOCIOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
@@ -43,11 +43,11 @@ type PublishFromOCIOptions struct {
 	DestinationRegistryTLS *pki.GeneratedPKI
 }
 
-// PublishFromReference copies a package between OCI repositories. It publishes
+// CopyPackageToRegistry copies a package between OCI repositories. It publishes
 // under the destination selector when present, then falls back to the source tag
 // or digest. A digest selector preserves the complete source graph and must match
 // its root digest.
-func PublishFromReference(ctx context.Context, src ref.Reference, dst ref.Reference, opts PublishFromOCIOptions) (err error) {
+func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Reference, opts PublishFromOCIOptions) (err error) {
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -125,10 +125,10 @@ type PublishPackageOptions struct {
 	Tag string
 }
 
-// PublishPackageToReference takes a package layout and pushes the package to the given registry.
+// PublishPackageToRegistry publishes a package layout as an OCI artifact.
 // dst identifies a registry or namespace. The returned artifact reference is
 // derived from the package metadata and any tag override in opts.
-func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLayout, dst ref.Namespace, opts PublishPackageOptions) (ref.Reference, error) {
+func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayout, dst ref.Namespace, opts PublishPackageOptions) (ref.Reference, error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
@@ -160,7 +160,7 @@ func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLay
 		return ref.Reference{}, err
 	}
 
-	if err := pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
+	if err := pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.RegistryTLS,
 	}); err != nil {
@@ -194,11 +194,11 @@ type PublishSkeletonOptions struct {
 	Tag string
 }
 
-// PublishSkeletonTo publishes a v1alpha1 skeleton to a registry or namespace
+// PublishSkeletonToRegistry publishes a v1alpha1 skeleton to a registry or namespace
 // and returns the reference built from the package metadata and any tag override.
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
-func PublishSkeletonTo(ctx context.Context, path string, destination ref.Namespace, opts PublishSkeletonOptions) (_ ref.Reference, err error) {
+func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref.Namespace, opts PublishSkeletonOptions) (_ ref.Reference, err error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
@@ -266,7 +266,7 @@ func PublishSkeletonTo(ctx context.Context, path string, destination ref.Namespa
 	if err != nil {
 		return ref.Reference{}, err
 	}
-	err = pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
+	err = pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
 	})
@@ -276,8 +276,7 @@ func PublishSkeletonTo(ctx context.Context, path string, destination ref.Namespa
 	return pkgRef, nil
 }
 
-// pushToRemote pushes a package to the given reference
-func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref ref.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptionsV2) error {
+func pushPackageToRegistry(ctx context.Context, layout *layout.PackageLayout, ref ref.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptionsV2) error {
 	arch := layout.Definition().Metadata.Architecture
 	// Set platform
 	platform := ociv2.PlatformForArch(arch)
