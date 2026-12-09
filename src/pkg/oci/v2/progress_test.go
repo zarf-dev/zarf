@@ -4,15 +4,42 @@
 package ociv2_test
 
 import (
+	"bytes"
+	"log/slog"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
 
+	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content/memory"
 	"github.com/stretchr/testify/require"
 	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 )
+
+func TestWithCopyProgressRejectsNegativeTotal(t *testing.T) {
+	t.Parallel()
+
+	started := false
+	err := ociv2.WithCopyProgress(t.Context(), memory.New(), -1, nil, func(oras.Target) error {
+		started = true
+		return nil
+	})
+	require.ErrorContains(t, err, "total bytes cannot be negative")
+	require.False(t, started)
+}
+
+func TestDefaultReportSkipsZeroTotal(t *testing.T) {
+	t.Parallel()
+
+	var output bytes.Buffer
+	report := ociv2.DefaultReport(slog.New(slog.NewTextHandler(&output, nil)), "copy progress", "test")
+	report(0, 0)
+	require.Empty(t, output.String())
+
+	report(1, 2)
+	require.Contains(t, output.String(), "complete=50.0%")
+}
 
 func TestStartReportingWithNilReporter(t *testing.T) {
 	t.Parallel()
