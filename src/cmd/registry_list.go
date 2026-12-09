@@ -21,7 +21,7 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/dns"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 )
@@ -135,7 +135,7 @@ func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureS
 		conn.ref = strings.Replace(repoRef, givenAddress, tunnelAddress, 1)
 	}
 
-	ref, err := ociref.Parse(conn.ref)
+	ref, err := ref.Parse(conn.ref)
 	if err != nil {
 		return registryConnection{}, fmt.Errorf("parsing repo %q: %w", conn.ref, err)
 	}
@@ -164,7 +164,7 @@ func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureS
 }
 
 func listRegistryTags(ctx context.Context, out io.Writer, conn registryConnection, plainHTTP, insecureSkipTLSVerify, fullRef, omitDigestTags bool) error {
-	ref, err := ociref.Parse(conn.ref)
+	ref, err := ref.Parse(conn.ref)
 	if err != nil {
 		return fmt.Errorf("parsing repo %q: %w", conn.ref, err)
 	}

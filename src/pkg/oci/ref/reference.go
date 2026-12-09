@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-// Package ociref parses and validates references to OCI registries and artifacts.
-package ociref
+// Package ref parses and validates references to OCI registries and artifacts.
+package ref
 
 import (
 	_ "crypto/sha256" // Register SHA-256 with go-digest.

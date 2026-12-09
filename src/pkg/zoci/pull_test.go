@@ -28,7 +28,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -41,7 +41,7 @@ import (
 
 func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 	ctx := testutil.TestContext(t)
-	ref := ociref.Reference{Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t), Repository: "package"}
+	ref := ref.Reference{Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t), Repository: "package"}
 	repo := testutil.NewRepo(t, ref.String())
 	contents := []byte("identical attachment contents")
 	firstName := "attachments/first.txt"
@@ -135,9 +135,9 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 	})
 }
 
-func createRegistry(ctx context.Context, t *testing.T) ociref.Namespace {
+func createRegistry(ctx context.Context, t *testing.T) ref.Namespace {
 	t.Helper()
-	return ociref.Namespace{
+	return ref.Namespace{
 		Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Path:     "my-namespace",
 	}
@@ -257,7 +257,7 @@ func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream str
 	require.NoError(t, err)
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
-	dstRef := ociref.Namespace{Registry: upstream, Path: "zarf-packages"}
+	dstRef := ref.Namespace{Registry: upstream, Path: "zarf-packages"}
 	packageRef, err := packager.PublishPackageToReference(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,

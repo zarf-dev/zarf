@@ -21,7 +21,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/pkg/archive"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
@@ -41,9 +41,9 @@ func localComponentResourceSet(componentPath string) *load.ResourceSet {
 	return load.NewResourceSet(filepath.Dir(componentPath))
 }
 
-func createRegistry(ctx context.Context, t *testing.T) ociref.Namespace {
+func createRegistry(ctx context.Context, t *testing.T) ref.Namespace {
 	t.Helper()
-	return ociref.Namespace{
+	return ref.Namespace{
 		Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Path:     "my-namespace",
 	}
@@ -714,7 +714,7 @@ component:
 		require.Equal(t, "0.0.1-hardened", published.Tag)
 	}
 
-	published, err := ociref.Parse(fmt.Sprintf("%s/architecture-variant:0.0.1-%s", destination, flavor))
+	published, err := ref.Parse(fmt.Sprintf("%s/architecture-variant:0.0.1-%s", destination, flavor))
 	require.NoError(t, err)
 	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
 	require.NoError(t, err)
@@ -905,11 +905,11 @@ component:
 	require.ErrorContains(t, err, `manifest "app" uses kustomize.allowAnyDirectory`)
 }
 
-func getPublishedComponent(ctx context.Context, t *testing.T, published ociref.Reference) (v1beta1.ComponentConfig, ocispec.Manifest) {
+func getPublishedComponent(ctx context.Context, t *testing.T, published ref.Reference) (v1beta1.ComponentConfig, ocispec.Manifest) {
 	return getPublishedComponentForArchitecture(ctx, t, published, "")
 }
 
-func getPublishedComponentForArchitecture(ctx context.Context, t *testing.T, published ociref.Reference, architecture string) (v1beta1.ComponentConfig, ocispec.Manifest) {
+func getPublishedComponentForArchitecture(ctx context.Context, t *testing.T, published ref.Reference, architecture string) (v1beta1.ComponentConfig, ocispec.Manifest) {
 	t.Helper()
 
 	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)

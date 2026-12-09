@@ -11,7 +11,7 @@ import (
 
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 )
 
 // NormalizeOCISource adds the OCI scheme to valid registry references.
@@ -23,7 +23,7 @@ func NormalizeOCISource(source string) string {
 		return source
 	}
 
-	if _, err := ociref.Parse(source); err == nil {
+	if _, err := ref.Parse(source); err == nil {
 		return helpers.OCIURLPrefix + source
 	}
 	return source
@@ -37,13 +37,13 @@ type ReferenceFromMetadataOptions struct {
 
 // PackageReferenceWithOptions builds an artifact reference from a registry or
 // namespace and package metadata, with an optional tag override.
-func PackageReferenceWithOptions(destination ociref.Namespace, pkg api.Package, opts ReferenceFromMetadataOptions) (ociref.Reference, error) {
+func PackageReferenceWithOptions(destination ref.Namespace, pkg api.Package, opts ReferenceFromMetadataOptions) (ref.Reference, error) {
 	// Explicit requirement for version in order to publish
 	if len(pkg.Metadata.Version) == 0 {
-		return ociref.Reference{}, errors.New("version is required for publishing")
+		return ref.Reference{}, errors.New("version is required for publishing")
 	}
 	if err := destination.Validate(); err != nil {
-		return ociref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
+		return ref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
 
 	// Use the explicit tag if provided
@@ -59,9 +59,9 @@ func PackageReferenceWithOptions(destination ociref.Namespace, pkg api.Package, 
 
 	raw := fmt.Sprintf("%s/%s:%s", destination.String(), pkg.Metadata.Name, tag)
 
-	ref, err := ociref.Parse(raw)
+	reference, err := ref.Parse(raw)
 	if err != nil {
-		return ociref.Reference{}, fmt.Errorf("failed to parse %s: %w", raw, err)
+		return ref.Reference{}, fmt.Errorf("failed to parse %s: %w", raw, err)
 	}
-	return ref, nil
+	return reference, nil
 }

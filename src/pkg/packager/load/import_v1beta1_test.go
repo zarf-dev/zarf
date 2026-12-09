@@ -22,7 +22,7 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/packager/requirements"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/lint"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
@@ -55,7 +55,7 @@ func TestRemoteComponentConfigRejectsPlatformVariantMismatch(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
-	ref := ociref.Reference{
+	ref := ref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "components",
 		Tag:        "mismatch",
@@ -92,7 +92,7 @@ func TestRemoteComponentConfigRejectsOnCreateActions(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
-	ref := ociref.Reference{
+	ref := ref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "components",
 		Tag:        "on-create",
@@ -139,10 +139,10 @@ func loadV1Beta1Package(t *testing.T, dir string) v1beta1.Package {
 	return pkg
 }
 
-func publishRemoteComponent(ctx context.Context, t *testing.T, reference string, resourcePaths ...string) ociref.Reference {
+func publishRemoteComponent(ctx context.Context, t *testing.T, reference string, resourcePaths ...string) ref.Reference {
 	t.Helper()
 
-	ref := ociref.Reference{
+	ref := ref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "components",
 		Tag:        reference,
@@ -150,7 +150,7 @@ func publishRemoteComponent(ctx context.Context, t *testing.T, reference string,
 	return publishRemoteComponentToReference(ctx, t, ref, resourcePaths...)
 }
 
-func publishRemoteComponentToReference(ctx context.Context, t *testing.T, ref ociref.Reference, resourcePaths ...string) ociref.Reference {
+func publishRemoteComponentToReference(ctx context.Context, t *testing.T, ref ref.Reference, resourcePaths ...string) ref.Reference {
 	t.Helper()
 
 	component := v1beta1.ComponentConfig{
@@ -164,7 +164,7 @@ func publishRemoteComponentToReference(ctx context.Context, t *testing.T, ref oc
 	return publishRemoteComponentConfig(ctx, t, ref, component, resourcePaths...)
 }
 
-func publishRemoteComponentConfig(ctx context.Context, t *testing.T, ref ociref.Reference, component v1beta1.ComponentConfig, resourcePaths ...string) ociref.Reference {
+func publishRemoteComponentConfig(ctx context.Context, t *testing.T, ref ref.Reference, component v1beta1.ComponentConfig, resourcePaths ...string) ref.Reference {
 	t.Helper()
 
 	store := memory.New()
@@ -205,7 +205,7 @@ func TestPackageDefinitionEnforcesRemoteComponentVersionRequirements(t *testing.
 	config.CLIVersion = "v0.88.0"
 
 	ctx := testutil.TestContext(t)
-	ref := ociref.Reference{
+	ref := ref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "components",
 		Tag:        "requires-newer-cli",
@@ -304,7 +304,7 @@ func TestRemoteImportRejectsUnbundledLocalResources(t *testing.T) {
 				Metadata:   v1beta1.ComponentMetadata{Name: "untrusted"},
 			}
 			tt.set(&component, secret)
-			ref := ociref.Reference{
+			ref := ref.Reference{
 				Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 				Repository: "components",
 				Tag:        "untrusted",
@@ -334,7 +334,7 @@ components:
 func TestRemoteImportRejectsAllowAnyDirectory(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.TestContext(t)
-	ref := ociref.Reference{
+	ref := ref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "components",
 		Tag:        "unrestricted-kustomize",
@@ -406,7 +406,7 @@ func TestRemoteImportResolutionPinsReferencesForOneInvocation(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
-	ref := ociref.Reference{
+	ref := ref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "components",
 		Tag:        "mutable",
@@ -430,7 +430,7 @@ func TestRemoteImportResolutionPinsReferencesForOneInvocation(t *testing.T) {
 	}
 }
 
-func resolveRemoteImport(ctx context.Context, t *testing.T, ref ociref.Reference) v1beta1ImportResolution {
+func resolveRemoteImport(ctx context.Context, t *testing.T, ref ref.Reference) v1beta1ImportResolution {
 	t.Helper()
 
 	dir := t.TempDir()

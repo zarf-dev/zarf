@@ -13,7 +13,7 @@ import (
 	_ "github.com/distribution/distribution/v3/registry/storage/driver/inmemory" // used for docker test registry
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/test/testutil"
@@ -22,11 +22,11 @@ import (
 type PublishDeploySuiteTestSuite struct {
 	suite.Suite
 	*require.Assertions
-	Reference   ociref.Reference
+	Reference   ref.Reference
 	PackagesDir string
 }
 
-var badDeployRef = ociref.Reference{
+var badDeployRef = ref.Reference{
 	Registry:   "localhost:5000",
 	Repository: "zarf-test",
 	Tag:        "bad-tag",
@@ -112,7 +112,7 @@ func TestPublishPackageMTLS(t *testing.T) {
 			"--destination-tls-key", sourceKey)
 		require.NoError(t, err, stdout, stderr)
 	}
-	ref, err := ociref.Parse(sourceNamespace + packageRef)
+	ref, err := ref.Parse(sourceNamespace + packageRef)
 	require.NoError(t, err)
 	remote, err := ociv2.NewOrasRemote(ctx, ref, ociv2.PlatformForArch("amd64"), ociv2.WithRegistryTLS(&sourceTLS))
 	require.NoError(t, err)

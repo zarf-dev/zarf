@@ -19,7 +19,7 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The deprecated SDK signatures expose the original OCI types.
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -61,7 +61,7 @@ type Remote struct {
 // NewRemote returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
 //
-// Deprecated: Use [NewRemoteV2] with an ociref.Reference.
+// Deprecated: Use [NewRemoteV2] with a [ref.Reference].
 func NewRemote(ctx context.Context, url string, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
 	modifiers := []oci.Modifier{
 		oci.WithLogger(logger.From(ctx)),
@@ -344,7 +344,7 @@ func ReferenceFromMetadata(registryLocation string, pkg api.Package) (registry.R
 //
 // Deprecated: Use [PackageReferenceWithOptions].
 func ReferenceFromMetadataWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (registry.Reference, error) {
-	destination, err := ociref.ParseNamespace(registryLocation)
+	destination, err := ref.ParseNamespace(registryLocation)
 	if err != nil {
 		return registry.Reference{}, ocicompat.WithLegacyErrors(fmt.Errorf("invalid publishing destination: %w", err))
 	}
