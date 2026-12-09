@@ -113,7 +113,7 @@ func isReferrersFilterApplied(applied, requested string) bool {
 	}
 	filters := strings.SplitSeq(applied, ",")
 	for f := range filters {
-		if f == requested {
+		if strings.TrimSpace(f) == requested {
 			return true
 		}
 	}

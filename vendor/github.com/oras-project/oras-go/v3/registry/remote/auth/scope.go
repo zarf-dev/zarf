@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/oras-project/oras-go/v3/errdef"
+	"github.com/oras-project/oras-go/v3/registry/remote/internal/urlutil"
 	"github.com/oras-project/oras-go/v3/registry/remote/properties"
 )
 
@@ -311,8 +312,10 @@ func scopeHintApplies(hintPath, reqPath string) bool {
 // canonicalResource normalizes resource so that a resource registered by a
 // caller compares equal to one derived from a request by requestResource.
 // Without it every lookup would miss and the hints would silently stop working.
+// A registered resource has no scheme, so either default port is stripped: a
+// hint for "reg:443" does not apply to a plain-HTTP request to reg:443.
 func canonicalResource(resource properties.Resource) properties.Resource {
-	resource.Registry = canonicalRegistry(resource.Registry)
+	resource.Registry = canonicalRegistry(urlutil.StripDefaultPorts(resource.Registry))
 	return resource
 }
 
