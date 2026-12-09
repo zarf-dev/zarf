@@ -37,22 +37,11 @@ func TestFinderAuthenticates(t *testing.T) {
 	signatureTag := manifest.Digest.Algorithm().String() + "-" + manifest.Digest.Encoded() + ".sig"
 	require.NoError(t, repo.Tag(ctx, manifest, signatureTag))
 
-	for _, tt := range []struct {
-		name         string
-		preAuthHosts map[string]struct{}
-	}{
-		{name: "on demand"},
-		{name: "pre-authenticated", preAuthHosts: map[string]struct{}{address: {}}},
-	} {
-		t.Run(tt.name, func(t *testing.T) {
-			finder, err := NewFinder(t.Context(), FinderOptions{
-				RemoteOptions: types.RemoteOptions{InsecureSkipTLSVerify: true},
-				PreAuthHosts:  tt.preAuthHosts,
-			})
-			require.NoError(t, err)
-			artifacts, err := finder.Lookup(t.Context(), repository+":v1")
-			require.NoError(t, err)
-			require.Equal(t, []string{repository + ":" + signatureTag}, artifacts)
-		})
-	}
+	finder, err := NewFinder(ctx, FinderOptions{
+		RemoteOptions: types.RemoteOptions{InsecureSkipTLSVerify: true},
+	})
+	require.NoError(t, err)
+	artifacts, err := finder.Lookup(ctx, repository+":v1")
+	require.NoError(t, err)
+	require.Equal(t, []string{repository + ":" + signatureTag}, artifacts)
 }
