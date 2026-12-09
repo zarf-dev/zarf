@@ -27,7 +27,7 @@ func TestStartReportingWithNilReporter(t *testing.T) {
 	})
 }
 
-func TestStartReportingWhileActive(t *testing.T) {
+func TestReportingLifecycle(t *testing.T) {
 	t.Parallel()
 
 	synctest.Test(t, func(t *testing.T) {
@@ -35,21 +35,16 @@ func TestStartReportingWhileActive(t *testing.T) {
 		tracker := ociv2.NewTrackedTarget(memory.New(), 1, func(_, _ int64) { reports.Add(1) })
 		tracker.StartReporting(t.Context())
 		tracker.StartReporting(t.Context())
-		defer tracker.StopReporting()
 
 		time.Sleep(5 * time.Second)
 		synctest.Wait()
 		require.Equal(t, int32(1), reports.Load())
-	})
-}
 
-func TestStopReporting(t *testing.T) {
-	t.Parallel()
-
-	tracker := ociv2.NewTrackedTarget(memory.New(), 1, func(_, _ int64) {})
-
-	tracker.StopReporting()
-	require.NotPanics(t, func() {
 		tracker.StopReporting()
+		tracker.StopReporting()
+
+		time.Sleep(5 * time.Second)
+		synctest.Wait()
+		require.Equal(t, int32(1), reports.Load())
 	})
 }

@@ -33,10 +33,13 @@ func TestComponentPublish(t *testing.T) {
 	})
 
 	t.Run("re-sign published component", func(t *testing.T) {
-		stdOut, stdErr, err := e2e.Zarf(t, "component", "sign", componentSource, "--plain-http", "--signing-key", privateKey, "--confirm")
+		secondPrivateKey := filepath.Join("src", "pkg", "packager", "testdata", "publish", "cosign.key")
+		secondPublicKey := filepath.Join("src", "pkg", "packager", "testdata", "publish", "cosign.pub")
+		stdOut, stdErr, err := e2e.Zarf(t, "component", "sign", componentSource, "--plain-http",
+			"--signing-key", secondPrivateKey, "--signing-key-pass", "password", "--confirm")
 		require.NoError(t, err, stdOut, stdErr)
 
-		stdOut, stdErr, err = e2e.Zarf(t, "component", "verify", componentSource, "--plain-http", "--key", publicKey)
+		stdOut, stdErr, err = e2e.Zarf(t, "component", "verify", componentSource, "--plain-http", "--key", secondPublicKey)
 		require.NoError(t, err, stdOut, stdErr)
 		require.Contains(t, stdErr, "component signature verification")
 		require.Contains(t, stdErr, "PASSED")

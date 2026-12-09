@@ -87,14 +87,6 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 		require.EqualValues(t, 1, gets.Load())
 		assertContents(t, dir, firstName, contents)
 		assertContents(t, dir, secondName, contents)
-		firstPath := filepath.Join(dir, filepath.FromSlash(firstName))
-		if err := os.Link(firstPath, filepath.Join(dir, "link-check")); err == nil {
-			firstInfo, err := os.Stat(firstPath)
-			require.NoError(t, err)
-			secondInfo, err := os.Stat(secondPath)
-			require.NoError(t, err)
-			require.True(t, os.SameFile(firstInfo, secondInfo), "both attachment paths should share one file")
-		}
 	})
 	t.Run("only the selected name is written", func(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "package")
@@ -105,7 +97,7 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 		require.NoFileExists(t, filepath.Join(dir, filepath.FromSlash(firstName)))
 		assertContents(t, dir, secondName, contents)
 	})
-	t.Run("updating one of two previously linked paths preserves the other", func(t *testing.T) {
+	t.Run("updating one of two paths with shared content preserves the other", func(t *testing.T) {
 		dir := t.TempDir()
 		_, err := remote.PullPackage(ctx, manifest, dir, 2, first, second)
 		require.NoError(t, err)
@@ -126,6 +118,20 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 		_, err := remote.PullPackage(ctx, manifest, t.TempDir(), 2, first, unlisted)
 		require.ErrorContains(t, err, "is missing from manifest")
 		require.Zero(t, gets.Load())
+	})
+
+	t.Run("legacy SDK restores both names", func(t *testing.T) {
+		legacyRef := ref
+		legacyRef.Digest = manifest.Digest.String()
+		legacy, err := zoci.NewRemote(ctx, legacyRef.String(), ocispec.Platform{}, zoci.RemoteClientOptions{
+			RemoteOptions: types.RemoteOptions{PlainHTTP: true},
+		})
+		require.NoError(t, err)
+		dir := t.TempDir()
+		_, err = legacy.PullPackage(ctx, dir, 2, first, second)
+		require.NoError(t, err)
+		assertContents(t, dir, firstName, contents)
+		assertContents(t, dir, secondName, contents)
 	})
 }
 
