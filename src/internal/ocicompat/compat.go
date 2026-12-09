@@ -10,33 +10,33 @@ import (
 	"strings"
 
 	newerr "github.com/oras-project/oras-go/v3/errdef"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	olderr "oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
 )
 
 // FromLegacy converts an ORAS v2 registry reference.
-func FromLegacy(ref registry.Reference) ociref.Reference {
-	result := ociref.Reference{Registry: ref.Registry, Repository: ref.Repository}
-	if strings.Contains(ref.Reference, ":") {
-		result.Digest = ref.Reference
+func FromLegacy(legacy registry.Reference) ref.Reference {
+	result := ref.Reference{Registry: legacy.Registry, Repository: legacy.Repository}
+	if strings.Contains(legacy.Reference, ":") {
+		result.Digest = legacy.Reference
 	} else {
-		result.Tag = ref.Reference
+		result.Tag = legacy.Reference
 	}
 	return result
 }
 
 // NamespaceFromLegacy converts an ORAS v2 package publishing destination.
 // A registry-only destination ignores the selector, as in registry.Reference.String.
-func NamespaceFromLegacy(ref registry.Reference) (ociref.Namespace, error) {
-	if ref.Repository != "" && ref.Reference != "" {
-		return ociref.Namespace{}, fmt.Errorf("%w: namespace must not include a tag or digest", newerr.ErrInvalidReference)
+func NamespaceFromLegacy(legacy registry.Reference) (ref.Namespace, error) {
+	if legacy.Repository != "" && legacy.Reference != "" {
+		return ref.Namespace{}, fmt.Errorf("%w: namespace must not include a tag or digest", newerr.ErrInvalidReference)
 	}
-	return ociref.Namespace{Registry: ref.Registry, Path: ref.Repository}, nil
+	return ref.Namespace{Registry: legacy.Registry, Path: legacy.Repository}, nil
 }
 
 // ToLegacy converts a Zarf reference to the ORAS v2 reference format.
-func ToLegacy(ref ociref.Reference) registry.Reference {
+func ToLegacy(ref ref.Reference) registry.Reference {
 	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.GetReference()}
 }
 

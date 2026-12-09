@@ -23,7 +23,7 @@ import (
 	ocistore "github.com/oras-project/oras-go/v3/content/oci"
 	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 
 	"github.com/zarf-dev/zarf/src/api/convert"
@@ -118,7 +118,7 @@ func resolveImports(ctx context.Context, pkg v1alpha1.ZarfPackage, packagePath, 
 				return v1alpha1.ZarfPackage{}, nil, err
 			}
 		} else if component.Import.URL != "" {
-			ref, err := ociref.Parse(component.Import.URL)
+			ref, err := ref.Parse(component.Import.URL)
 			if err != nil {
 				return v1alpha1.ZarfPackage{}, nil, fmt.Errorf("failed to parse OCI reference %q: %w", component.Import.URL, err)
 			}
@@ -302,7 +302,7 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 
 	// This fetch caches the extracted skeleton directly.
 	remoteOptions.CachePath = ""
-	ref, err := ociref.Parse(component.Import.URL)
+	ref, err := ref.Parse(component.Import.URL)
 	if err != nil {
 		return "", fmt.Errorf("failed to parse OCI reference %q: %w", component.Import.URL, err)
 	}
