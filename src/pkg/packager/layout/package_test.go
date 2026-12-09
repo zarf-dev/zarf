@@ -5,13 +5,22 @@ package layout
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
+	"math/big"
 	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
+	"time"
 
 	goyaml "github.com/goccy/go-yaml"
 	"github.com/sigstore/cosign/v3/pkg/cosign"
@@ -1876,6 +1885,40 @@ func TestLoadFromDir_VerificationStrategies(t *testing.T) {
 		require.Nil(t, pkgLayout)
 	})
 
+	// A signing-method mismatch with provided material must fail, otherwise a forged bundle of
+	// the other method skips signature checks under the default VerifyIfPossible strategy.
+	t.Run("VerifyIfPossible with key-signed package and keyless identity fails", func(t *testing.T) {
+		pkgDir, _ := setupTestPackage(t, true)
+
+		verifyOpts := signing.DefaultVerifyBlobOptions()
+		verifyOpts.CertVerify.CertIdentity = "signer@example.com"
+		verifyOpts.CertVerify.CertOidcIssuer = "https://accounts.google.com"
+		opts := PackageLayoutOptions{
+			VerificationStrategy: VerifyIfPossible,
+			VerifyBlobOptions:    &verifyOpts,
+		}
+
+		pkgLayout, err := LoadFromDir(ctx, pkgDir, opts)
+		require.ErrorContains(t, err, "package was signed with a key but a keyless certificate identity was provided")
+		require.NotErrorIs(t, err, ErrNoVerificationMaterial)
+		require.Nil(t, pkgLayout)
+	})
+
+	t.Run("VerifyIfPossible with forged keyless bundle and key fails", func(t *testing.T) {
+		pkgDir, pubKeyPath := setupTestPackage(t, true)
+		writeForgedKeylessBundle(t, filepath.Join(pkgDir, Bundle))
+
+		opts := PackageLayoutOptions{
+			VerificationStrategy: VerifyIfPossible,
+			VerifyBlobOptions:    verifyOptsFromKey(pubKeyPath),
+		}
+
+		pkgLayout, err := LoadFromDir(ctx, pkgDir, opts)
+		require.ErrorContains(t, err, "package was signed with keyless method but a public key was provided")
+		require.NotErrorIs(t, err, ErrNoVerificationMaterial)
+		require.Nil(t, pkgLayout)
+	})
+
 	t.Run("VerifyAlways with signed package and valid key succeeds", func(t *testing.T) {
 		pkgDir, pubKeyPath := setupTestPackage(t, true)
 
@@ -1942,6 +1985,33 @@ func TestLoadFromDir_VerificationStrategies(t *testing.T) {
 		require.NoError(t, err)
 		require.NotNil(t, pkgLayout)
 	})
+}
+
+// writeForgedKeylessBundle overwrites path with a certificate-based Sigstore bundle whose
+// self-signed certificate and signature bytes do not verify anything.
+func writeForgedKeylessBundle(t *testing.T, path string) {
+	t.Helper()
+	priv, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:   big.NewInt(1),
+		Subject:        pkix.Name{CommonName: "forged"},
+		EmailAddresses: []string{"signer@example.com"},
+		NotBefore:      time.Now(),
+		NotAfter:       time.Now().Add(time.Hour),
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &priv.PublicKey, priv)
+	require.NoError(t, err)
+	b, err := json.Marshal(map[string]any{
+		"mediaType":            "application/vnd.dev.sigstore.bundle+json;version=0.1",
+		"verificationMaterial": map[string]any{"certificate": map[string]any{"rawBytes": base64.StdEncoding.EncodeToString(der)}},
+		"messageSignature": map[string]any{
+			"messageDigest": map[string]any{"algorithm": "SHA2_256", "digest": base64.StdEncoding.EncodeToString(make([]byte, 32))},
+			"signature":     base64.StdEncoding.EncodeToString([]byte("forged")),
+		},
+	})
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(path, b, 0o600))
 }
 
 func TestLoadFromTar_VerificationStrategies(t *testing.T) {

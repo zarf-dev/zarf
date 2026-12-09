@@ -76,6 +76,22 @@ func TestPackageSigning(t *testing.T) {
 		require.Contains(t, stdErr, "package was signed with a key; provide --key to verify")
 	})
 
+	t.Run("Loading a key-signed package with keyless identity fails by default", func(t *testing.T) {
+		tmpdir := t.TempDir()
+		testCreate := filepath.Join("src", "test", "packages", "12-package-signing")
+		testPath := filepath.Join(tmpdir, fmt.Sprintf("zarf-package-basic-signing-%s.tar.zst", e2e.Arch))
+
+		stdOut, stdErr, err := e2e.Zarf(t, "package", "create", testCreate, "-o", tmpdir, "--signing-key", filepath.Join("src", "test", "packages", "zarf-test.prv-key"))
+		require.NoError(t, err, stdOut, stdErr)
+
+		// Material for the wrong signing method must not be treated as "no material" under if-possible.
+		_, stdErr, err = e2e.Zarf(t, "package", "inspect", "definition", testPath,
+			"--certificate-identity", "signer@example.com", "--certificate-oidc-issuer", "https://accounts.google.com")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "package was signed with a key but a keyless certificate identity was provided")
+		require.NotContains(t, stdErr, "package signature not verified; continuing")
+	})
+
 	t.Run("Verify with key but unsigned package fails", func(t *testing.T) {
 		tmpdir := t.TempDir()
 		testCreate := filepath.Join("src", "test", "packages", "12-package-signing")
@@ -136,6 +152,10 @@ func TestPackageSigning(t *testing.T) {
 		stdErr, err = resign(t, signedPath, "--overwrite", "--key", wrongKey)
 		require.Error(t, err)
 		require.Contains(t, stdErr, "existing package signature verification failed")
+
+		stdErr, err = resign(t, signedPath, "--overwrite", "--certificate-identity", "signer@example.com", "--certificate-oidc-issuer", "https://accounts.google.com")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "package was signed with a key but a keyless certificate identity was provided")
 
 		stdErr, err = resign(t, signedPath, "--overwrite", "--key", wrongKey, "--verify=never")
 		require.NoError(t, err, stdErr)
