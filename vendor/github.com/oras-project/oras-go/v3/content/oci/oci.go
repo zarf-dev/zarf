@@ -28,6 +28,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"sync"
 	"time"
 
@@ -374,6 +375,9 @@ func (s *Store) Tag(ctx context.Context, desc ocispec.Descriptor, reference stri
 	if err := validateReference(reference); err != nil {
 		return err
 	}
+	if isMismatchedDigest(reference, desc) {
+		return fmt.Errorf("%w: reference %q is a digest that does not match %s", errdef.ErrInvalidReference, reference, desc.Digest)
+	}
 
 	exists, err := s.storage.Exists(ctx, desc)
 	if err != nil {
@@ -419,21 +423,7 @@ func (s *Store) Resolve(ctx context.Context, reference string) (ocispec.Descript
 		return ocispec.Descriptor{}, errdef.ErrMissingReference
 	}
 
-	// attempt resolving manifest
-	desc, err := s.tagResolver.Resolve(ctx, reference)
-	if err != nil {
-		if errors.Is(err, errdef.ErrNotFound) {
-			// attempt resolving blob
-			return resolveBlob(os.DirFS(s.root), reference)
-		}
-		return ocispec.Descriptor{}, err
-	}
-
-	if reference == desc.Digest.String() {
-		return descriptor.Plain(desc), nil
-	}
-
-	return desc, nil
+	return resolveReference(ctx, s.tagResolver, os.DirFS(s.root), reference)
 }
 
 // Untag disassociates a reference string from its descriptor.
@@ -1033,12 +1023,19 @@ func isContextDone(ctx context.Context) error {
 	}
 }
 
+// refNameRegexp is the org.opencontainers.image.ref.name character set from
+// image-spec v1.1.1: alphanum A-Za-z0-9 and separators -._:@/+.
+// It does not enforce the full ref.name grammar, so registry-valid tags such as
+// "_foo" and "foo-" remain accepted.
+var refNameRegexp = regexp.MustCompile(`^[A-Za-z0-9._:@/+-]+$`)
+
 // validateReference validates ref.
 func validateReference(ref string) error {
 	if ref == "" {
 		return errdef.ErrMissingReference
 	}
-
-	// TODO: may enforce more strict validation if needed.
+	if !refNameRegexp.MatchString(ref) {
+		return fmt.Errorf("%w: %q", errdef.ErrInvalidReference, ref)
+	}
 	return nil
 }

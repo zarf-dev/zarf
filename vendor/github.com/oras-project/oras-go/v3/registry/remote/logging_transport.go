@@ -22,6 +22,8 @@ import (
 	"log/slog"
 	"mime"
 	"net/http"
+	"net/url"
+	"slices"
 	"strings"
 	"sync/atomic"
 )
@@ -32,6 +34,14 @@ var sensitiveHeaders = []string{
 	"Cookie",
 	"Proxy-Authorization",
 	"Set-Cookie",
+}
+
+// urlHeaders is the set of headers whose values are URLs and must have their
+// query strings, fragments, and userinfo passwords stripped from logs.
+var urlHeaders = []string{
+	"Content-Location",
+	"Location",
+	"Referer",
 }
 
 // loggingPayloadSizeLimit is the maximum number of response body bytes printed.
@@ -55,6 +65,12 @@ var requestCounter atomic.Uint64
 //	    },
 //	}
 type LoggingTransport struct {
+	// SensitiveHeaders lists additional header names whose values are scrubbed
+	// from the log, in addition to Authorization, Cookie, Proxy-Authorization
+	// and Set-Cookie. Names are matched case-insensitively. It must not be
+	// modified after the transport is first used.
+	SensitiveHeaders []string
+
 	inner  http.RoundTripper
 	logger *slog.Logger
 }
@@ -79,16 +95,11 @@ func (t *LoggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	}
 
 	id := requestCounter.Add(1) - 1
-	loggedURL := *req.URL
-	loggedURL.RawQuery = ""
-	loggedURL.ForceQuery = false
-	loggedURL.Fragment = ""
-	loggedURL.RawFragment = ""
 
 	t.logger.Debug(req.Method,
 		"id", id,
-		"url", loggedURL.Redacted(),
-		"header", formatHeaders(req.Header),
+		"url", redactURL(req.URL),
+		"header", formatHeaders(req.Header, t.SensitiveHeaders),
 	)
 
 	resp, err := t.inner.RoundTrip(req)
@@ -103,39 +114,89 @@ func (t *LoggingTransport) RoundTrip(req *http.Request) (*http.Response, error) 
 	t.logger.Debug("Response",
 		"id", id,
 		"status", resp.Status,
-		"header", formatHeaders(resp.Header),
+		"header", formatHeaders(resp.Header, t.SensitiveHeaders),
 		"body", formatResponseBody(resp),
 	)
 	return resp, nil
 }
 
+// redactURL returns u as a string with any query string, fragment, and
+// userinfo password removed.
+func redactURL(u *url.URL) string {
+	if u == nil {
+		return ""
+	}
+	redacted := *u
+	redacted.RawQuery = ""
+	redacted.ForceQuery = false
+	redacted.Fragment = ""
+	redacted.RawFragment = ""
+	return redacted.Redacted()
+}
+
+// redactURLString parses raw as a URL and returns its redacted form, or
+// "*****" if raw cannot be parsed as a URL.
+func redactURLString(raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return "*****"
+	}
+	return redactURL(u)
+}
+
 // formatHeaders returns a human-readable representation of the headers with
-// sensitive values replaced by "*****".
-func formatHeaders(header http.Header) string {
+// the values of sensitiveHeaders and of extra replaced by "*****", and URL
+// values in urlHeaders redacted via redactURLString.
+func formatHeaders(header http.Header, extra []string) string {
 	if len(header) == 0 {
 		return "   Empty header"
 	}
 	var parts []string
 	for k, v := range header {
-		val := strings.Join(v, ", ")
-		for _, sensitive := range sensitiveHeaders {
-			if strings.EqualFold(k, sensitive) {
-				val = "*****"
-				break
+		var val string
+		switch {
+		case isSensitiveHeader(k, extra):
+			val = "*****"
+		case isURLHeader(k):
+			redacted := make([]string, len(v))
+			for i, raw := range v {
+				redacted[i] = redactURLString(raw)
 			}
+			val = strings.Join(redacted, ", ")
+		default:
+			val = strings.Join(v, ", ")
 		}
 		parts = append(parts, fmt.Sprintf("   %q: %q", k, val))
 	}
 	return strings.Join(parts, "\n")
 }
 
+// isSensitiveHeader reports whether the value of the named header must be
+// scrubbed, either because it is in sensitiveHeaders or in extra.
+func isSensitiveHeader(name string, extra []string) bool {
+	matches := func(h string) bool { return strings.EqualFold(name, h) }
+	return slices.ContainsFunc(sensitiveHeaders, matches) || slices.ContainsFunc(extra, matches)
+}
+
+// isURLHeader reports whether the named header carries a URL whose query
+// string, fragment, and userinfo password should be redacted.
+func isURLHeader(name string) bool {
+	return slices.ContainsFunc(urlHeaders, func(h string) bool {
+		return strings.EqualFold(name, h)
+	})
+}
+
 // formatResponseBody reads up to loggingPayloadSizeLimit bytes from the
 // response body and returns them as a string, then restores resp.Body so
-// subsequent reads by the caller see the full body. Non-printable content
-// types and bodies containing potential credentials are not printed.
+// subsequent reads by the caller see the full body. Redirect (3xx) responses,
+// non-printable content types, and bodies containing potential credentials are
+// not printed.
 func formatResponseBody(resp *http.Response) string {
 	if resp.Body == nil || resp.Body == http.NoBody {
 		return "   No response body"
+	}
+	if resp.StatusCode >= http.StatusMultipleChoices && resp.StatusCode < http.StatusBadRequest {
+		return "   Response body not printed for redirect"
 	}
 
 	contentType := resp.Header.Get("Content-Type")

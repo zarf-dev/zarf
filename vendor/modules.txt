@@ -2600,7 +2600,7 @@ github.com/opencontainers/runtime-spec/specs-go/features
 ## explicit; go 1.22
 github.com/openvex/go-vex/pkg/csaf
 github.com/openvex/go-vex/pkg/vex
-# github.com/oras-project/oras-go/v3 v3.0.0
+# github.com/oras-project/oras-go/v3 v3.1.0
 ## explicit; go 1.26.0
 github.com/oras-project/oras-go/v3
 github.com/oras-project/oras-go/v3/content
@@ -2633,6 +2633,7 @@ github.com/oras-project/oras-go/v3/registry/remote/credentials/internal/executer
 github.com/oras-project/oras-go/v3/registry/remote/credentials/trace
 github.com/oras-project/oras-go/v3/registry/remote/errcode
 github.com/oras-project/oras-go/v3/registry/remote/internal/configfile
+github.com/oras-project/oras-go/v3/registry/remote/internal/configpaths
 github.com/oras-project/oras-go/v3/registry/remote/internal/errutil
 github.com/oras-project/oras-go/v3/registry/remote/internal/ioutil
 github.com/oras-project/oras-go/v3/registry/remote/internal/urlutil

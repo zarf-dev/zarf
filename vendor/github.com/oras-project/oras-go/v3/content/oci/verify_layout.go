@@ -23,6 +23,7 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3/errdef"
 )
 
 // LayoutFinding is a problem with the structure of an OCI image layout, as
@@ -58,6 +59,8 @@ func verifyLayout(ctx context.Context, fsys fs.FS, acc *verifyAccumulator) (*oci
 	if err != nil {
 		acc.addLayout(LayoutFinding{Path: ocispec.ImageIndexFile, Reason: err})
 		index = nil
+	} else {
+		verifyIndexReferenceNames(index, acc)
 	}
 	if err := isContextDone(ctx); err != nil {
 		return nil, err
@@ -99,4 +102,19 @@ func leftoverFinding(p string, entry fs.DirEntry) LayoutFinding {
 		finding.ModTime = fi.ModTime()
 	}
 	return finding
+}
+
+// verifyIndexReferenceNames records a finding for each manifest in index whose
+// reference name is a digest other than its own. Stores ignore such a name, so
+// it cannot shadow the content that digest identifies, but its presence means
+// index.json was not written by a conforming store.
+func verifyIndexReferenceNames(index *ocispec.Index, acc *verifyAccumulator) {
+	for _, desc := range index.Manifests {
+		if ref := desc.Annotations[ocispec.AnnotationRefName]; isMismatchedDigest(ref, desc) {
+			acc.addLayout(LayoutFinding{
+				Path:   ocispec.ImageIndexFile,
+				Reason: fmt.Errorf("%w: reference name %q of manifest %s is a different digest", errdef.ErrInvalidReference, ref, desc.Digest),
+			})
+		}
+	}
 }

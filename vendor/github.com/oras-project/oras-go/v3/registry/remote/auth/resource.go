@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"strings"
 
+	"github.com/oras-project/oras-go/v3/registry/remote/internal/urlutil"
 	"github.com/oras-project/oras-go/v3/registry/remote/properties"
 )
 
@@ -47,6 +48,9 @@ func requestResource(req *http.Request) properties.Resource {
 	host := req.Host
 	if host == "" && req.URL != nil {
 		host = req.URL.Host
+	}
+	if req.URL != nil {
+		host = urlutil.StripDefaultPort(host, req.URL.Scheme)
 	}
 	// Store the canonical name; Resource.Host() maps it back for dialing.
 	resource := properties.Resource{Registry: canonicalRegistry(host)}

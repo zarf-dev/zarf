@@ -73,8 +73,9 @@ type VerifyReport struct {
 	// manifest references would look unreferenced.
 	Unverifiable []VerifyEntry
 	// Layout lists problems with the structure of the layout outside of
-	// blobs/: a missing or invalid oci-layout or index.json, and the
-	// leftovers of interrupted writes (files in ingest/ and temporary
+	// blobs/: a missing or invalid oci-layout or index.json, a manifest in
+	// index.json whose reference name is a digest other than its own (stores
+	// ignore that name), and the leftovers of interrupted writes (files in ingest/ and temporary
 	// index.json or oci-layout files in the layout root). Nothing is deleted,
 	// so no leftover expiry applies; each leftover carries its modification
 	// time instead.

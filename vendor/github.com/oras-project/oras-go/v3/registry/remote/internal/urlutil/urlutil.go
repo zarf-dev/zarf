@@ -71,3 +71,35 @@ func SameHostname(a, b *url.URL) bool {
 	}
 	return strings.EqualFold(a.Hostname(), b.Hostname())
 }
+
+// StripDefaultPort removes the default port for scheme (443 for https, 80 for
+// http) from host, if present. A non-default port is never removed, a host
+// without a port or with an unknown scheme is returned unchanged, and IPv6
+// literals keep their brackets.
+func StripDefaultPort(host, scheme string) string {
+	var defaultPort string
+	switch strings.ToLower(scheme) {
+	case "https":
+		defaultPort = "443"
+	case "http":
+		defaultPort = "80"
+	default:
+		return host
+	}
+	hostname, port, err := net.SplitHostPort(host)
+	if err != nil || port != defaultPort {
+		return host
+	}
+	if strings.Contains(hostname, ":") {
+		hostname = "[" + hostname + "]"
+	}
+	return hostname
+}
+
+// StripDefaultPorts removes either default port (443 or 80) from host. It is
+// for hosts that carry no scheme, such as a configured registry name, so that
+// "example.com:443" and "example.com" compare equal to a request host from
+// which StripDefaultPort already removed the port.
+func StripDefaultPorts(host string) string {
+	return StripDefaultPort(StripDefaultPort(host, "https"), "http")
+}
