@@ -22,8 +22,12 @@ import (
 type Report func(bytesRead, totalBytes int64)
 
 // WithCopyProgress runs a copy operation with a target that reports transfer progress.
-// Reporting stops before it returns. A nil report uses the target directly.
+// The total must be non-negative. A nil report uses the target directly.
+// Reporting stops before it returns.
 func WithCopyProgress(ctx context.Context, target oras.Target, totalBytes int64, report Report, run func(oras.Target) error) error {
+	if totalBytes < 0 {
+		return fmt.Errorf("invalid transfer size %d: total bytes cannot be negative", totalBytes)
+	}
 	if report == nil {
 		return run(target)
 	}
@@ -37,7 +41,6 @@ func WithCopyProgress(ctx context.Context, target oras.Target, totalBytes int64,
 func DefaultReport(l *slog.Logger, msg string, name string) Report {
 	return func(bytesRead, totalBytes int64) {
 		if totalBytes <= 0 {
-			l.Warn("total bytes is a non-positive integer, can't report progress")
 			return
 		}
 		percentComplete := float64(bytesRead) / float64(totalBytes) * 100
