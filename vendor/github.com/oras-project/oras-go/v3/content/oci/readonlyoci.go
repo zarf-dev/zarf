@@ -94,18 +94,29 @@ func (s *ReadOnlyStore) Resolve(ctx context.Context, reference string) (ocispec.
 		return ocispec.Descriptor{}, errdef.ErrMissingReference
 	}
 
+	return resolveReference(ctx, s.tagResolver, s.fsys, reference)
+}
+
+// resolveReference resolves reference against tagResolver, falling back to the
+// blobs in fsys. A digest reference only ever resolves to a descriptor with
+// that digest, so a tag that looks like a digest cannot shadow content.
+func resolveReference(ctx context.Context, tagResolver *resolver.Memory, fsys fs.FS, reference string) (ocispec.Descriptor, error) {
 	// attempt resolving manifest
-	desc, err := s.tagResolver.Resolve(ctx, reference)
+	desc, err := tagResolver.Resolve(ctx, reference)
 	if err != nil {
 		if errors.Is(err, errdef.ErrNotFound) {
 			// attempt resolving blob
-			return resolveBlob(s.fsys, reference)
+			return resolveBlob(fsys, reference)
 		}
 		return ocispec.Descriptor{}, err
 	}
 
 	if reference == desc.Digest.String() {
 		return descriptor.Plain(desc), nil
+	}
+	if isDigest(reference) {
+		// a reference name that is a different digest is never honored
+		return resolveBlob(fsys, reference)
 	}
 
 	return desc, nil
@@ -195,15 +206,17 @@ func loadIndex(ctx context.Context, index *ocispec.Index, fetcher content.Fetche
 }
 
 // tagIndex records the manifests of index in tagger: every manifest by its
-// digest, and a manifest with a reference name also by that name. It returns
-// the manifests without their annotations.
+// digest, and a manifest with a reference name also by that name. A reference
+// name that is a digest other than the manifest's own is ignored, so it cannot
+// shadow the content that digest identifies. It returns the manifests without
+// their annotations.
 func tagIndex(ctx context.Context, index *ocispec.Index, tagger content.Tagger) ([]ocispec.Descriptor, error) {
 	plains := make([]ocispec.Descriptor, 0, len(index.Manifests))
 	for _, desc := range index.Manifests {
 		if err := tagger.Tag(ctx, deleteAnnotationRefName(desc), desc.Digest.String()); err != nil {
 			return nil, err
 		}
-		if ref := desc.Annotations[ocispec.AnnotationRefName]; ref != "" {
+		if ref := desc.Annotations[ocispec.AnnotationRefName]; ref != "" && !isMismatchedDigest(ref, desc) {
 			if err := tagger.Tag(ctx, desc, ref); err != nil {
 				return nil, err
 			}
@@ -211,6 +224,17 @@ func tagIndex(ctx context.Context, index *ocispec.Index, tagger content.Tagger) 
 		plains = append(plains, descriptor.Plain(desc))
 	}
 	return plains, nil
+}
+
+// isDigest reports whether ref is a valid digest.
+func isDigest(ref string) bool {
+	return digest.Digest(ref).Validate() == nil
+}
+
+// isMismatchedDigest reports whether ref is a digest other than the digest of
+// desc. Such a reference must never name desc.
+func isMismatchedDigest(ref string, desc ocispec.Descriptor) bool {
+	return ref != desc.Digest.String() && isDigest(ref)
 }
 
 // resolveBlob returns a descriptor describing the blob identified by dgst.

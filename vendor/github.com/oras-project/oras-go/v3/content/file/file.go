@@ -135,6 +135,17 @@ type Store struct {
 	// PreservePermissions controls whether to preserve file permissions when unpacking,
 	// disregarding the active umask, similar to tar's `--preserve-permissions`
 	PreservePermissions bool
+	// MaxUnpackSize limits unpacking a directory layer during Push. The
+	// decompressed tar stream and the sum of entry sizes are each capped at
+	// this value, so a normal file is not counted twice. The stream count
+	// includes headers and, when a content digest is present, the padding
+	// drained after the end-of-archive marker. A sparse hole counts only
+	// toward the entry-size cap. A value less than or equal to zero, the
+	// default, means no limit.
+	//
+	// A Push that exceeds this limit returns [errdef.ErrSizeExceedsLimit] and
+	// can leave a partially extracted directory, as other extraction errors do.
+	MaxUnpackSize int64
 
 	workingDir      string           // the working directory of the file store
 	digestAlgorithm digest.Algorithm // the algorithm for digests computed by Add
@@ -661,12 +672,23 @@ func resolveDirAnnotations(annotations map[string]string) (dirAnnotations, error
 // pushDir saves content matching the descriptor to the target directory.
 // checksum, when not empty, is the expected digest of the uncompressed content.
 func (s *Store) pushDir(name, target string, expected ocispec.Descriptor, checksumKey, checksum string, content io.Reader) (err error) {
-	// A symlink at target would make the directory, and everything extracted
-	// into it, resolve outside the working directory. (GHSA-2hhj-vj64-hx3j)
-	if err := removeSymlink(target); err != nil {
+	root, dirRel, err := s.openExtractionRoot(target)
+	if err != nil {
 		return err
 	}
-	if err := ensureDir(target); err != nil {
+	defer func() {
+		closeErr := root.Close()
+		if err == nil {
+			err = closeErr
+		}
+	}()
+
+	// A symlink at target would make the directory, and everything extracted
+	// into it, resolve outside the working directory. (GHSA-2hhj-vj64-hx3j)
+	if err := removeSymlinkIn(root, dirRel); err != nil {
+		return err
+	}
+	if err := root.MkdirAll(dirRel, 0777); err != nil {
 		return fmt.Errorf("failed to ensure directories of the target path: %w", err)
 	}
 
@@ -683,10 +705,43 @@ func (s *Store) pushDir(name, target string, expected ocispec.Descriptor, checks
 
 	buf := bufPool.Get().(*[]byte)
 	defer bufPool.Put(buf)
-	if err := extractTarGzip(target, name, gzPath, checksumKey, checksum, *buf, s.PreservePermissions); err != nil {
+	if err := extractTarGzipIn(root, dirRel, target, name, gzPath, checksumKey, checksum, *buf, s.PreservePermissions, s.MaxUnpackSize); err != nil {
 		return fmt.Errorf("failed to extract tar to %s: %w", target, err)
 	}
 	return nil
+}
+
+// openExtractionRoot opens the directory that bounds the extraction of a
+// directory to target, and returns it with the path of target inside it.
+//
+// The bound is the working directory, not target itself: target is created
+// before the layer is read, and an entry of this or another layer can replace
+// it with a symlink in the meantime. Opening target would follow that link.
+//
+// When path traversal is allowed, target can be outside the working directory
+// and is used as the bound instead.
+func (s *Store) openExtractionRoot(target string) (*os.Root, string, error) {
+	base := s.workingDir
+	rel, err := filepath.Rel(base, target)
+	if err != nil || rel == ".." || strings.HasPrefix(filepath.ToSlash(rel), "../") {
+		if !s.AllowPathTraversalOnWrite {
+			return nil, "", ErrPathTraversalDisallowed
+		}
+		// A symlink at target would be followed by os.OpenRoot.
+		// (GHSA-2hhj-vj64-hx3j)
+		if err := removeSymlink(target); err != nil {
+			return nil, "", err
+		}
+		base, rel = target, "."
+	}
+	if err := ensureDir(base); err != nil {
+		return nil, "", fmt.Errorf("failed to ensure directories of the target path: %w", err)
+	}
+	root, err := os.OpenRoot(base)
+	if err != nil {
+		return nil, "", err
+	}
+	return root, rel, nil
 }
 
 // returns upper bound for the timestamps in the tarballs generated for the added directories.
@@ -883,9 +938,13 @@ func (s *Store) tempFile() (*os.File, error) {
 }
 
 // absPath returns the absolute path of the path.
+//
+// The result is always lexically clean. resolveWritePath checks the cleaned
+// path, so the path written to must be the same one: the kernel resolves ".."
+// after following symlinks, so a raw "<symlink>/.." can point elsewhere.
 func (s *Store) absPath(path string) string {
 	if filepath.IsAbs(path) {
-		return path
+		return filepath.Clean(path)
 	}
 	return filepath.Join(s.workingDir, path)
 }

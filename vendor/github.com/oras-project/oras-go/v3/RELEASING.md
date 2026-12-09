@@ -4,7 +4,65 @@ Releases are created via a GitOps workflow. Merging a pull request with the
 `release` label into `main` automatically tags the commit and publishes the
 GitHub Release. The pull request title supplies the version to tag.
 
+## Monthly release PRs
+
+Once its schedule is enabled (see #1801), on the 1st of each month at
+14:00 UTC the
+[release-pr workflow](.github/workflows/release-pr.yml) opens the release PR
+for `main` (v3) and for `v2`, so steps 1 and 2 below are done for you. Owners
+still edit the notes, approve per step 3, and merge.
+
+For each branch, [`scripts/release-pr.sh`](scripts/release-pr.sh):
+
+- **Skips** the branch if it has no commits since its latest stable tag
+  (ignoring `chore: prepare release` commits), or if a `release:` PR is
+  already open against it. A month with only dependency updates still gets a
+  release.
+- **Picks the version** from the latest stable tag of the branch's major
+  version: a minor bump if any commit since is `feat:` or `feat(...):`,
+  otherwise a patch bump. Security fixes merged from advisory forks count as a
+  patch.
+- **Opens an issue instead** if any commit is a breaking change (`!:` or a
+  `BREAKING CHANGE:` footer), because a major release is the owners' decision.
+- **Opens the PR** from `chore/release-vX.Y.Z` with an empty, Verified commit
+  by `oras-project-release-bot[bot]`, titled `release: vX.Y.Z` and labelled
+  `release`. The body is draft notes grouped by conventional-commit prefix,
+  with Dependabot updates on one line. A comment on the PR lists the commits
+  that decided the version.
+
+Before approving a bot-opened release PR:
+
+- Check the version. A pushed tag cannot be deleted.
+- Fill in Highlights and edit the notes into their final form.
+- Replace each `TODO` under Security Fixes with the advisory description and
+  link. Those commits have no PR, so the draft cannot describe them.
+
+The bot is not an owner, so a bot-opened PR needs the full number of owner
+approvals in the table under step 3, from any owners.
+
+To open a release PR outside the schedule, or to preview one, run the workflow
+by hand (Actions → release-pr → Run workflow) and pick the branch.
+`dry_run` is on by default and only prints the version and notes. The same
+preview works locally from a clone with full history and an `upstream` remote:
+
+```bash
+GITHUB_REPOSITORY=oras-project/oras-go RELEASE_PR_REMOTE=upstream \
+  scripts/release-pr.sh v2 --dry-run
+```
+
+The notes come from the `generate-notes` API, which needs a token with write
+access to the repository. Run `scripts/release-pr_test.sh` after changing the
+script.
+
+If the workflow fails, follow the manual steps below. A
+`chore/release-vX.Y.Z` branch left by a failed run is reused when it holds
+only the empty release commit. Otherwise the run fails until the branch is
+deleted.
+
 ## Steps
+
+These are the manual steps, which the monthly workflow automates. They also
+apply to `v2`, with `v2` in place of `main`.
 
 ### 1. Create a release branch
 
@@ -30,12 +88,11 @@ all prior work on the branch.
 ### 2. Open a pull request
 
 Open a PR titled `release: v3.0.0` targeting the `main` branch and add the
-`release` label **before merging** - the release workflow triggers on the pull
-request `closed` event, and that payload snapshots the labels as they were at
-merge time, so labelling afterwards does nothing.
+`release` label **before merging** - the release workflow runs on the push to
+`main` and looks up the merged PR's labels at that moment.
 
-A release PR merged without the label tags nothing and cannot be re-triggered:
-recovery is a fresh release PR.
+If a release PR was merged without the label, add the label and re-run the
+`release` workflow run for its merge commit.
 
 Write the release notes directly in the PR description using the format from
 prior releases:
@@ -85,9 +142,20 @@ Reviewers should verify:
 Merge the PR. The [release workflow](.github/workflows/release.yml)
 automatically:
 
-1. Extracts the version from the PR title (`release: v3.0.0` → `v3.0.0`)
-2. Creates and pushes the git tag
+1. Finds the release PR that was merged as the pushed commit and extracts the
+   version from its title (`release: v3.0.0` → `v3.0.0`)
+2. Creates and pushes the annotated git tag as `oras-project-release-bot[bot]`
 3. Publishes the GitHub Release with the PR body as release notes
+
+### How the tag is pushed
+
+Tags are protected by an org ruleset that `GITHUB_TOKEN` cannot bypass. The
+`tag` job therefore mints a short-lived token from the org-owned GitHub App
+`oras-project-release-bot`, which is a bypass actor on the tag-create ruleset
+only. The App ID (`RELEASE_APP_ID` variable) and private key (`RELEASE_APP_KEY`
+secret) live in the `release` Environment, which only `main` and `v2` can
+deploy to, so no other workflow or branch can read the key. The App token is
+never present in the job that runs GoReleaser.
 
 ## Pre-releases
 
@@ -106,28 +174,37 @@ goreleaser check
 
 **2. Validate workflow structure and job matching (dry run):**
 ```bash
-act pull_request \
-  -e .github/act/release-event.json \
+act push \
+  -e .github/act/push-event.json \
   -W .github/workflows/release.yml \
   -n
 ```
 
-**3. Run the workflow end-to-end with a fake token (Colima + cached actions required):**
+**3. Run the PR lookup against a real past release (Colima + cached actions required):**
 ```bash
-act pull_request \
-  -e .github/act/release-event.json \
+act push \
+  -e .github/act/push-event.json \
   -W .github/workflows/release.yml \
-  -s GITHUB_TOKEN=fake \
+  -j find-pr \
+  -s GITHUB_TOKEN="$(gh auth token)" \
   --pull=false \
   --action-offline-mode \
   --container-daemon-socket -
 ```
 
-This runs all steps up to and including version extraction (`version=vX.Y.Z` will
-appear in the output). The `git push` step then fails with a permission error —
-that is expected and confirms no tag was pushed. The mock event payload is at
-`.github/act/release-event.json`; it carries the `release` label and a matching
-title.
+The fixture at `.github/act/push-event.json` points at the merge commit of the
+v3.0.0 release PR, so the `find-pr` job prints `version=v3.0.0` and `pr=1710`.
+Only `find-pr` is run: the `tag` job needs the App key from the `release`
+Environment and would push a real tag, so it is not run locally.
+
+**4. Validate the release-pr workflow for a schedule or a dispatch (dry run):**
+```bash
+act schedule -e .github/act/release-pr-schedule.json -W .github/workflows/release-pr.yml -n
+act workflow_dispatch -e .github/act/release-pr-dispatch.json -W .github/workflows/release-pr.yml -n
+```
+
+The schedule fixture expands the matrix to `main` and `v2`; the dispatch
+fixture runs only `v2` with `dry_run` set.
 
 ## Updating the documentation site
 
