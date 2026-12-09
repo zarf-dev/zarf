@@ -16,6 +16,7 @@ import (
 
 	goyaml "github.com/goccy/go-yaml"
 	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/oras-project/oras-go/v3/registry/remote/errcode"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
@@ -30,7 +31,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
-	"oras.land/oras-go/v2/errdef"
+	legacyerrdef "oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
 )
 
@@ -111,10 +112,10 @@ func TestPublishError(t *testing.T) {
 func TestLegacyPublishRejectsArtifactDestination(t *testing.T) {
 	destination := registry.Reference{Registry: "registry.example.com", Repository: "team", Reference: "release"}
 	_, err := PublishPackage(t.Context(), nil, destination, PublishPackageOptions{})
-	require.ErrorIs(t, err, errdef.ErrInvalidReference)
+	require.ErrorIs(t, err, legacyerrdef.ErrInvalidReference)
 
 	_, err = PublishSkeleton(t.Context(), "", destination, PublishSkeletonOptions{})
-	require.ErrorIs(t, err, errdef.ErrInvalidReference)
+	require.ErrorIs(t, err, legacyerrdef.ErrInvalidReference)
 }
 
 func TestPublishFromOCIValidation(t *testing.T) {
@@ -130,7 +131,7 @@ func TestPublishFromOCIValidation(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := PublishFromReference(t.Context(), tc.src, tc.dst, PublishFromOCIOptions{})
-			require.ErrorIs(t, err, ociref.ErrInvalidReference)
+			require.ErrorIs(t, err, errdef.ErrInvalidReference)
 			require.ErrorContains(t, err, tc.want)
 		})
 	}

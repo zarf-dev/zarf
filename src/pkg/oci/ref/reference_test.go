@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/opencontainers/go-digest"
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/stretchr/testify/require"
 	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
 )
@@ -59,7 +60,7 @@ func TestParseRejectsInvalidReference(t *testing.T) {
 	} {
 		t.Run(input, func(t *testing.T) {
 			_, err := ociref.Parse(input)
-			require.ErrorIs(t, err, ociref.ErrInvalidReference)
+			require.ErrorIs(t, err, errdef.ErrInvalidReference)
 		})
 	}
 }
@@ -71,7 +72,7 @@ func TestRegistryOnlyReference(t *testing.T) {
 	namespace, err := ociref.ParseNamespace("oci://LOCALHOST:5000/")
 	require.NoError(t, err)
 	require.Equal(t, ociref.Namespace{Registry: ref.Registry}, namespace)
-	require.ErrorIs(t, ref.Validate(), ociref.ErrInvalidReference)
+	require.ErrorIs(t, ref.Validate(), errdef.ErrInvalidReference)
 	require.Equal(t, "localhost:5000", ref.String())
 }
 
@@ -95,7 +96,7 @@ func TestParseNamespaceRejectsInvalidInput(t *testing.T) {
 	} {
 		t.Run(input, func(t *testing.T) {
 			_, err := ociref.ParseNamespace(input)
-			require.ErrorIs(t, err, ociref.ErrInvalidReference)
+			require.ErrorIs(t, err, errdef.ErrInvalidReference)
 		})
 	}
 }

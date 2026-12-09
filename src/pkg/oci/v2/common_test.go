@@ -8,6 +8,7 @@ import (
 	"errors"
 	"testing"
 
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/stretchr/testify/require"
 	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
 )
@@ -27,6 +28,6 @@ func TestNewOrasRemoteRejectsInvalidReference(t *testing.T) {
 
 	ref := ociref.Reference{Registry: "registry.example.com", Repository: "packages/demo", Tag: "invalid/tag"}
 	remote, err := NewOrasRemote(t.Context(), ref, PlatformForArch("amd64"))
-	require.ErrorIs(t, err, ociref.ErrInvalidReference)
+	require.ErrorIs(t, err, errdef.ErrInvalidReference)
 	require.Nil(t, remote)
 }
