@@ -668,6 +668,34 @@ func TestDeployProxyInjectorImage(t *testing.T) {
 	}
 }
 
+func TestValidateProxyInjectorImageBeforeInitState(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.TestContext(t)
+	clientset := fake.NewClientset()
+	c := &cluster.Cluster{Clientset: clientset}
+	previous := &state.State{
+		RegistryInfo: state.RegistryInfo{
+			RegistryMode: state.RegistryModeNodePort,
+			Address:      "127.0.0.1:31999",
+			Port:         31999,
+			MTLSStrategy: state.MTLSStrategyNone,
+		},
+		InjectorInfo: state.InjectorInfo{Image: "example.com/nodeport-injector:1", Port: 5001},
+	}
+	require.NoError(t, c.SaveState(ctx, previous))
+
+	err := validateProxyInjectorImage(ctx, c, DeployOptions{
+		RegistryInfo: state.RegistryInfo{RegistryMode: state.RegistryModeProxy},
+	})
+	require.ErrorContains(t, err, "injector image is required for proxy registry mode")
+
+	actual, err := c.LoadState(ctx)
+	require.NoError(t, err)
+	require.Equal(t, previous.RegistryInfo, actual.RegistryInfo)
+	require.Equal(t, previous.InjectorInfo, actual.InjectorInfo)
+}
+
 func TestArchitectureOverridePreservesAgentCertificateCheck(t *testing.T) {
 	pkgLayout := architectureTestLayout(t, api.ZarfPackageConfig, true)
 	cs := fake.NewClientset(&corev1.Node{
