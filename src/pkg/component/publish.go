@@ -57,12 +57,12 @@ type PublishOptions struct {
 	types.RemoteOptions
 }
 
-// PublishTo validates a v1beta1 ZarfComponentConfig and publishes it as an OCI artifact.
+// PublishToRegistry validates a v1beta1 ZarfComponentConfig and publishes it as an OCI artifact.
 // The destination is a registry or namespace. The component metadata determines
 // the repository name and tag.
 // The component config is stored as the artifact's config blob; later remote-import support can
 // retrieve it without treating it as a Zarf package.
-func PublishTo(ctx context.Context, componentPath string, destination ref.Namespace, opts PublishOptions) (ref.Reference, error) {
+func PublishToRegistry(ctx context.Context, componentPath string, destination ref.Namespace, opts PublishOptions) (ref.Reference, error) {
 	if !feature.IsEnabled(feature.V1Beta1) {
 		return ref.Reference{}, fmt.Errorf("publishing a %s component requires the %q feature. Run again with --features=%s=true",
 			v1beta1.APIVersion, feature.V1Beta1, feature.V1Beta1)

@@ -169,7 +169,7 @@ components:
 	}
 	require.NoError(t, os.WriteFile(filepath.Join(pkg, "leaf", layout.ZarfYAML), []byte(leaf), 0o600))
 	reg := createRegistry(ctx, t)
-	ref, err := PublishSkeletonTo(ctx, pkg, reg, PublishSkeletonOptions{Architecture: target, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
+	ref, err := PublishSkeletonToRegistry(ctx, pkg, reg, PublishSkeletonOptions{Architecture: target, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 	remote, err := zoci.NewRemoteV2(ctx, ref, zoci.PlatformForSkeleton(), zoci.RemoteClientOptionsV2{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)

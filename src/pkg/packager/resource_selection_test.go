@@ -87,7 +87,7 @@ components:
 		Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Path:     "granular-resources",
 	}
-	packageRef, err := PublishPackageToReference(ctx, sourceLayout, registryRef, PublishPackageOptions{
+	packageRef, err := PublishPackageToRegistry(ctx, sourceLayout, registryRef, PublishPackageOptions{
 		OCIConcurrency: 3,
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 	})

@@ -13,32 +13,32 @@ import (
 
 // PublishFromOCI copies a package between OCI registries.
 //
-// Deprecated: Use [PublishFromReference] with ref.Reference.
+// Deprecated: Use [CopyPackageToRegistry] with ref.Reference.
 func PublishFromOCI(ctx context.Context, src, dst registry.Reference, opts PublishFromOCIOptions) error {
-	return ocicompat.WithLegacyErrors(PublishFromReference(ctx, ocicompat.FromLegacy(src), ocicompat.FromLegacy(dst), opts))
+	return ocicompat.WithLegacyErrors(CopyPackageToRegistry(ctx, ocicompat.FromLegacy(src), ocicompat.FromLegacy(dst), opts))
 }
 
 // PublishPackage publishes a package to a registry namespace.
 //
-// Deprecated: Use [PublishPackageToReference] with ref.Namespace.
+// Deprecated: Use [PublishPackageToRegistry] with ref.Namespace.
 func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst registry.Reference, opts PublishPackageOptions) (registry.Reference, error) {
 	destination, err := ocicompat.NamespaceFromLegacy(dst)
 	if err != nil {
 		return registry.Reference{}, ocicompat.WithLegacyErrors(err)
 	}
-	ref, err := PublishPackageToReference(ctx, pkgLayout, destination, opts)
+	ref, err := PublishPackageToRegistry(ctx, pkgLayout, destination, opts)
 	return ocicompat.ToLegacy(ref), ocicompat.WithLegacyErrors(err)
 }
 
 // PublishSkeleton publishes a v1alpha1 skeleton to a registry namespace.
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
-// Use [PublishSkeletonTo] to publish to a ref.Namespace.
+// Use [PublishSkeletonToRegistry] to publish to a ref.Namespace.
 func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, opts PublishSkeletonOptions) (registry.Reference, error) {
 	destination, err := ocicompat.NamespaceFromLegacy(ref)
 	if err != nil {
 		return registry.Reference{}, ocicompat.WithLegacyErrors(err)
 	}
-	published, err := PublishSkeletonTo(ctx, path, destination, opts)
+	published, err := PublishSkeletonToRegistry(ctx, path, destination, opts)
 	return ocicompat.ToLegacy(published), ocicompat.WithLegacyErrors(err)
 }

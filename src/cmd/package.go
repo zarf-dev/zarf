@@ -1890,7 +1890,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			WithBuildMachineInfo:   o.withBuildMachineInfo,
 			Tag:                    o.tag,
 		}
-		pkgRef, err := packager.PublishSkeletonTo(ctx, packageSource, destination, skeletonOpts)
+		pkgRef, err := packager.PublishSkeletonToRegistry(ctx, packageSource, destination, skeletonOpts)
 		if err != nil {
 			return err
 		}
@@ -1930,7 +1930,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			Tag:        o.tag,
 		}
 
-		return packager.PublishFromReference(ctx, srcRef, dstRef, ociOpts)
+		return packager.CopyPackageToRegistry(ctx, srcRef, dstRef, ociOpts)
 	}
 
 	// Establish default stance
@@ -1961,7 +1961,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		Tag:            o.tag,
 	}
 
-	_, err = packager.PublishPackageToReference(ctx, pkgLayout, destination, publishPackageOpts)
+	_, err = packager.PublishPackageToRegistry(ctx, pkgLayout, destination, publishPackageOpts)
 	return err
 }
 
@@ -2241,7 +2241,7 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("invalid destination OCI reference: %w", err)
 		}
 		l.Info("signing and publishing package to OCI registry", "destination", outputDest)
-		_, err = packager.PublishPackageToReference(ctx, pkgLayout, destination, packager.PublishPackageOptions{
+		_, err = packager.PublishPackageToRegistry(ctx, pkgLayout, destination, packager.PublishPackageOptions{
 			OCIConcurrency: o.ociConcurrency,
 			Retries:        o.retries,
 			RemoteOptions:  defaultRemoteOptions(),
