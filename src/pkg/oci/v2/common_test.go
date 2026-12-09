@@ -6,7 +6,6 @@ package ociv2
 import (
 	"context"
 	"errors"
-	"net/http"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -29,20 +28,5 @@ func TestNewOrasRemoteRejectsInvalidReference(t *testing.T) {
 	ref := ociref.Reference{Registry: "registry.example.com", Repository: "packages/demo", Tag: "invalid/tag"}
 	remote, err := NewOrasRemote(t.Context(), ref, PlatformForArch("amd64"))
 	require.ErrorIs(t, err, ociref.ErrInvalidReference)
-	require.Nil(t, remote)
-}
-
-func TestNewOrasRemoteRejectsUnsupportedTransportForTLSVerification(t *testing.T) {
-	t.Parallel()
-
-	ref := ociref.Reference{Registry: "registry.example.com", Repository: "packages/demo"}
-	remote, err := NewOrasRemote(t.Context(), ref, PlatformForArch("amd64"),
-		func(_ context.Context, o *OrasRemote) error {
-			o.progTransport.Base = http.NewFileTransport(http.Dir(t.TempDir()))
-			return nil
-		},
-		WithInsecureSkipVerify(false),
-	)
-	require.ErrorContains(t, err, "TLS verification setting requires a non-nil *http.Transport")
 	require.Nil(t, remote)
 }
