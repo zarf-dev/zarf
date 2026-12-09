@@ -94,6 +94,14 @@ func TestEmbeddedToolRoots(t *testing.T) {
 		}
 	})
 
+	t.Run("yq keeps deprecated flag warnings out of JSON", func(t *testing.T) {
+		t.Parallel()
+		stdout, stderr, err := e2e.Zarf(t, "tools", "yq", "eval", "-n", "-j", ".answer = 42")
+		require.NoError(t, err, "%s", stderr)
+		require.JSONEq(t, `{"answer":42}`, stdout)
+		require.Contains(t, stderr, "Flag --tojson has been deprecated")
+	})
+
 	t.Run("kubectl help shows native flags", func(t *testing.T) {
 		t.Parallel()
 		stdout, stderr, err := e2e.Zarf(t, "tools", "k", "get", "pods", "-l", "app=demo", "--help")

@@ -4,6 +4,7 @@
 package cmd
 
 import (
+	"io"
 	"strings"
 	"sync"
 
@@ -88,12 +89,23 @@ func newEmbeddedToolCommand(name, short string, aliases []string, newRoot func([
 			root.SetIn(streams.In)
 			root.SetOut(streams.Out)
 			root.SetErr(streams.ErrOut)
+			setEmbeddedFlagOutput(root, streams.ErrOut)
+
 			// An empty argument list must not make Cobra fall back to os.Args.
 			root.SetArgs(append([]string{}, args...))
 			root.SilenceUsage = true
 			root.SilenceErrors = true
 			return root.ExecuteContext(route.Context())
 		},
+	}
+}
+
+// Send pflag diagnostics directly to stderr. Cobra otherwise buffers them and
+// writes them through the command output stream, which may carry JSON or YAML.
+func setEmbeddedFlagOutput(cmd *cobra.Command, stderr io.Writer) {
+	cmd.Flags().SetOutput(stderr)
+	for _, child := range cmd.Commands() {
+		setEmbeddedFlagOutput(child, stderr)
 	}
 }
 

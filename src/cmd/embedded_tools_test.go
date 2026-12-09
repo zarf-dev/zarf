@@ -69,6 +69,33 @@ func TestEmbeddedToolForwardsContextStreamsAndNativeFlags(t *testing.T) {
 	require.Contains(t, stderr.String(), "native diagnostic")
 }
 
+func TestEmbeddedToolFlagDiagnosticsGoToStderr(t *testing.T) {
+	for _, command := range []string{"native", "child"} {
+		t.Run(command, func(t *testing.T) {
+			var stdout, stderr bytes.Buffer
+			route := newEmbeddedToolCommand("tool", "", nil, func(_ []string, _ genericiooptions.IOStreams) (*cobra.Command, error) {
+				printOutput := func(cmd *cobra.Command, _ []string) { cmd.Println("tool output") }
+				native := &cobra.Command{Use: "native", Run: printOutput}
+				native.AddCommand(&cobra.Command{Use: "child", Run: printOutput})
+				native.PersistentFlags().Bool("old", false, "")
+				require.NoError(t, native.PersistentFlags().MarkDeprecated("old", "use the new flag"))
+				return native, nil
+			})
+			route.SetOut(&stdout)
+			route.SetErr(&stderr)
+			args := []string{"--old"}
+			if command == "child" {
+				args = append([]string{"child"}, args...)
+			}
+			route.SetArgs(args)
+
+			require.NoError(t, route.ExecuteContext(t.Context()))
+			require.Equal(t, "tool output\n", stdout.String())
+			require.Contains(t, stderr.String(), "Flag --old has been deprecated")
+		})
+	}
+}
+
 func TestEmbeddedToolWithEmptyArgsUsesNativeRoot(t *testing.T) {
 	var stdout bytes.Buffer
 	route := newEmbeddedToolCommand("tool", "", nil, func(_ []string, _ genericiooptions.IOStreams) (*cobra.Command, error) {
