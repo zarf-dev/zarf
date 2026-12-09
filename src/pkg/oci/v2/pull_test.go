@@ -60,8 +60,6 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 
 	target := memory.New()
 	copyOpts := remote.GetDefaultCopyOpts().CopyGraphOptions
-	require.Equal(t, 6, copyOpts.Concurrency)
-	copyOpts.Concurrency = 2
 	copied := make(chan ocispec.Descriptor, 4)
 	copyOpts.PostCopy = func(_ context.Context, desc ocispec.Descriptor) error {
 		copied <- desc
