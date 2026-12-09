@@ -6,6 +6,9 @@ package ociref
 import (
 	"fmt"
 	"strings"
+
+	"github.com/oras-project/oras-go/v3/errdef"
+	"github.com/oras-project/oras-go/v3/registry/remote/properties"
 )
 
 // Namespace is the registry and optional path under which an artifact is published.
@@ -18,7 +21,10 @@ type Namespace struct {
 // ParseNamespace parses a registry with an optional namespace path and scheme.
 // It lowercases the registry and removes a single trailing slash.
 func ParseNamespace(value string) (Namespace, error) {
-	registry, path, _ := strings.Cut(trimScheme(value), "/")
+	for _, prefix := range []string{"oci://", "http://", "https://"} {
+		value = strings.TrimPrefix(value, prefix)
+	}
+	registry, path, _ := strings.Cut(value, "/")
 	namespace := Namespace{Registry: strings.ToLower(registry), Path: path}
 	if err := namespace.Validate(); err != nil {
 		return Namespace{}, err
@@ -30,16 +36,17 @@ func ParseNamespace(value string) (Namespace, error) {
 // Validate checks the registry and optional path. It allows a single trailing
 // slash in the path and rejects a tag or digest.
 func (n Namespace) Validate() error {
-	if err := validateRegistry(n.Registry); err != nil {
+	ref := properties.Reference{Registry: n.Registry, Repository: strings.TrimSuffix(n.Path, "/")}
+	if err := ref.ValidateRegistry(); err != nil {
 		return err
 	}
 	if strings.ContainsAny(n.Path, ":@") {
-		return fmt.Errorf("%w: namespace must not include a tag or digest", ErrInvalidReference)
+		return fmt.Errorf("%w: namespace must not include a tag or digest", errdef.ErrInvalidReference)
 	}
 	if n.Path == "" {
 		return nil
 	}
-	return validateRepository(strings.TrimSuffix(n.Path, "/"))
+	return ref.ValidateRepository()
 }
 
 // String formats the namespace without a scheme or trailing slash.

@@ -30,7 +30,7 @@ func FromLegacy(ref registry.Reference) ociref.Reference {
 // A registry-only destination ignores the selector, as in registry.Reference.String.
 func NamespaceFromLegacy(ref registry.Reference) (ociref.Namespace, error) {
 	if ref.Repository != "" && ref.Reference != "" {
-		return ociref.Namespace{}, fmt.Errorf("%w: namespace must not include a tag or digest", ociref.ErrInvalidReference)
+		return ociref.Namespace{}, fmt.Errorf("%w: namespace must not include a tag or digest", newerr.ErrInvalidReference)
 	}
 	return ociref.Namespace{Registry: ref.Registry, Path: ref.Repository}, nil
 }
@@ -59,7 +59,7 @@ func (e legacyError) Is(target error) bool {
 	case olderr.ErrInvalidDigest:
 		return errors.Is(e.error, newerr.ErrInvalidDigest)
 	case olderr.ErrInvalidReference:
-		return errors.Is(e.error, ociref.ErrInvalidReference) || errors.Is(e.error, newerr.ErrInvalidReference)
+		return errors.Is(e.error, newerr.ErrInvalidReference)
 	case olderr.ErrInvalidMediaType:
 		return errors.Is(e.error, newerr.ErrInvalidMediaType)
 	case olderr.ErrMissingReference:
