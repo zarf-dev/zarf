@@ -434,8 +434,8 @@ $ zarf component verify ghcr.io/my-org/my-component:1.0 --certificate-identity s
 # Sign an unsigned package
 $ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key ./private-key.pem
 
-# Re-sign with a new key (overwrite existing signature)
-$ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key ./new-key.pem --overwrite
+# Re-sign with a new key after verifying the existing signature
+$ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key ./new-key.pem --overwrite --key ./old-key.pub --verify
 
 # Sign a package from an OCI registry and output to local directory
 $ zarf package sign oci://ghcr.io/my-org/my-package:1.0.0 --signing-key ./private-key.pem --output ./signed/
@@ -450,7 +450,7 @@ $ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key awskms:/
 	CmdPackageSignFlagSigningKeyPass    = "Password for encrypted private key"
 	CmdPackageSignFlagOutput            = "Output destination for the signed package. Can be a local directory or an OCI registry URL (oci://). Default: same directory as source package for files, source repository for OCI sources"
 	CmdPackageSignFlagOverwrite         = "Overwrite an existing signature if the package is already signed"
-	CmdPackageSignFlagKey               = "Public key to verify the existing signature before re-signing (optional)"
+	CmdPackageSignFlagKey               = "Public key the existing signature must verify against before re-signing. Fails if the package is unsigned unless --verify=never"
 	CmdPackageSignFlagKeyless           = "Sign without a private key using Sigstore's keyless flow (Fulcio/OIDC)"
 	CmdPackageSignFlagIdentityToken     = "Pre-acquired OIDC identity token (or path to a file containing one) for non-interactive keyless signing"
 	CmdPackageSignFlagFulcioURL         = "Fulcio certificate authority URL. Override for private Sigstore deployments."

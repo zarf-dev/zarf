@@ -154,15 +154,25 @@ Zarf adds the signature to the package archive and marks the `zarf.yaml` as sign
 
 ### Re-signing a Package
 
-Replace an existing signature, for example during key rotation:
+Replace an existing signature, for example during key rotation. Verify the existing signature in the same command so that re-signing never vouches for a package whose current signature was not checked:
 
 ```bash
 zarf package sign zarf-package-example-amd64.tar.zst \
   --signing-key new-cosign.key \
-  --overwrite
+  --overwrite \
+  --key old-cosign.pub \
+  --verify
 ```
 
-The `--overwrite` flag is required when a signature already exists.
+The `--overwrite` flag is required when a signature already exists. Verification of the existing signature follows the `--verify` mode (or `package.verify` in the Zarf config):
+
+| Mode | Signed package | Unsigned package |
+|------|----------------|------------------|
+| `always` (bare `--verify`) | Fails unless the signature verifies against the provided material | Fails |
+| `if-possible` (default) | Fails if the signature does not verify; warns and continues only when no material is provided | Fails if verification material is provided; otherwise signs |
+| `never` | Not verified | Signs |
+
+Verification material (`--key`, `--certificate-identity`, etc.) may come from the Zarf config file. If you set `package.public_key` or `package.verify: always` globally, pass `--verify=never` to sign a package that has never been signed.
 
 ### Signing Packages in OCI Registries
 

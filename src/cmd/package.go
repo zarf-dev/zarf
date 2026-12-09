@@ -2105,6 +2105,7 @@ func newPackageSignCommand(v *viper.Viper, architecture *architectureOptions) *c
 		Short:   lang.CmdPackageSignShort,
 		Long:    lang.CmdPackageSignLong,
 		Example: lang.CmdPackageSignExample,
+		PreRunE: o.preRunE,
 		RunE:    o.run,
 	}
 
@@ -2219,19 +2220,23 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 		}
 	}()
 
-	signed := pkgLayout.IsSigned()
+	if pkgLayout.IsSigned() && !o.overwrite {
+		return errors.New("package is already signed, use --overwrite to re-sign")
+	}
 
-	// To prevent a warning for package not being signed - we'll only run verification when enforced
-	if signed {
-		if o.verify == verifyModeAlways {
-			verifyOpts := o.buildVerifyBlobOptions(cmd, getViper())
-			err = pkgLayout.VerifyPackageSignature(ctx, *verifyOpts)
-			if err != nil {
-				return err
+	// Verification follows the same rules as loading a package: if-possible tolerates only
+	// missing material, while a failed verification or material supplied for an unsigned
+	// package is always fatal.
+	if o.verify != verifyModeNever {
+		verifyOpts := o.buildVerifyBlobOptions(cmd, getViper())
+		if err := pkgLayout.VerifyPackageSignature(ctx, *verifyOpts); err != nil {
+			if o.verify == verifyModeAlways || !errors.Is(err, layout.ErrNoVerificationMaterial) {
+				return fmt.Errorf("existing package signature verification failed: %w", err)
 			}
-		}
-		if !o.overwrite {
-			return errors.New("package is already signed, use --overwrite to re-sign")
+			// An unsigned package with no material is the normal first-sign case; stay quiet.
+			if pkgLayout.IsSigned() {
+				l.Warn("existing package signature not verified before re-signing", "reason", err.Error())
+			}
 		}
 	}
 

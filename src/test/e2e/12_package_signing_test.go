@@ -4,7 +4,13 @@
 package test
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
 	"fmt"
+	"os"
 	"path/filepath"
 	"testing"
 
@@ -99,4 +105,81 @@ func TestPackageSigning(t *testing.T) {
 		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", source, "--key", filepath.Join("src", "test", "packages", "zarf-test.pub"), "--plain-http")
 		require.NoError(t, err, stdOut, stdErr)
 	})
+
+	t.Run("Re-signing honors the verify mode for the existing signature", func(t *testing.T) {
+		tmpdir := t.TempDir()
+		testCreate := filepath.Join("src", "test", "packages", "12-package-signing")
+		pkgName := fmt.Sprintf("zarf-package-basic-signing-%s.tar.zst", e2e.Arch)
+		signingKey, err := filepath.Abs(filepath.Join("src", "test", "packages", "zarf-test.prv-key"))
+		require.NoError(t, err)
+		publicKey, err := filepath.Abs(filepath.Join("src", "test", "packages", "zarf-test.pub"))
+		require.NoError(t, err)
+		wrongKey := writeUnrelatedPublicKey(t, tmpdir)
+
+		unsignedDir := filepath.Join(tmpdir, "unsigned")
+		stdOut, stdErr, err := e2e.Zarf(t, "package", "create", testCreate, "-o", unsignedDir)
+		require.NoError(t, err, stdOut, stdErr)
+		unsignedPath := filepath.Join(unsignedDir, pkgName)
+		signedDir := filepath.Join(tmpdir, "signed")
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "create", testCreate, "-o", signedDir, "--signing-key", signingKey)
+		require.NoError(t, err, stdOut, stdErr)
+		signedPath := filepath.Join(signedDir, pkgName)
+
+		resign := func(t *testing.T, src string, args ...string) (string, error) {
+			t.Helper()
+			args = append([]string{"package", "sign", src, "--signing-key", signingKey, "-o", t.TempDir()}, args...)
+			_, stdErr, err := e2e.Zarf(t, args...)
+			return stdErr, err
+		}
+
+		// Signed package: a mismatched key is fatal under the default if-possible mode.
+		stdErr, err = resign(t, signedPath, "--overwrite", "--key", wrongKey)
+		require.Error(t, err)
+		require.Contains(t, stdErr, "existing package signature verification failed")
+
+		stdErr, err = resign(t, signedPath, "--overwrite", "--key", wrongKey, "--verify=never")
+		require.NoError(t, err, stdErr)
+
+		stdErr, err = resign(t, signedPath, "--overwrite", "--key", publicKey, "--verify")
+		require.NoError(t, err, stdErr)
+
+		// Signed package without material: if-possible warns and continues, always fails.
+		stdErr, err = resign(t, signedPath, "--overwrite")
+		require.NoError(t, err, stdErr)
+		require.Contains(t, stdErr, "existing package signature not verified before re-signing")
+
+		stdErr, err = resign(t, signedPath, "--overwrite", "--verify")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "provide --key to verify")
+
+		// Unsigned package: material or always mode expects a signature that is not there.
+		stdErr, err = resign(t, unsignedPath, "--key", publicKey)
+		require.Error(t, err)
+		require.Contains(t, stdErr, "verification material was provided but the package is not signed")
+
+		stdErr, err = resign(t, unsignedPath, "--verify")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "package is not signed")
+
+		// package.verify from the config file applies to sign.
+		configDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(configDir, "zarf-config.yaml"), []byte("package:\n  verify: always\n"), 0o600))
+		absSignedPath, err := filepath.Abs(signedPath)
+		require.NoError(t, err)
+		_, stdErr, err = e2e.ZarfInDir(t, configDir, "package", "sign", absSignedPath, "--signing-key", signingKey, "-o", t.TempDir(), "--overwrite")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "provide --key to verify")
+	})
+}
+
+// writeUnrelatedPublicKey writes a freshly generated ECDSA public key that does not match any test signing key.
+func writeUnrelatedPublicKey(t *testing.T, dir string) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	der, err := x509.MarshalPKIXPublicKey(&key.PublicKey)
+	require.NoError(t, err)
+	path := filepath.Join(dir, "unrelated.pub")
+	require.NoError(t, os.WriteFile(path, pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der}), 0o600))
+	return path
 }

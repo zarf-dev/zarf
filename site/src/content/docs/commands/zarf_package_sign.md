@@ -25,8 +25,8 @@ zarf package sign PACKAGE_SOURCE [flags]
 # Sign an unsigned package
 $ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key ./private-key.pem
 
-# Re-sign with a new key (overwrite existing signature)
-$ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key ./new-key.pem --overwrite
+# Re-sign with a new key after verifying the existing signature
+$ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key ./new-key.pem --overwrite --key ./old-key.pub --verify
 
 # Sign a package from an OCI registry and output to local directory
 $ zarf package sign oci://ghcr.io/my-org/my-package:1.0.0 --signing-key ./private-key.pem --output ./signed/
@@ -55,7 +55,7 @@ $ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key awskms:/
   -h, --help                                    help for sign
       --identity-token string                   Pre-acquired OIDC identity token (or path to a file containing one) for non-interactive keyless signing
       --insecure-ignore-tlog                    Skip Rekor transparency log inclusion verification. Default true for air-gap. Auto-disabled when keyless identity flags are set (keyless signatures require Rekor inclusion proof to remain verifiable past certificate expiry). (default true)
-  -k, --key string                              Public key to verify the existing signature before re-signing (optional)
+  -k, --key string                              Public key the existing signature must verify against before re-signing. Fails if the package is unsigned unless --verify=never
       --keyless                                 Sign without a private key using Sigstore's keyless flow (Fulcio/OIDC)
       --oci-concurrency int                     Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries. (default 6)
       --oidc-client-id string                   OIDC client ID used when requesting an identity token. Override for private Sigstore deployments. (default "sigstore")
