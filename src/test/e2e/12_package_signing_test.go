@@ -160,7 +160,7 @@ func TestPackageSigning(t *testing.T) {
 		stdErr, err = resign(t, signedPath, "--overwrite", "--key", wrongKey, "--verify=never")
 		require.NoError(t, err, stdErr)
 
-		stdErr, err = resign(t, signedPath, "--overwrite", "--key", publicKey, "--verify")
+		stdErr, err = resign(t, signedPath, "--overwrite", "--key", publicKey, "--verify=always")
 		require.NoError(t, err, stdErr)
 
 		// Signed package without material: if-possible warns and continues, always fails.
@@ -168,7 +168,7 @@ func TestPackageSigning(t *testing.T) {
 		require.NoError(t, err, stdErr)
 		require.Contains(t, stdErr, "existing package signature not verified before re-signing")
 
-		stdErr, err = resign(t, signedPath, "--overwrite", "--verify")
+		stdErr, err = resign(t, signedPath, "--overwrite", "--verify=always")
 		require.Error(t, err)
 		require.Contains(t, stdErr, "provide --key to verify")
 
@@ -177,7 +177,7 @@ func TestPackageSigning(t *testing.T) {
 		require.Error(t, err)
 		require.Contains(t, stdErr, "verification material was provided but the package is not signed")
 
-		stdErr, err = resign(t, unsignedPath, "--verify")
+		stdErr, err = resign(t, unsignedPath, "--verify=always")
 		require.Error(t, err)
 		require.Contains(t, stdErr, "package is not signed")
 

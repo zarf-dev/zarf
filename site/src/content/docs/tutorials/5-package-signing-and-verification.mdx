@@ -99,10 +99,10 @@ Verification checks the signature and package checksums. This confirms the packa
 Deploy with signature verification enabled. If you have an initialized Kubernetes cluster, see [Initializing a K8s Cluster](/tutorials/1-initializing-a-k8s-cluster/), then run:
 
 ```bash
-zarf package deploy zarf-package-wordpress-amd64-26.0.0.tar.zst --key cosign.pub --verify --confirm
+zarf package deploy zarf-package-wordpress-amd64-26.0.0.tar.zst --key cosign.pub --verify=always --confirm
 ```
 
-The `--verify` flag enforces signature verification. If the signature is invalid or the public key doesn't match, Zarf will abort the deployment.
+The `--verify=always` flag enforces signature verification. If the signature is invalid or the public key doesn't match, Zarf will abort the deployment.
 
 Before deployment begins, the output includes:
 

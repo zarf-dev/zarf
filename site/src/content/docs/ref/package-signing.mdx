@@ -161,14 +161,14 @@ zarf package sign zarf-package-example-amd64.tar.zst \
   --signing-key new-cosign.key \
   --overwrite \
   --key old-cosign.pub \
-  --verify
+  --verify=always
 ```
 
 The `--overwrite` flag is required when a signature already exists. Verification of the existing signature follows the `--verify` mode (or `package.verify` in the Zarf config):
 
 | Mode | Signed package | Unsigned package |
 |------|----------------|------------------|
-| `always` (bare `--verify`) | Fails unless the signature verifies against the provided material | Fails |
+| `always` | Fails unless the signature verifies against the provided material | Fails |
 | `if-possible` (default) | Fails if the signature does not verify; warns and continues only when no material is provided | Fails if verification material is provided; otherwise signs |
 | `never` | Not verified | Signs |
 
@@ -271,10 +271,10 @@ zarf package verify zarf-package-example-amd64.tar.zst \
 Verify signatures during package deployment:
 
 ```bash
-zarf package deploy zarf-package-example-amd64.tar.zst --key cosign.pub --verify
+zarf package deploy zarf-package-example-amd64.tar.zst --key cosign.pub --verify=always
 ```
 
-If signature verification fails and `--verify` is specified, Zarf aborts the deployment to prevent deploying potentially compromised packages.
+If signature verification fails and `--verify=always` is specified, Zarf aborts the deployment to prevent deploying potentially compromised packages.
 
 ## Troubleshooting
 

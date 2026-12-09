@@ -26,7 +26,7 @@ zarf package sign PACKAGE_SOURCE [flags]
 $ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key ./private-key.pem
 
 # Re-sign with a new key after verifying the existing signature
-$ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key ./new-key.pem --overwrite --key ./old-key.pub --verify
+$ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key ./new-key.pem --overwrite --key ./old-key.pub --verify=always
 
 # Sign a package from an OCI registry and output to local directory
 $ zarf package sign oci://ghcr.io/my-org/my-package:1.0.0 --signing-key ./private-key.pem --output ./signed/
