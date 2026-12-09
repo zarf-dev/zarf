@@ -192,21 +192,21 @@ func runWaitAction(ctx context.Context, action api.Action, variableConfig *varia
 		if applyTemplates != nil {
 			var err error
 			if cluster.Kind, err = applyTemplates(cluster.Kind); err != nil {
-				return &waitActionError{"could not template wait.cluster.kind", err}
+				return logger.RedactError(err, "could not template wait.cluster.kind")
 			}
 			if cluster.Name, err = applyTemplates(cluster.Name); err != nil {
-				return &waitActionError{"could not template wait.cluster.name", err}
+				return logger.RedactError(err, "could not template wait.cluster.name")
 			}
 			if cluster.Namespace, err = applyTemplates(cluster.Namespace); err != nil {
-				return &waitActionError{"could not template wait.cluster.namespace", err}
+				return logger.RedactError(err, "could not template wait.cluster.namespace")
 			}
 			if cluster.Condition.Expression, err = applyTemplates(cluster.Condition.Expression); err != nil {
-				return &waitActionError{"could not template wait.cluster.condition", err}
+				return logger.RedactError(err, "could not template wait.cluster.condition")
 			}
 		}
 		err := runWaitClusterAction(ctx, &cluster, timeout)
 		if err != nil && cluster != *waitCfg.Cluster {
-			return &waitActionError{"cluster wait failed", err}
+			return logger.RedactError(err, "cluster wait failed")
 		}
 		return err
 	case waitCfg.Network != nil:
@@ -216,30 +216,23 @@ func runWaitAction(ctx context.Context, action api.Action, variableConfig *varia
 		if applyTemplates != nil {
 			var err error
 			if network.Protocol, err = applyTemplates(network.Protocol); err != nil {
-				return &waitActionError{"could not template wait.network.protocol", err}
+				return logger.RedactError(err, "could not template wait.network.protocol")
 			}
 			if network.Address, err = applyTemplates(network.Address); err != nil {
-				return &waitActionError{"could not template wait.network.address", err}
+				return logger.RedactError(err, "could not template wait.network.address")
 			}
 		}
 		err := runWaitNetworkAction(ctx, &network, timeout)
-		if err != nil && network != *waitCfg.Network {
-			return &waitActionError{"network wait failed", err}
+		// HTTP waits already redact the address in their returned diagnostics.
+		protocol := strings.ToLower(network.Protocol)
+		if err != nil && network != *waitCfg.Network && protocol != "http" && protocol != "https" {
+			return logger.RedactError(err, "network wait failed")
 		}
 		return err
 	default:
 		return fmt.Errorf("wait action is missing a cluster or network")
 	}
 }
-
-// waitActionError keeps expanded wait arguments out of diagnostic messages.
-type waitActionError struct {
-	message string
-	cause   error
-}
-
-func (e *waitActionError) Error() string { return e.message }
-func (e *waitActionError) Unwrap() error { return e.cause }
 
 func templateString(s string, templates map[string]*variables.TextTemplate) string {
 	// Replace ${VAR} syntax (unambiguous due to braces).
