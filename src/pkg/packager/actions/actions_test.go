@@ -7,7 +7,10 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -44,6 +47,32 @@ func TestWaitActionDoesNotLogExpandedCredentials(t *testing.T) {
 	require.Contains(t, output.String(), "running network wait action")
 	require.Contains(t, output.String(), "Check Git endpoint")
 	require.NotContains(t, output.String(), credential)
+}
+
+func TestHTTPWaitActionFailureShowsOriginAfterTemplating(t *testing.T) {
+	const credential = "test-git-credential"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	seconds := 1
+	address := strings.TrimPrefix(server.URL, "http://") + "/health?token={{ .State.Git.PushPassword }}"
+	action := api.Action{
+		Wait:             &api.ActionWait{Network: &api.ActionWaitNetwork{Protocol: "http", Address: address}},
+		EnableTemplating: true,
+		MaxTotalSeconds:  &seconds,
+	}
+	err := Run(t.Context(), t.TempDir(), []api.Action{action}, RunOptions{
+		VariableConfig: &variables.VariableConfig{},
+		StateAccess: template.StateAccess{
+			State:      &state.State{GitServer: state.GitServerInfo{PushPassword: credential}},
+			AccessKeys: []api.StateAccessKey{api.StateAccessGitCredentials},
+		},
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, server.URL)
+	require.NotContains(t, err.Error(), "/health")
+	require.NotContains(t, err.Error(), credential)
 }
 
 func TestRunActionPreservesFailureCause(t *testing.T) {

@@ -465,11 +465,12 @@ func waitForNetwork(
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		if ctx.Err() != nil {
-			return fmt.Errorf("wait cancelled: %w", ctx.Err())
+			err = fmt.Errorf("wait cancelled: %w", ctx.Err())
+		} else {
+			err = fmt.Errorf("wait timed out: %w", context.DeadlineExceeded)
 		}
-		return fmt.Errorf("wait timed out: %w", context.DeadlineExceeded)
 	}
-	return err
+	return logger.CleanURLError(err, protocol+"://"+address)
 }
 
 func probeNetwork(ctx context.Context, protocol string, address string, condition string, waitInterval time.Duration) (bool, error) {
