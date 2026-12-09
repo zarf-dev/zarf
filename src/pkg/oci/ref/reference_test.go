@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-package ociref_test
+package ref_test
 
 import (
 	"testing"
@@ -9,7 +9,7 @@ import (
 	"github.com/opencontainers/go-digest"
 	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/stretchr/testify/require"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 )
 
 func TestParseReferencePreservesTagAndDigest(t *testing.T) {
@@ -17,7 +17,7 @@ func TestParseReferencePreservesTagAndDigest(t *testing.T) {
 
 	pinned := digest.FromString("manifest").String()
 	address := "registry.example.com/team/package:release@" + pinned
-	ref, err := ociref.Parse("oci://" + address)
+	ref, err := ref.Parse("oci://" + address)
 
 	require.NoError(t, err)
 	require.Equal(t, "registry.example.com", ref.Registry)
@@ -40,7 +40,7 @@ func TestParseRegistryHost(t *testing.T) {
 		{"http://[::1]:5000/team/package", "[::1]:5000", "[::1]:5000"},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
-			ref, err := ociref.Parse(tc.input)
+			ref, err := ref.Parse(tc.input)
 			require.NoError(t, err)
 			require.Equal(t, tc.registry, ref.Registry)
 			require.Equal(t, tc.host, ref.Host())
@@ -59,7 +59,7 @@ func TestParseRejectsInvalidReference(t *testing.T) {
 		"registry.example.com/team/package@sha256:123",
 	} {
 		t.Run(input, func(t *testing.T) {
-			_, err := ociref.Parse(input)
+			_, err := ref.Parse(input)
 			require.ErrorIs(t, err, errdef.ErrInvalidReference)
 		})
 	}
@@ -68,20 +68,20 @@ func TestParseRejectsInvalidReference(t *testing.T) {
 func TestRegistryOnlyReference(t *testing.T) {
 	t.Parallel()
 
-	ref := ociref.Reference{Registry: "localhost:5000"}
-	namespace, err := ociref.ParseNamespace("oci://LOCALHOST:5000/")
+	registry := ref.Reference{Registry: "localhost:5000"}
+	namespace, err := ref.ParseNamespace("oci://LOCALHOST:5000/")
 	require.NoError(t, err)
-	require.Equal(t, ociref.Namespace{Registry: ref.Registry}, namespace)
-	require.ErrorIs(t, ref.Validate(), errdef.ErrInvalidReference)
-	require.Equal(t, "localhost:5000", ref.String())
+	require.Equal(t, ref.Namespace{Registry: registry.Registry}, namespace)
+	require.ErrorIs(t, registry.Validate(), errdef.ErrInvalidReference)
+	require.Equal(t, "localhost:5000", registry.String())
 }
 
 func TestParseNamespaceNestedPath(t *testing.T) {
 	t.Parallel()
 
-	namespace, err := ociref.ParseNamespace("https://Example.com/team/project/")
+	namespace, err := ref.ParseNamespace("https://Example.com/team/project/")
 	require.NoError(t, err)
-	require.Equal(t, ociref.Namespace{Registry: "example.com", Path: "team/project"}, namespace)
+	require.Equal(t, ref.Namespace{Registry: "example.com", Path: "team/project"}, namespace)
 	require.Equal(t, "example.com/team/project", namespace.String())
 }
 
@@ -95,7 +95,7 @@ func TestParseNamespaceRejectsInvalidInput(t *testing.T) {
 		"example.com/team/../other",
 	} {
 		t.Run(input, func(t *testing.T) {
-			_, err := ociref.ParseNamespace(input)
+			_, err := ref.ParseNamespace(input)
 			require.ErrorIs(t, err, errdef.ErrInvalidReference)
 		})
 	}

@@ -18,7 +18,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/types"
 
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -47,7 +47,7 @@ type PublishFromOCIOptions struct {
 // under the destination selector when present, then falls back to the source tag
 // or digest. A digest selector preserves the complete source graph and must match
 // its root digest.
-func PublishFromReference(ctx context.Context, src ociref.Reference, dst ociref.Reference, opts PublishFromOCIOptions) (err error) {
+func PublishFromReference(ctx context.Context, src ref.Reference, dst ref.Reference, opts PublishFromOCIOptions) (err error) {
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -128,13 +128,13 @@ type PublishPackageOptions struct {
 // PublishPackageToReference takes a package layout and pushes the package to the given registry.
 // dst identifies a registry or namespace. The returned artifact reference is
 // derived from the package metadata and any tag override in opts.
-func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLayout, dst ociref.Namespace, opts PublishPackageOptions) (ociref.Reference, error) {
+func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLayout, dst ref.Namespace, opts PublishPackageOptions) (ref.Reference, error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
 	if opts.Retries <= 0 {
 		if opts.Retries < 0 {
-			return ociref.Reference{}, fmt.Errorf("retries cannot be negative")
+			return ref.Reference{}, fmt.Errorf("retries cannot be negative")
 		}
 		l.Debug("retries set to default", "retries", defaultPublishRetries)
 		opts.Retries = defaultPublishRetries
@@ -143,10 +143,10 @@ func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLay
 	// Validate inputs
 	l.Debug("validating PublishOpts")
 	if err := dst.Validate(); err != nil {
-		return ociref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
+		return ref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
 	if pkgLayout == nil {
-		return ociref.Reference{}, fmt.Errorf("package layout must be specified")
+		return ref.Reference{}, fmt.Errorf("package layout must be specified")
 	}
 
 	internalv1alpha1.WarnIfDeprecated(ctx, pkgLayout.Definition())
@@ -157,14 +157,14 @@ func PublishPackageToReference(ctx context.Context, pkgLayout *layout.PackageLay
 	// Build Reference for remote from registry location and pkg
 	pkgRef, err := zoci.PackageReferenceWithOptions(dst, pkgLayout.Definition(), referenceOptions)
 	if err != nil {
-		return ociref.Reference{}, err
+		return ref.Reference{}, err
 	}
 
 	if err := pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.RegistryTLS,
 	}); err != nil {
-		return ociref.Reference{}, err
+		return ref.Reference{}, err
 	}
 
 	return pkgRef, nil
@@ -198,13 +198,13 @@ type PublishSkeletonOptions struct {
 // and returns the reference built from the package metadata and any tag override.
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
-func PublishSkeletonTo(ctx context.Context, path string, destination ociref.Namespace, opts PublishSkeletonOptions) (_ ociref.Reference, err error) {
+func PublishSkeletonTo(ctx context.Context, path string, destination ref.Namespace, opts PublishSkeletonOptions) (_ ref.Reference, err error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
 	if opts.Retries <= 0 {
 		if opts.Retries < 0 {
-			return ociref.Reference{}, fmt.Errorf("retries cannot be negative")
+			return ref.Reference{}, fmt.Errorf("retries cannot be negative")
 		}
 		l.Debug("retries set to default", "retries", defaultPublishRetries)
 		opts.Retries = defaultPublishRetries
@@ -213,15 +213,15 @@ func PublishSkeletonTo(ctx context.Context, path string, destination ociref.Name
 	// Validate inputs
 	l.Debug("validating PublishOpts")
 	if err := destination.Validate(); err != nil {
-		return ociref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
+		return ref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
 	if path == "" {
-		return ociref.Reference{}, fmt.Errorf("path must be specified")
+		return ref.Reference{}, fmt.Errorf("path must be specified")
 	}
 
 	cachePath, err := utils.ResolveCachePath(opts.CachePath)
 	if err != nil {
-		return ociref.Reference{}, err
+		return ref.Reference{}, err
 	}
 	opts.CachePath = cachePath
 
@@ -237,7 +237,7 @@ func PublishSkeletonTo(ctx context.Context, path string, destination ociref.Name
 		},
 	})
 	if err != nil {
-		return ociref.Reference{}, err
+		return ref.Reference{}, err
 	}
 	defer func() {
 		err = errors.Join(err, loaded.Close())
@@ -246,7 +246,7 @@ func PublishSkeletonTo(ctx context.Context, path string, destination ociref.Name
 	internalv1alpha1.WarnAuthorIfDeprecated(ctx, pkg)
 	for _, comp := range pkg.Components {
 		if comp.ImageArchives != nil {
-			return ociref.Reference{}, fmt.Errorf("cannot publish skeleton package with image archives")
+			return ref.Reference{}, fmt.Errorf("cannot publish skeleton package with image archives")
 		}
 	}
 	// Create skeleton buildpath
@@ -256,7 +256,7 @@ func PublishSkeletonTo(ctx context.Context, path string, destination ociref.Name
 	}
 	pkgLayout, err := assemble.AssembleSkeleton(ctx, loaded, createOpts)
 	if err != nil {
-		return ociref.Reference{}, fmt.Errorf("unable to create skeleton: %w", err)
+		return ref.Reference{}, fmt.Errorf("unable to create skeleton: %w", err)
 	}
 	referenceOptions := zoci.ReferenceFromMetadataOptions{
 		Tag: opts.Tag,
@@ -264,20 +264,20 @@ func PublishSkeletonTo(ctx context.Context, path string, destination ociref.Name
 	// Build Reference for remote from registry location and pkg
 	pkgRef, err := zoci.PackageReferenceWithOptions(destination, pkgLayout.Definition(), referenceOptions)
 	if err != nil {
-		return ociref.Reference{}, err
+		return ref.Reference{}, err
 	}
 	err = pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
 	})
 	if err != nil {
-		return ociref.Reference{}, err
+		return ref.Reference{}, err
 	}
 	return pkgRef, nil
 }
 
 // pushToRemote pushes a package to the given reference
-func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref ociref.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptionsV2) error {
+func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref ref.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptionsV2) error {
 	arch := layout.Definition().Metadata.Architecture
 	// Set platform
 	platform := ociv2.PlatformForArch(arch)

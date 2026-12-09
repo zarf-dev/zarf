@@ -21,7 +21,7 @@ import (
 	"github.com/oras-project/oras-go/v3/errdef"
 	orasremote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
@@ -29,7 +29,7 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
-	ref := ociref.Reference{
+	ref := ref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "packages",
 		Tag:        "example",
@@ -165,7 +165,7 @@ func TestCopyLayersReportsProgress(t *testing.T) {
 		body, err := content.FetchAll(ctx, source, manifest)
 		require.NoError(t, err)
 
-		remote, err := NewOrasRemote(ctx, ociref.Reference{Registry: "example.com", Repository: "packages", Tag: "latest"},
+		remote, err := NewOrasRemote(ctx, ref.Reference{Registry: "example.com", Repository: "packages", Tag: "latest"},
 			ocispec.Platform{}, WithCache(source))
 		require.NoError(t, err)
 		remote.Repo().Registry.Client = staticResponseClient{body: body, desc: manifest}
@@ -212,7 +212,7 @@ func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
 	layer := []byte("package layer")
 	layerDesc := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeImageLayer, layer)
 	manifest := testutil.PushSinglePlatformImageWithLayer(ctx, t, repo, "amd64", layerDesc)
-	ref := ociref.Reference{Registry: address, Repository: "packages", Tag: "untagged", Digest: manifest.Digest.String()}
+	ref := ref.Reference{Registry: address, Repository: "packages", Tag: "untagged", Digest: manifest.Digest.String()}
 
 	cacheDir := t.TempDir()
 	remote, err := NewOrasRemote(ctx, ref, PlatformForArch("amd64"), WithCacheDir(cacheDir), WithPlainHTTP(true))

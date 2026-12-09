@@ -26,7 +26,7 @@ import (
 
 	"github.com/mholt/archives"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 
 	"github.com/zarf-dev/zarf/src/config"
@@ -129,7 +129,7 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (_ *layout.PackageLayout,
 	}
 
 	platform := ociv2.PlatformForArch(opts.Architecture)
-	ref, err := ociref.Parse(opts.Source)
+	ref, err := ref.Parse(opts.Source)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse OCI reference %q: %w", opts.Source, err)
 	}

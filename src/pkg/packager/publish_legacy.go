@@ -13,14 +13,14 @@ import (
 
 // PublishFromOCI copies a package between OCI registries.
 //
-// Deprecated: Use [PublishFromReference] with ociref.Reference.
+// Deprecated: Use [PublishFromReference] with ref.Reference.
 func PublishFromOCI(ctx context.Context, src, dst registry.Reference, opts PublishFromOCIOptions) error {
 	return ocicompat.WithLegacyErrors(PublishFromReference(ctx, ocicompat.FromLegacy(src), ocicompat.FromLegacy(dst), opts))
 }
 
 // PublishPackage publishes a package to a registry namespace.
 //
-// Deprecated: Use [PublishPackageToReference] with ociref.Namespace.
+// Deprecated: Use [PublishPackageToReference] with ref.Namespace.
 func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst registry.Reference, opts PublishPackageOptions) (registry.Reference, error) {
 	destination, err := ocicompat.NamespaceFromLegacy(dst)
 	if err != nil {
@@ -33,7 +33,7 @@ func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst re
 // PublishSkeleton publishes a v1alpha1 skeleton to a registry namespace.
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
-// Use [PublishSkeletonTo] to publish to an ociref.Namespace.
+// Use [PublishSkeletonTo] to publish to a ref.Namespace.
 func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, opts PublishSkeletonOptions) (registry.Reference, error) {
 	destination, err := ocicompat.NamespaceFromLegacy(ref)
 	if err != nil {

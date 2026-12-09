@@ -20,7 +20,7 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/agent/operations"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	admission "k8s.io/api/admission/v1"
@@ -101,7 +101,7 @@ func anyZarfServiceUsable(requiresGit, requiresRegistry bool, s *state.State) bo
 }
 
 func getManifestConfigMediaType(ctx context.Context, zarfState *state.State, transport http.RoundTripper, imageAddress string) (string, error) {
-	ref, err := ociref.Parse(imageAddress)
+	ref, err := ref.Parse(imageAddress)
 	if err != nil {
 		return "", err
 	}
@@ -155,7 +155,7 @@ func unwrapRetryTransport(rt http.RoundTripper) http.RoundTripper {
 	return rt
 }
 
-func fetchManifestBytes(ctx context.Context, ref ociref.Reference, client *auth.Client, plainHTTP bool) ([]byte, error) {
+func fetchManifestBytes(ctx context.Context, ref ref.Reference, client *auth.Client, plainHTTP bool) ([]byte, error) {
 	repo, err := orasRemote.NewRepository(ref.Registry + "/" + ref.Repository)
 	if err != nil {
 		return nil, err

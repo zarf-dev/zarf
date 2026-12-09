@@ -12,17 +12,17 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
 type PullInspectTestSuite struct {
 	suite.Suite
 	*require.Assertions
-	Reference ociref.Reference
+	Reference ref.Reference
 }
 
-var badPullInspectRef = ociref.Reference{
+var badPullInspectRef = ref.Reference{
 	Registry:   "localhost:5000",
 	Repository: "zarf-test",
 	Tag:        "bad-tag",

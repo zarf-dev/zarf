@@ -12,7 +12,7 @@ import (
 
 	"github.com/oras-project/oras-go/v3"
 	"github.com/stretchr/testify/require"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/test/testutil"
@@ -102,8 +102,8 @@ func TestPushRequiresClusterForZarfManagedMTLS(t *testing.T) {
 	require.EqualError(t, err, "registry uses Zarf-managed mTLS, but no cluster is available to obtain its client certificate")
 }
 
-func verifyImageExists(ctx context.Context, t *testing.T, ref string) {
-	artifact, err := ociref.Parse(ref)
+func verifyImageExists(ctx context.Context, t *testing.T, image string) {
+	artifact, err := ref.Parse(image)
 	require.NoError(t, err)
 	repo := testutil.NewRepo(t, artifact.Registry+"/"+artifact.Repository)
 	_, err = oras.Resolve(ctx, repo, artifact.GetReference(), oras.DefaultResolveOptions)

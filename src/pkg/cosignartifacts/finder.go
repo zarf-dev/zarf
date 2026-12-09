@@ -16,7 +16,7 @@ import (
 	"github.com/oras-project/oras-go/v3/registry/remote/auth"
 	ociremote "github.com/sigstore/cosign/v3/pkg/oci/remote"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/types"
@@ -106,7 +106,7 @@ func (f *Finder) imageDigestRef(ctx context.Context, reference string, parsedRef
 }
 
 func (f *Finder) resolve(ctx context.Context, reference string, plainHTTP bool) (ocispec.Descriptor, error) {
-	ref, err := ociref.Parse(reference)
+	ref, err := ref.Parse(reference)
 	if err != nil {
 		return ocispec.Descriptor{}, err
 	}

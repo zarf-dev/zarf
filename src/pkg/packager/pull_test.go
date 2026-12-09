@@ -22,7 +22,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
@@ -67,7 +67,7 @@ func TestPull(t *testing.T) {
 func TestLoadPackagePinsManifestWhenTagMoves(t *testing.T) {
 	ctx := testutil.TestContext(t)
 	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)
-	ref := ociref.Reference{Registry: address, Repository: "package", Tag: "stable"}
+	ref := ref.Reference{Registry: address, Repository: "package", Tag: "stable"}
 	repo := testutil.NewRepo(t, address+"/"+ref.Repository)
 	remoteOptions := defaultTestRemoteOptions()
 	platform := ociv2.PlatformForArch("amd64")

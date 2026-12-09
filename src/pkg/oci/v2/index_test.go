@@ -17,7 +17,7 @@ import (
 	"github.com/oras-project/oras-go/v3/content/memory"
 	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/stretchr/testify/require"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
@@ -25,7 +25,7 @@ func TestStageIndexAndTag(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
-	ref := ociref.Reference{
+	ref := ref.Reference{
 		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Repository: "components",
 		Tag:        "example",
@@ -96,7 +96,7 @@ func TestStageIndexRejectsMismatchedDescriptor(t *testing.T) {
 	expected := []byte(`{"schemaVersion":2,"manifests":[]}`)
 	received := []byte(`{"schemaVersion":3,"manifests":[]}`)
 	descriptor := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, expected)
-	remote, err := NewOrasRemote(t.Context(), ociref.Reference{Registry: "example.com", Repository: "components", Tag: "original"}, ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
+	remote, err := NewOrasRemote(t.Context(), ref.Reference{Registry: "example.com", Repository: "components", Tag: "original"}, ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
 	require.NoError(t, err)
 	remote.Repo().Registry.Client = staticResponseClient{body: received, desc: descriptor}
 

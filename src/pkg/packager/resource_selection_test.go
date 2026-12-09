@@ -14,7 +14,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
-	ociref "github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
@@ -83,7 +83,7 @@ components:
 	})
 	require.NoError(t, err)
 
-	registryRef := ociref.Namespace{
+	registryRef := ref.Namespace{
 		Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t),
 		Path:     "granular-resources",
 	}
