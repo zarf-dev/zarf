@@ -20,6 +20,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	legacyoci "github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The deprecated SDK signatures expose the original OCI types.
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
 	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -249,11 +250,18 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
 		report := oci.DefaultReport(l, "package pull in progress", ref)
-		err := oci.WithCopyProgress(ctx, dst, oci.SumDescsSize(layersToPull), report, func(target orasv3.Target) error {
+		err := oci.WithCopyProgress(ctx, dst, spec.SumDescsSize(layersToPull), report, func(target orasv3.Target) error {
 			return r.CopyToTarget(ctx, layersToPull, target, copyOpts)
 		})
 		return nil, err
 	})
+}
+
+func unwrapLegacyManifest(root *legacyoci.Manifest) *ocispec.Manifest {
+	if root == nil {
+		return nil
+	}
+	return &root.Manifest
 }
 
 // FetchZarfYAML reads the package definition from root.
@@ -262,7 +270,7 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 //
 // TODO: remove after v1.5.0
 func FetchZarfYAML(ctx context.Context, root *legacyoci.Manifest, fetcher content.Fetcher) (api.Package, error) {
-	pkg, err := FetchPackageDefinition(ctx, (*oci.Manifest)(root), fetcher)
+	pkg, err := FetchPackageDefinition(ctx, unwrapLegacyManifest(root), fetcher)
 	return pkg, ocicompat.WithLegacyErrors(err)
 }
 
@@ -298,7 +306,7 @@ func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 //
 // TODO: remove after v1.5.0
 func AssembleLayers(ctx context.Context, root *legacyoci.Manifest, fetcher content.Fetcher, selection LayerSelection) ([]ocispec.Descriptor, error) {
-	layers, err := AssemblePackageLayers(ctx, (*oci.Manifest)(root), fetcher, selection)
+	layers, err := AssemblePackageLayers(ctx, unwrapLegacyManifest(root), fetcher, selection)
 	return layers, ocicompat.WithLegacyErrors(err)
 }
 
@@ -308,7 +316,7 @@ func AssembleLayers(ctx context.Context, root *legacyoci.Manifest, fetcher conte
 //
 // TODO: remove after v1.5.0
 func LayersFromComponents(root *legacyoci.Manifest, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
-	layers, images, err := PackageLayersFromComponents((*oci.Manifest)(root), pkg, requestedComponents)
+	layers, images, err := PackageLayersFromComponents(unwrapLegacyManifest(root), pkg, requestedComponents)
 	return layers, images, ocicompat.WithLegacyErrors(err)
 }
 
@@ -318,7 +326,7 @@ func LayersFromComponents(root *legacyoci.Manifest, pkg api.Package, requestedCo
 //
 // TODO: remove after v1.5.0
 func LayersFromImages(ctx context.Context, root *legacyoci.Manifest, fetcher content.Fetcher, imageList map[string]bool) ([]ocispec.Descriptor, error) {
-	layers, err := PackageLayersFromImages(ctx, (*oci.Manifest)(root), fetcher, imageList)
+	layers, err := PackageLayersFromImages(ctx, unwrapLegacyManifest(root), fetcher, imageList)
 	return layers, ocicompat.WithLegacyErrors(err)
 }
 

@@ -12,14 +12,15 @@ import (
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
+	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
 	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 )
 
 // FetchPackageDefinition fetches and parses the zarf.yaml layer of an already-fetched root manifest.
-func FetchPackageDefinition(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher) (api.Package, error) {
-	descriptor := root.Locate(layout.ZarfYAML)
-	if oci.IsEmptyDescriptor(descriptor) {
+func FetchPackageDefinition(ctx context.Context, root *ocispec.Manifest, fetcher content.Fetcher) (api.Package, error) {
+	descriptor := spec.LocateLayer(root, layout.ZarfYAML)
+	if spec.IsEmptyDescriptor(descriptor) {
 		return api.Package{}, fmt.Errorf("unable to find %s in the manifest", layout.ZarfYAML)
 	}
 	b, err := content.FetchAll(ctx, fetcher, descriptor)
