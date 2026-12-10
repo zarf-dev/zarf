@@ -86,12 +86,15 @@ type InstallUpgradeOptions struct {
 
 // InstallOrUpgradeChart performs a helm install of the given chart.
 func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *chartv2.Chart, values common.Values, opts InstallUpgradeOptions) (_ state.ConnectStrings, _ string, err error) {
+	start := time.Now()
 	operation, target := chartDeployment, []any{"chart", zarfChart.Name}
 	if opts.ManifestName != "" {
 		operation, target = manifestDeployment, []any{"manifest", opts.ManifestName}
 	}
-	ctx, l := logger.Start(ctx, operation, append(target, "namespace", zarfChart.Namespace)...)
-	defer l.End(&err)
+	l := logger.NewScope(ctx, operation, append(target, "namespace", zarfChart.Namespace)...)
+	l.InfoContext(ctx, operation.Message, logger.Event(logger.Started))
+	ctx = l.Context()
+	defer func() { err = l.WrapErr(err) }()
 	source := zarfChart.SourceURL()
 	if source == "" {
 		source = "Zarf-generated"
@@ -170,12 +173,14 @@ func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *char
 		}
 
 		// Attempt to rollback on a failed upgrade.
-		_, rollbackLog := logger.Start(ctx, chartRollback)
+		rollbackStart := time.Now()
+		rollbackLog := logger.NewScope(ctx, chartRollback)
+		rollbackLog.InfoContext(ctx, chartRollback.Message, logger.Event(logger.Started))
 		err = rollbackChart(zarfChart, previouslyDeployedRelease, actionConfig, opts.Timeout, opts.ForceConflicts)
 		if err != nil {
 			return nil, zarfChart.ReleaseName, fmt.Errorf("%w: unable to rollback: %w", installErr, rollbackLog.WrapErr(err))
 		}
-		rollbackLog.InfoComplete()
+		rollbackLog.InfoContext(rollbackLog.Context(), chartRollback.Message, logger.Event(logger.Completed), logger.Duration(time.Since(rollbackStart)))
 		return nil, zarfChart.ReleaseName, installErr
 	}
 
@@ -208,7 +213,7 @@ func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *char
 		l.Debug("readiness checks skipped", "reason", "waiting is disabled for this chart")
 	}
 
-	l.InfoComplete("healthChecks", healthCheckResult)
+	l.InfoContext(ctx, operation.Message, logger.Event(logger.Completed), logger.String("healthChecks", healthCheckResult), logger.Duration(time.Since(start)))
 
 	// return any collected connect strings for zarf connect.
 	return postRender.connectStrings, zarfChart.ReleaseName, nil
