@@ -18,9 +18,9 @@ import (
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The deprecated SDK signatures expose the original OCI types.
+	legacyoci "github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The deprecated SDK signatures expose the original OCI types.
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
@@ -55,7 +55,7 @@ type RemoteClientOptions struct {
 //
 // Deprecated: Use [RemoteV2].
 type Remote struct {
-	*oci.OrasRemote
+	*legacyoci.OrasRemote
 }
 
 // NewRemote returns an ORAS remote repository configured with Zarf's
@@ -65,17 +65,17 @@ type Remote struct {
 //
 // TODO: remove after v1.5.0
 func NewRemote(ctx context.Context, url string, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
-	modifiers := []oci.Modifier{
-		oci.WithLogger(logger.From(ctx)),
-		oci.WithUserAgent("zarf/" + config.CLIVersion),
-		oci.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
-		oci.WithRegistryTLS(options.RegistryTLS),
+	modifiers := []legacyoci.Modifier{
+		legacyoci.WithLogger(logger.From(ctx)),
+		legacyoci.WithUserAgent("zarf/" + config.CLIVersion),
+		legacyoci.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
+		legacyoci.WithRegistryTLS(options.RegistryTLS),
 	}
 	if options.CredentialFunc != nil {
-		modifiers = append(modifiers, oci.WithCredentialFunc(options.CredentialFunc))
+		modifiers = append(modifiers, legacyoci.WithCredentialFunc(options.CredentialFunc))
 	}
 	if options.Transport != nil {
-		modifiers = append(modifiers, oci.WithTransport(options.Transport))
+		modifiers = append(modifiers, legacyoci.WithTransport(options.Transport))
 	}
 	if options.CachePath != "" {
 		cacheModifier, err := GetOCICacheModifier(options.CachePath)
@@ -85,7 +85,7 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 		modifiers = append(modifiers, cacheModifier)
 	}
 
-	orasRemote, err := oci.NewOrasRemote(url, platform, modifiers...)
+	orasRemote, err := legacyoci.NewOrasRemote(url, platform, modifiers...)
 	if err != nil {
 		return nil, err
 	}
@@ -109,17 +109,17 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 	return remote, nil
 }
 
-// GetOCICacheModifier takes in a Zarf cachePath and uses it to return an oci.WithCache modifier
+// GetOCICacheModifier returns a [legacyoci.WithCache] modifier for the Zarf cache path.
 //
-// Deprecated: Use ociv2.WithCacheDir.
+// Deprecated: Use [oci.WithCacheDir].
 //
 // TODO: remove after v1.5.0
-func GetOCICacheModifier(cachePath string) (oci.Modifier, error) {
+func GetOCICacheModifier(cachePath string) (legacyoci.Modifier, error) {
 	ociCache, err := ociDirectory.NewStorage(filepath.Join(cachePath, ImageCacheDirectory))
 	if err != nil {
 		return nil, err
 	}
-	return oci.WithCache(ociCache), nil
+	return legacyoci.WithCache(ociCache), nil
 }
 
 // PushPackage publishes the zarf package to the remote repository.
@@ -153,11 +153,11 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 		"size", utils.ByteFormat(float64(totalSize), 2),
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
-	report := ociv2.DefaultReport(r.Log(), "package publish in progress", r.Repo().Reference.String())
+	report := oci.DefaultReport(r.Log(), "package publish in progress", r.Repo().Reference.String())
 	err = Retry(ctx, opts.Retries, func() error {
 		// Copy the manifest and its dependencies without tagging
 		// UpdateIndex publishes the index under the destination tag
-		if err := ociv2.WithCopyProgress(ctx, r.Repo(), totalSize, report, func(target orasv3.Target) error {
+		if err := oci.WithCopyProgress(ctx, r.Repo(), totalSize, report, func(target orasv3.Target) error {
 			return oras.CopyGraph(ctx, pkgLayout, target, manifestDesc, copyOpts.CopyGraphOptions)
 		}); err != nil {
 			return err
@@ -248,8 +248,8 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 		}
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
-		report := ociv2.DefaultReport(l, "package pull in progress", ref)
-		err := ociv2.WithCopyProgress(ctx, dst, ociv2.SumDescsSize(layersToPull), report, func(target orasv3.Target) error {
+		report := oci.DefaultReport(l, "package pull in progress", ref)
+		err := oci.WithCopyProgress(ctx, dst, oci.SumDescsSize(layersToPull), report, func(target orasv3.Target) error {
 			return r.CopyToTarget(ctx, layersToPull, target, copyOpts)
 		})
 		return nil, err
@@ -261,8 +261,8 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 // Deprecated: Use [FetchPackageDefinition].
 //
 // TODO: remove after v1.5.0
-func FetchZarfYAML(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher) (api.Package, error) {
-	pkg, err := FetchPackageDefinition(ctx, (*ociv2.Manifest)(root), fetcher)
+func FetchZarfYAML(ctx context.Context, root *legacyoci.Manifest, fetcher content.Fetcher) (api.Package, error) {
+	pkg, err := FetchPackageDefinition(ctx, (*oci.Manifest)(root), fetcher)
 	return pkg, ocicompat.WithLegacyErrors(err)
 }
 
@@ -289,7 +289,7 @@ func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 	if err != nil {
 		return nil, err
 	}
-	return oci.FetchJSONFile[*ocispec.Index](ctx, r, root, layout.IndexPath)
+	return legacyoci.FetchJSONFile[*ocispec.Index](ctx, r, root, layout.IndexPath)
 }
 
 // AssembleLayers returns the descriptors for the requested resources.
@@ -297,8 +297,8 @@ func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 // Deprecated: Use [AssemblePackageLayers].
 //
 // TODO: remove after v1.5.0
-func AssembleLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, selection LayerSelection) ([]ocispec.Descriptor, error) {
-	layers, err := AssemblePackageLayers(ctx, (*ociv2.Manifest)(root), fetcher, selection)
+func AssembleLayers(ctx context.Context, root *legacyoci.Manifest, fetcher content.Fetcher, selection LayerSelection) ([]ocispec.Descriptor, error) {
+	layers, err := AssemblePackageLayers(ctx, (*oci.Manifest)(root), fetcher, selection)
 	return layers, ocicompat.WithLegacyErrors(err)
 }
 
@@ -307,8 +307,8 @@ func AssembleLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fet
 // Deprecated: Use [PackageLayersFromComponents].
 //
 // TODO: remove after v1.5.0
-func LayersFromComponents(root *oci.Manifest, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
-	layers, images, err := PackageLayersFromComponents((*ociv2.Manifest)(root), pkg, requestedComponents)
+func LayersFromComponents(root *legacyoci.Manifest, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
+	layers, images, err := PackageLayersFromComponents((*oci.Manifest)(root), pkg, requestedComponents)
 	return layers, images, ocicompat.WithLegacyErrors(err)
 }
 
@@ -317,8 +317,8 @@ func LayersFromComponents(root *oci.Manifest, pkg api.Package, requestedComponen
 // Deprecated: Use [PackageLayersFromImages].
 //
 // TODO: remove after v1.5.0
-func LayersFromImages(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, imageList map[string]bool) ([]ocispec.Descriptor, error) {
-	layers, err := PackageLayersFromImages(ctx, (*ociv2.Manifest)(root), fetcher, imageList)
+func LayersFromImages(ctx context.Context, root *legacyoci.Manifest, fetcher content.Fetcher, imageList map[string]bool) ([]ocispec.Descriptor, error) {
+	layers, err := PackageLayersFromImages(ctx, (*oci.Manifest)(root), fetcher, imageList)
 	return layers, ocicompat.WithLegacyErrors(err)
 }
 

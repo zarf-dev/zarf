@@ -9,7 +9,7 @@ import (
 	"log/slog"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
 )
@@ -18,16 +18,16 @@ import (
 type Report func(bytesRead, totalBytes int64)
 
 // Tracker reports OCI transfer progress.
-type Tracker ociv2.Tracker
+type Tracker oci.Tracker
 
 // StartReporting starts the progress reporter.
 func (t *Tracker) StartReporting(ctx context.Context) {
-	(*ociv2.Tracker)(t).StartReporting(ctx)
+	(*oci.Tracker)(t).StartReporting(ctx)
 }
 
 // StopReporting waits for the progress reporter to stop.
 func (t *Tracker) StopReporting() {
-	(*ociv2.Tracker)(t).StopReporting()
+	(*oci.Tracker)(t).StopReporting()
 }
 
 // TrackedTarget tracks progress while pushing to an ORAS v2 target.
@@ -38,38 +38,38 @@ type TrackedTarget struct {
 
 // DefaultReport creates a progress logger.
 //
-// Deprecated: Use [ociv2.DefaultReport].
+// Deprecated: Use [oci.DefaultReport].
 //
 // TODO: remove after v1.5.0
 func DefaultReport(l *slog.Logger, msg, name string) Report {
-	return Report(ociv2.DefaultReport(l, msg, name))
+	return Report(oci.DefaultReport(l, msg, name))
 }
 
 // NewTrackedTarget wraps an OCI target with progress tracking.
 //
-// Deprecated: Use [ociv2.NewTrackedTarget].
+// Deprecated: Use [oci.NewTrackedTarget].
 //
 // TODO: remove after v1.5.0
 func NewTrackedTarget(target oras.Target, totalBytes int64, reporter Report) *TrackedTarget {
-	tracked := ociv2.NewTrackedTarget(target, totalBytes, ociv2.Report(reporter))
+	tracked := oci.NewTrackedTarget(target, totalBytes, oci.Report(reporter))
 	return &TrackedTarget{Target: target, Tracker: (*Tracker)(tracked.Tracker)}
 }
 
 // CopyTarget returns a tracked target for ORAS v2 copy operations.
 //
-// Deprecated: Use [ociv2.TrackedTarget.CopyTarget].
+// Deprecated: Use [oci.TrackedTarget.CopyTarget].
 //
 // TODO: remove after v1.5.0
 func (tt *TrackedTarget) CopyTarget() oras.Target {
 	if _, ok := tt.Target.(registry.ReferencePusher); !ok {
 		return tt
 	}
-	tracked := ociv2.TrackedTarget{Target: tt.Target, Tracker: (*ociv2.Tracker)(tt.Tracker)}
+	tracked := oci.TrackedTarget{Target: tt.Target, Tracker: (*oci.Tracker)(tt.Tracker)}
 	return tracked.CopyTarget()
 }
 
 // Push copies content to the target and records progress.
 func (tt *TrackedTarget) Push(ctx context.Context, desc ocispec.Descriptor, reader io.Reader) error {
-	tracked := ociv2.TrackedTarget{Target: tt.Target, Tracker: (*ociv2.Tracker)(tt.Tracker)}
+	tracked := oci.TrackedTarget{Target: tt.Target, Tracker: (*oci.Tracker)(tt.Tracker)}
 	return tracked.Push(ctx, desc, reader)
 }

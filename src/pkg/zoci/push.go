@@ -12,7 +12,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 )
@@ -44,10 +44,10 @@ func (r *RemoteV2) PushPackage(ctx context.Context, pkgLayout *layout.PackageLay
 		"size", utils.ByteFormat(float64(totalSize), 2),
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
-	report := ociv2.DefaultReport(l, "package publish in progress", r.Reference().String())
+	report := oci.DefaultReport(l, "package publish in progress", r.Reference().String())
 	err = Retry(ctx, opts.Retries, func() error {
 		// Copy the manifest and its dependencies by digest.
-		if err := ociv2.WithCopyProgress(ctx, r.Repo(), totalSize, report, func(target oras.Target) error {
+		if err := oci.WithCopyProgress(ctx, r.Repo(), totalSize, report, func(target oras.Target) error {
 			return oras.CopyGraph(ctx, pkgLayout, target, manifestDesc, copyOpts.CopyGraphOptions)
 		}); err != nil {
 			return err
