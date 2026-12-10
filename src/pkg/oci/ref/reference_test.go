@@ -56,8 +56,8 @@ func TestParseRegistryHost(t *testing.T) {
 		registry string
 		host     string
 	}{
-		{"https://Docker.IO/library/alpine", "docker.io", "registry-1.docker.io"},
-		{"http://[::1]:5000/team/package", "[::1]:5000", "[::1]:5000"},
+		{"Docker.IO/library/alpine", "docker.io", "registry-1.docker.io"},
+		{"oci://[::1]:5000/team/package", "[::1]:5000", "[::1]:5000"},
 	} {
 		t.Run(tc.input, func(t *testing.T) {
 			ref, err := ref.Parse(tc.input)
@@ -101,7 +101,7 @@ func TestRegistryOnlyReference(t *testing.T) {
 func TestParseNamespaceNestedPath(t *testing.T) {
 	t.Parallel()
 
-	namespace, err := ref.ParseNamespace("https://Example.com/team/project/")
+	namespace, err := ref.ParseNamespace("Example.com/team/project/")
 	require.NoError(t, err)
 	require.Equal(t, "example.com", namespace.Registry())
 	require.Equal(t, "team/project", namespace.Path())

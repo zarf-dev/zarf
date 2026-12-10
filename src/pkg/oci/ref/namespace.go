@@ -28,11 +28,12 @@ func NewNamespace(registry, path string) (Namespace, error) {
 	return namespace, nil
 }
 
-// ParseNamespace parses a registry with an optional namespace path and scheme.
+// ParseNamespace parses a registry with an optional namespace path and oci:// prefix.
 // It lowercases the registry and removes a single trailing slash.
 func ParseNamespace(value string) (Namespace, error) {
-	for _, prefix := range []string{"oci://", "http://", "https://"} {
-		value = strings.TrimPrefix(value, prefix)
+	value, err := stripOCIScheme(value)
+	if err != nil {
+		return Namespace{}, err
 	}
 	registry, path, _ := strings.Cut(value, "/")
 	return NewNamespace(registry, path)
