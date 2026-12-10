@@ -118,7 +118,7 @@ func (c staticResponseClient) Do(request *http.Request) (*http.Response, error) 
 	}, nil
 }
 
-func pushManifest(ctx context.Context, t *testing.T, remote *OrasRemote, contents string) ocispec.Descriptor {
+func pushManifest(ctx context.Context, t *testing.T, remote *Remote, contents string) ocispec.Descriptor {
 	t.Helper()
 
 	store := memory.New()
@@ -134,7 +134,7 @@ func pushManifest(ctx context.Context, t *testing.T, remote *OrasRemote, content
 	return manifest
 }
 
-func resolveDescriptor(ctx context.Context, t *testing.T, remote *OrasRemote, tag string) ocispec.Descriptor {
+func resolveDescriptor(ctx context.Context, t *testing.T, remote *Remote, tag string) ocispec.Descriptor {
 	t.Helper()
 
 	descriptor, err := remote.Repo().Resolve(ctx, tag)
@@ -142,7 +142,7 @@ func resolveDescriptor(ctx context.Context, t *testing.T, remote *OrasRemote, ta
 	return descriptor
 }
 
-func readIndex(ctx context.Context, t *testing.T, remote *OrasRemote, tag string) ocispec.Index {
+func readIndex(ctx context.Context, t *testing.T, remote *Remote, tag string) ocispec.Index {
 	t.Helper()
 
 	descriptor, reader, err := remote.Repo().FetchReference(ctx, tag)

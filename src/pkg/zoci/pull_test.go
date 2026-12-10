@@ -67,7 +67,7 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 	// A cache could hide the second GET even when both files are copied independently.
 	orasRemote, err := ociv2.NewOrasRemote(ctx, ref, ocispec.Platform{}, ociv2.WithPlainHTTP(true))
 	require.NoError(t, err)
-	remote := &zoci.RemoteV2{OrasRemote: orasRemote}
+	remote := &zoci.RemoteV2{Remote: orasRemote}
 
 	assertContents := func(t *testing.T, dir, name string, expected []byte) {
 		t.Helper()
@@ -162,7 +162,7 @@ func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci
 	require.NoError(t, err)
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
-	platform := ociv2.PlatformForArch(pkgLayout.Definition().Build.Architecture)
+	platform := zoci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
 	remote, err := zoci.NewRemoteV2(ctx, packageRef, platform, zoci.RemoteClientOptionsV2{
 		CachePath:     tmpdir,
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
@@ -260,7 +260,7 @@ func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream str
 	})
 	require.NoError(t, err)
 
-	platform := ociv2.PlatformForArch(pkgLayout.Definition().Build.Architecture)
+	platform := zoci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
 	r, err := zoci.NewRemoteV2(ctx, packageRef, platform, zoci.RemoteClientOptionsV2{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})

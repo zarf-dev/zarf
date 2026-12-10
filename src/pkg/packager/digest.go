@@ -16,7 +16,6 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
@@ -69,7 +68,7 @@ func PackageDigest(ctx context.Context, source string, opts PackageDigestOptions
 		return depPkg.Digest, nil
 
 	case "oci":
-		platform := ociv2.PlatformForArch(helpers.ResolveArch(opts.Architecture))
+		platform := zoci.PlatformForArch(helpers.ResolveArch(opts.Architecture))
 		ref, err := ref.Parse(source)
 		if err != nil {
 			return "", fmt.Errorf("unable to connect to OCI registry: failed to parse OCI reference %q: %w", source, err)

@@ -51,7 +51,7 @@ func CopyPackageV2(ctx context.Context, src *RemoteV2, dst *RemoteV2, opts Publi
 		return fmt.Errorf("destination digest %s does not match source digest %s", selector.Digest, srcRef)
 	}
 
-	copyOpts := dst.OrasRemote.GetDefaultCopyOpts()
+	copyOpts := dst.Remote.GetDefaultCopyOpts()
 	copyOpts.Concurrency = opts.OCIConcurrency
 
 	err = Retry(ctx, opts.Retries,

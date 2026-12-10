@@ -16,6 +16,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
+	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
@@ -111,7 +112,7 @@ func TestPublishPackageMTLS(t *testing.T) {
 	}
 	ref, err := ref.Parse(sourceNamespace + packageRef)
 	require.NoError(t, err)
-	remote, err := ociv2.NewOrasRemote(ctx, ref, ociv2.PlatformForArch("amd64"), ociv2.WithRegistryTLS(&sourceTLS))
+	remote, err := ociv2.NewOrasRemote(ctx, ref, zoci.PlatformForArch("amd64"), ociv2.WithRegistryTLS(&sourceTLS))
 	require.NoError(t, err)
 	index, err := remote.Repo().Resolve(ctx, ref.Tag())
 	require.NoError(t, err)
