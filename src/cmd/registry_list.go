@@ -29,6 +29,10 @@ import (
 // registryListResponseHeaderTimeout matches the default used by images.PushOptions/PullOptions.
 const registryListResponseHeaderTimeout = 10 * time.Second
 
+// registryListTagPageSize matches Crane's default. Large unpaginated tag
+// listings can exceed ORAS's default 4 MiB metadata limit per response.
+const registryListTagPageSize = 1000
+
 func newRegistryListCommand() *cobra.Command {
 	var fullRef, omitDigestTags, plainHTTP, insecureSkipTLSVerify bool
 
@@ -174,7 +178,7 @@ func listRegistryTags(ctx context.Context, out io.Writer, conn registryConnectio
 		return err
 	}
 	repo.Registry.Client = conn.client
-	repo.TagListPageSize = 1000
+	repo.TagListPageSize = registryListTagPageSize
 
 	switch {
 	case conn.plainHTTPKnown:
