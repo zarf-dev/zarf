@@ -27,7 +27,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
 	legacyerrdef "oras.land/oras-go/v2/errdef"
@@ -52,7 +52,7 @@ func pullFromRemote(ctx context.Context, t *testing.T, packageRef string, archit
 		Architecture:      architecture,
 		Filter:            filters.Empty(),
 		VerifyBlobOptions: &verifyOpts,
-		RemoteClientOptionsV2: zoci.RemoteClientOptionsV2{
+		RemoteClientOptions: zoci.RemoteClientOptions{
 			CachePath:     cachePath,
 			RemoteOptions: remoteOptions,
 		},
@@ -180,13 +180,13 @@ func TestPublishSkeleton(t *testing.T) {
 			require.NoError(t, err)
 			expectedPkg = convert.PackageToV1alpha1(convert.PackageFromV1alpha1(expectedPkg))
 
-			rmt, err := zoci.NewRemoteV2(ctx, ref, zoci.PlatformForSkeleton(), zoci.RemoteClientOptionsV2{
+			rmt, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(v1alpha1.SkeletonArch), zoci.RemoteClientOptions{
 				RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 			})
 			require.NoError(t, err)
 
 			// Fetch from remote and compare
-			pkg, err := rmt.FetchZarfYAML(ctx)
+			pkg, err := rmt.FetchPackageDefinition(ctx)
 			require.NoError(t, err)
 
 			// HACK(mkcp): Match necessary fields to establish equality
@@ -220,11 +220,11 @@ func TestPublishSkeletonLegacyReference(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "simple-package", ref.Repository())
 	require.Equal(t, "legacy", ref.Tag())
-	remote, err := zoci.NewRemoteV2(ctx, ref, zoci.PlatformForSkeleton(), zoci.RemoteClientOptionsV2{
+	remote, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(v1alpha1.SkeletonArch), zoci.RemoteClientOptions{
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
 	require.NoError(t, err)
-	pkg, err := remote.FetchZarfYAML(ctx)
+	pkg, err := remote.FetchPackageDefinition(ctx)
 	require.NoError(t, err)
 	require.Equal(t, v1alpha1.SkeletonArch, pkg.Metadata.Architecture)
 }
@@ -333,7 +333,7 @@ func TestPublishPackageDeterministic(t *testing.T) {
 
 			// Attempt to get the digest
 			platform := zoci.PlatformForArch(layoutExpected.Definition().Build.Architecture)
-			remote, err := zoci.NewRemoteV2(ctx, packageRef, platform, zoci.RemoteClientOptionsV2{
+			remote, err := zoci.NewRemote(ctx, packageRef, platform, zoci.RemoteClientOptions{
 				RemoteOptions: tc.opts.RemoteOptions,
 			})
 			require.NoError(t, err)
@@ -539,7 +539,7 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 		Architecture: "amd64",
 		Filter:       filters.Empty(),
 		Connected:    true,
-		RemoteClientOptionsV2: zoci.RemoteClientOptionsV2{
+		RemoteClientOptions: zoci.RemoteClientOptions{
 			CachePath:     t.TempDir(),
 			RemoteOptions: defaultTestRemoteOptions(),
 		},
@@ -558,7 +558,7 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 		Architecture: "amd64",
 		Filter:       filters.Empty(),
 		Connected:    false,
-		RemoteClientOptionsV2: zoci.RemoteClientOptionsV2{
+		RemoteClientOptions: zoci.RemoteClientOptions{
 			CachePath:     t.TempDir(),
 			RemoteOptions: defaultTestRemoteOptions(),
 		},
@@ -572,7 +572,7 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 	require.NoError(t, err, "images directory should exist when pulled without Connected")
 }
 
-func TestCopyPackageV2DestinationPrecedence(t *testing.T) {
+func TestCopyPackageDestinationPrecedence(t *testing.T) {
 	ctx := testutil.TestContext(t)
 	remoteOptions := defaultTestRemoteOptions()
 	packagePath := filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst")
@@ -586,8 +586,8 @@ func TestCopyPackageV2DestinationPrecedence(t *testing.T) {
 	// The source tag is intentionally absent from the registry to exercise the digest pin.
 	sourceRef = testutil.OCIReference(t, sourceRef.Registry(), sourceRef.Repository(), "source-tag", index.Digest.String())
 	platform := zoci.PlatformForArch(pkg.Definition().Build.Architecture)
-	options := zoci.RemoteClientOptionsV2{RemoteOptions: remoteOptions}
-	source, err := zoci.NewRemoteV2(ctx, sourceRef, platform, options)
+	options := zoci.RemoteClientOptions{RemoteOptions: remoteOptions}
+	source, err := zoci.NewRemote(ctx, sourceRef, platform, options)
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
@@ -602,9 +602,9 @@ func TestCopyPackageV2DestinationPrecedence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			destinationRef := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), "test", tc.destinationTag, "")
-			destination, err := zoci.NewRemoteV2(ctx, destinationRef, platform, options)
+			destination, err := zoci.NewRemote(ctx, destinationRef, platform, options)
 			require.NoError(t, err)
-			require.NoError(t, zoci.CopyPackageV2(ctx, source, destination, zoci.PublishOptions{Tag: tc.override, Retries: 1}))
+			require.NoError(t, zoci.CopyPackage(ctx, source, destination, zoci.PublishOptions{Tag: tc.override, Retries: 1}))
 			published, err := destination.Repo().Resolve(ctx, tc.want)
 			require.NoError(t, err)
 			require.Equal(t, index.Digest, published.Digest)

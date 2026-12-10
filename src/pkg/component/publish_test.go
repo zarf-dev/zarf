@@ -27,7 +27,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/value"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
 	"oras.land/oras-go/v2/registry"
@@ -323,7 +323,7 @@ func TestPublishComponentDoesNotTagOnSigningFailure(t *testing.T) {
 	require.NoError(t, err)
 	componentRef, err := componentReference(destination, config)
 	require.NoError(t, err)
-	remote, err := zoci.NewRemoteV2(ctx, componentRef, ocispec.Platform{}, zoci.RemoteClientOptionsV2{
+	remote, err := zoci.NewRemote(ctx, componentRef, ocispec.Platform{}, zoci.RemoteClientOptions{
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
 	require.NoError(t, err)

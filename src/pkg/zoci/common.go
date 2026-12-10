@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-// Package zoci contains functions for interacting with Zarf packages stored in OCI registries.
 package zoci
 
 import (
@@ -13,45 +12,26 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
-	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/config"
-	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The legacy SDK retains this type in its public API.
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
+	zociv2 "github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/types"
+	ociDirectory "oras.land/oras-go/v2/content/oci"
+	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
 // LayerSelection controls optional OCI package layers to retrieve.
-// Metadata layers are always retrieved; a zero-value selection retrieves metadata only.
-type LayerSelection struct {
-	// RequestedComponents scopes component and image layers.
-	// A nil slice selects every package component; a non-nil empty slice selects none.
-	RequestedComponents []api.Component
-	// IncludeComponents retrieves component archive layers in the requested scope.
-	IncludeComponents bool
-	// IncludeImages retrieves image layers referenced by components in the requested scope.
-	IncludeImages bool
-	// SBOMs selects SBOM resources; nil skips SBOM layers.
-	SBOMs *SBOMSelection
-	// Attachments selects attachment resources; nil skips attachment layers.
-	Attachments *AttachmentSelection
-}
+type LayerSelection = zociv2.LayerSelection
 
 // SBOMSelection specifies which checksum-declared SBOM resources to retrieve.
-// Keys are exact component names or image references. A key selects every matching resource.
-// An empty key set selects every declared SBOM.
-type SBOMSelection struct {
-	Keys []string
-}
+type SBOMSelection = zociv2.SBOMSelection
 
 // AttachmentSelection specifies which declared attachment resources to retrieve.
-// An empty key set selects every declared attachment.
-type AttachmentSelection struct {
-	Keys []string
-}
+type AttachmentSelection = zociv2.AttachmentSelection
 
 // AllLayerSelection returns a selection for every package resource.
 func AllLayerSelection() LayerSelection {
@@ -65,13 +45,11 @@ func AllLayerSelection() LayerSelection {
 
 const (
 	// DefaultConcurrency is the default concurrency used for operations.
-	DefaultConcurrency = oci.DefaultConcurrency
+	DefaultConcurrency = 6
 	// DefaultRetries is the default number of retries for operations.
 	DefaultRetries = 1
 	// ImageCacheDirectory is the directory within the Zarf cache containing OCI blobs.
 	ImageCacheDirectory = "images"
-	// MultiOS is the OCI platform OS value used for Zarf packages.
-	MultiOS = "multi"
 )
 
 const (
@@ -89,13 +67,13 @@ type PublishOptions struct {
 	Tag string
 }
 
-// RemoteClientOptionsV2 configures Zarf's OCI remote client.
-type RemoteClientOptionsV2 struct {
+// RemoteClientOptions configures Zarf's OCI remote client.
+type RemoteClientOptions struct {
 	// CachePath stores OCI layers locally when non-empty.
 	CachePath string
 	// CredentialFunc supplies registry credentials.
 	// If nil, the Docker credential store is used instead.
-	CredentialFunc credentials.CredentialFunc
+	CredentialFunc auth.CredentialFunc
 	// Transport configures HTTP transport behavior such as proxies and mTLS.
 	// It is cloned before use and is never modified.
 	Transport *http.Transport
@@ -105,15 +83,16 @@ type RemoteClientOptionsV2 struct {
 	RegistryTLS *pki.GeneratedPKI
 }
 
-// RemoteV2 provides Zarf package operations on an ORAS v3 remote.
-type RemoteV2 struct {
-	*oci.Remote
+// Remote is a wrapper around the Oras remote repository with zarf specific functions
+type Remote struct {
+	*oci.OrasRemote
 }
 
-// NewRemoteV2 returns an ORAS remote repository configured with Zarf's
+// NewRemote returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
-func NewRemoteV2(ctx context.Context, ref ref.Reference, platform ocispec.Platform, options RemoteClientOptionsV2) (*RemoteV2, error) {
+func NewRemote(ctx context.Context, url string, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
 	modifiers := []oci.Modifier{
+		oci.WithLogger(logger.From(ctx)),
 		oci.WithUserAgent("zarf/" + config.CLIVersion),
 		oci.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
 		oci.WithRegistryTLS(options.RegistryTLS),
@@ -125,14 +104,18 @@ func NewRemoteV2(ctx context.Context, ref ref.Reference, platform ocispec.Platfo
 		modifiers = append(modifiers, oci.WithTransport(options.Transport))
 	}
 	if options.CachePath != "" {
-		modifiers = append(modifiers, oci.WithCacheDir(filepath.Join(options.CachePath, ImageCacheDirectory)))
+		cacheModifier, err := GetOCICacheModifier(options.CachePath)
+		if err != nil {
+			return nil, err
+		}
+		modifiers = append(modifiers, cacheModifier)
 	}
 
-	orasRemote, err := oci.NewRemote(ctx, ref, platform, modifiers...)
+	orasRemote, err := oci.NewOrasRemote(url, platform, modifiers...)
 	if err != nil {
 		return nil, err
 	}
-	remote := &RemoteV2{orasRemote}
+	remote := &Remote{orasRemote}
 
 	// Negotiate only for registries without explicit TLS settings and after normalizing the registry name.
 	if options.PlainHTTP && options.RegistryTLS == nil {
@@ -142,11 +125,11 @@ func NewRemoteV2(ctx context.Context, ref ref.Reference, platform ocispec.Platfo
 		if options.Transport != nil {
 			probeOptions.Transport = transportForProbe(options.Transport, options.InsecureSkipTLSVerify)
 		}
-		plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, remote.Reference().Host(), probeOptions)
+		plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, remote.Repo().Reference.Registry, probeOptions)
 		if err != nil {
 			return nil, fmt.Errorf("could not resolve registry transport: %w", err)
 		}
-		remote.Repo().Registry.PlainHTTP = plainHTTP
+		remote.Repo().PlainHTTP = plainHTTP
 	}
 
 	return remote, nil
@@ -168,17 +151,21 @@ func transportForProbe(transport *http.Transport, insecureSkipTLSVerify bool) *h
 	return probeTransport
 }
 
-// PlatformForArch returns the OCI platform for a Zarf package architecture.
-func PlatformForArch(arch string) ocispec.Platform {
-	return ocispec.Platform{
-		OS:           MultiOS,
-		Architecture: arch,
+// GetOCICacheModifier takes in a Zarf cachePath and uses it to return an oci.WithCache modifier
+func GetOCICacheModifier(cachePath string) (oci.Modifier, error) {
+	ociCache, err := ociDirectory.NewStorage(filepath.Join(cachePath, ImageCacheDirectory))
+	if err != nil {
+		return nil, err
 	}
+	return oci.WithCache(ociCache), nil
 }
 
 // PlatformForSkeleton sets the target architecture for the remote to skeleton
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 func PlatformForSkeleton() ocispec.Platform {
-	return PlatformForArch(v1alpha1.SkeletonArch)
+	return ocispec.Platform{
+		OS:           oci.MultiOS,
+		Architecture: v1alpha1.SkeletonArch,
+	}
 }

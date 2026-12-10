@@ -21,7 +21,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/types"
 )
 
@@ -73,7 +73,7 @@ func PackageDigest(ctx context.Context, source string, opts PackageDigestOptions
 		if err != nil {
 			return "", fmt.Errorf("unable to connect to OCI registry: failed to parse OCI reference %q: %w", source, err)
 		}
-		remote, err := zoci.NewRemoteV2(ctx, ref, platform, zoci.RemoteClientOptionsV2{
+		remote, err := zoci.NewRemote(ctx, ref, platform, zoci.RemoteClientOptions{
 			RemoteOptions: opts.RemoteOptions,
 			RegistryTLS:   opts.RegistryTLS,
 		})
