@@ -22,6 +22,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
 	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
@@ -91,7 +92,7 @@ func TestLoadPackagePinsManifestWhenTagMoves(t *testing.T) {
 	require.NoError(t, err)
 	manifest, err := remote.FetchManifest(ctx, first)
 	require.NoError(t, err)
-	definition := manifest.Locate(layout.ZarfYAML)
+	definition := spec.LocateLayer(manifest, layout.ZarfYAML)
 	upstream := &url.URL{Scheme: "http", Host: address}
 
 	for _, test := range []struct {

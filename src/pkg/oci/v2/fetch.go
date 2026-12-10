@@ -12,12 +12,13 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content"
+	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
 	"github.com/zarf-dev/zarf/src/pkg/oci/v2/cache"
 )
 
 type rootSnapshot struct {
 	descriptor ocispec.Descriptor
-	manifest   *Manifest
+	manifest   *ocispec.Manifest
 }
 
 // ResolveRoot returns the root descriptor for the remote repository
@@ -39,23 +40,23 @@ func (o *Remote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error) {
 }
 
 // FetchRoot returns a copy of the remote's root manifest.
-func (o *Remote) FetchRoot(ctx context.Context) (*Manifest, error) {
+func (o *Remote) FetchRoot(ctx context.Context) (*ocispec.Manifest, error) {
 	root, err := o.fetchRoot(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return root.manifest.clone(), nil
+	return spec.CloneManifest(root.manifest), nil
 }
 
 // FetchRootSnapshot returns the resolved root descriptor and its manifest.
 // Both are caller-owned copies. Pass the descriptor to [Remote.CopyLayers]
 // to copy layers from this revision even if the tag has moved.
-func (o *Remote) FetchRootSnapshot(ctx context.Context) (ocispec.Descriptor, *Manifest, error) {
+func (o *Remote) FetchRootSnapshot(ctx context.Context) (ocispec.Descriptor, *ocispec.Manifest, error) {
 	root, err := o.fetchRoot(ctx)
 	if err != nil {
 		return ocispec.Descriptor{}, nil, err
 	}
-	return cloneDescriptor(root.descriptor), root.manifest.clone(), nil
+	return spec.CloneDescriptor(root.descriptor), spec.CloneManifest(root.manifest), nil
 }
 
 func (o *Remote) fetchRoot(ctx context.Context) (*rootSnapshot, error) {
@@ -79,15 +80,15 @@ func (o *Remote) fetchRoot(ctx context.Context) (*rootSnapshot, error) {
 }
 
 // FetchManifest fetches and validates the manifest identified by desc.
-func (o *Remote) FetchManifest(ctx context.Context, desc ocispec.Descriptor) (*Manifest, error) {
-	if err := validateDescriptor(desc); err != nil {
+func (o *Remote) FetchManifest(ctx context.Context, desc ocispec.Descriptor) (*ocispec.Manifest, error) {
+	if err := spec.ValidateDescriptor(desc); err != nil {
 		return nil, fmt.Errorf("invalid manifest descriptor: %w", err)
 	}
-	manifest, err := FetchUnmarshal[*Manifest](ctx, o, json.Unmarshal, desc)
+	manifest, err := FetchUnmarshal[*ocispec.Manifest](ctx, o, json.Unmarshal, desc)
 	if err != nil {
 		return nil, fmt.Errorf("reading manifest %s: %w", desc.Digest, err)
 	}
-	if err := manifest.validate(); err != nil {
+	if err := spec.ValidateManifest(manifest); err != nil {
 		return nil, fmt.Errorf("invalid manifest %s: %w", desc.Digest, err)
 	}
 	return manifest, nil
@@ -119,12 +120,12 @@ func (o *Remote) FetchLayer(ctx context.Context, desc ocispec.Descriptor) (bytes
 }
 
 // FetchJSONFile fetches and unmarshals the JSON file at path, located via the manifest.
-func FetchJSONFile[T any](ctx context.Context, fetcher content.Fetcher, manifest *Manifest, path string) (result T, err error) {
-	descriptor := manifest.Locate(path)
-	if IsEmptyDescriptor(descriptor) {
+func FetchJSONFile[T any](ctx context.Context, fetcher content.Fetcher, manifest *ocispec.Manifest, path string) (result T, err error) {
+	descriptor := spec.LocateLayer(manifest, path)
+	if spec.IsEmptyDescriptor(descriptor) {
 		return result, fmt.Errorf("unable to find %s in the manifest", path)
 	}
-	if err := validateDescriptor(descriptor); err != nil {
+	if err := spec.ValidateDescriptor(descriptor); err != nil {
 		return result, fmt.Errorf("invalid descriptor for %q: %w", path, err)
 	}
 	return FetchUnmarshal[T](ctx, fetcher, json.Unmarshal, descriptor)

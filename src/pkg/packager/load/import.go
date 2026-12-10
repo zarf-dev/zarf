@@ -24,7 +24,7 @@ import (
 	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
 
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
@@ -319,11 +319,11 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 		}
 		return "", fmt.Errorf("published skeleton package for %s does not exist: %w", component.Import.URL, err)
 	}
-	componentDesc := manifest.Locate(filepath.Join(layout.ComponentsDir, fmt.Sprintf("%s.tar", name)))
+	componentDesc := spec.LocateLayer(manifest, filepath.Join(layout.ComponentsDir, fmt.Sprintf("%s.tar", name)))
 	var tarball, dir string
 	// If the descriptor for the component tarball was not found then all resources in the component are remote
 	// In this case, we represent the component with an empty directory
-	if oci.IsEmptyDescriptor(componentDesc) {
+	if spec.IsEmptyDescriptor(componentDesc) {
 		h := sha256.New()
 		h.Write([]byte(component.Import.URL + name))
 		id := fmt.Sprintf("%x", h.Sum(nil))
@@ -369,7 +369,7 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 	}
 
 	// If it is a remote component, there is nothing to extract
-	if oci.IsEmptyDescriptor(componentDesc) {
+	if spec.IsEmptyDescriptor(componentDesc) {
 		return rel, nil
 	}
 

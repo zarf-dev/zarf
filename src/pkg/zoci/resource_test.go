@@ -14,7 +14,6 @@ import (
 	"github.com/oras-project/oras-go/v3/content/memory"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
-	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 )
 
@@ -121,7 +120,7 @@ func TestAttachmentResourceLayers(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			root := &oci.Manifest{Manifest: ocispec.Manifest{Layers: tt.layers}}
+			root := &ocispec.Manifest{Layers: tt.layers}
 			layers, err := attachmentResourceLayers(root, tt.attachments, tt.keys)
 			if tt.errorContains != "" {
 				require.ErrorContains(t, err, tt.errorContains)
@@ -197,7 +196,7 @@ components:
 	require.NoError(t, store.Push(ctx, zarfYAMLDesc, bytes.NewReader(zarfYAML)))
 	require.NoError(t, store.Push(ctx, checksumDesc, bytes.NewReader(checksums)))
 
-	root := &oci.Manifest{Manifest: ocispec.Manifest{
+	root := &ocispec.Manifest{
 		Layers: []ocispec.Descriptor{
 			zarfYAMLDesc,
 			checksumDesc,
@@ -207,7 +206,7 @@ components:
 			imageReferenceARM64Resource,
 			unselectedResource,
 		},
-	}}
+	}
 	selection := LayerSelection{SBOMs: &SBOMSelection{Keys: []string{"metrics"}}}
 	layers, err := AssemblePackageLayers(ctx, root, store, selection)
 	require.NoError(t, err)
@@ -261,9 +260,9 @@ documentation:
 
 	store := memory.New()
 	require.NoError(t, store.Push(ctx, zarfYAMLDesc, bytes.NewReader(zarfYAML)))
-	root := &oci.Manifest{Manifest: ocispec.Manifest{
+	root := &ocispec.Manifest{
 		Layers: []ocispec.Descriptor{zarfYAMLDesc, documentationDesc, sbomDesc},
-	}}
+	}
 
 	attachmentLayers, err := AssemblePackageLayers(ctx, root, store, LayerSelection{
 		Attachments: &AttachmentSelection{},
