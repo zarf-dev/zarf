@@ -36,7 +36,7 @@ func logBootstrapRuntimeDiagnostics(ctx context.Context, c *cluster.Cluster, inj
 
 func logDetectedContainerRuntimes(ctx context.Context, nodes []corev1.Node) {
 	l := logger.From(ctx)
-	if !l.Enabled(ctx, logger.Debug) {
+	if !logger.Enabled(ctx, l, logger.Debug) {
 		return
 	}
 

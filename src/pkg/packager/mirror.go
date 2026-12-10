@@ -122,12 +122,12 @@ func pushComponentReposToRegistry(ctx context.Context, component api.Component,
 			return err
 		}
 		start := time.Now()
-		l := logger.NewScope(ctx, repositoryPush, "repo", repo.URL, "server", gitInfo.Address)
+		l := logger.NewScope(ctx, repositoryPush, logger.String("repo", repo.URL), logger.String("server", gitInfo.Address))
 		repoCtx := l.Context()
 		l.Info(repositoryPush.Message, logger.Event(logger.Started))
 		err = retry.Do(func() error {
 			if !dns.IsServiceURL(gitInfo.Address) {
-				l.Debug("pushing repository to server", "repo", repo.URL, "server", gitInfo.Address)
+				l.Debug("pushing repository to server")
 				err = repository.Push(repoCtx, gitInfo.Address, gitInfo.PushUsername, gitInfo.PushPassword)
 				if err != nil {
 					return err
@@ -161,7 +161,7 @@ func pushComponentReposToRegistry(ctx context.Context, component api.Component,
 				return err
 			}
 			return tunnel.Wrap(func() error {
-				l.Debug("pushing repository to server", "repo", repo.URL, "server", endpoints[0])
+				l.Debug("pushing repository to server", logger.String("endpoint", endpoints[0]))
 				err = repository.Push(repoCtx, endpoints[0], gitInfo.PushUsername, gitInfo.PushPassword)
 				if err != nil {
 					return err

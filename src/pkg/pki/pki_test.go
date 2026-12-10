@@ -56,7 +56,7 @@ func TestCheckForExpiredCert(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			// Setup logger so we can capture logs
 			buf := &bytes.Buffer{}
-			l, err := logger.New(logger.WithDestination(buf), logger.WithColor(false))
+			l, err := logger.NewWithOptions(logger.WithDestination(buf), logger.WithColor(false))
 			require.NoError(t, err)
 			ctx := logger.WithContext(context.Background(), l)
 

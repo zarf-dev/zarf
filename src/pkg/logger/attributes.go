@@ -14,11 +14,18 @@ func String(key, value string) slog.Attr { return slog.String(key, value) }
 // Int adds an integer field to a log entry.
 func Int(key string, value int) slog.Attr { return slog.Int(key, value) }
 
+// Any adds a field with its native logging type.
+func Any(key string, value any) slog.Attr { return slog.Any(key, value) }
+
+// Err adds an error under the standard error field.
+func Err(err error) slog.Attr { return slog.Any(errorKey, err) }
+
 const (
 	eventKey           = "event"
 	operationKey       = "operation"
 	scopeKey           = "scope"
 	durationKey        = "duration"
+	errorKey           = "error"
 	failedOperationKey = "failedOperation"
 	failedScopeKey     = "failedScope"
 )

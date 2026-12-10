@@ -119,7 +119,7 @@ func ReportError(ctx context.Context, err error) {
 	attrs = append(attrs, failure.attrs...)
 	attrs = append(attrs, Event(e), slog.String(operationKey, failure.operation.Name), slog.String(scopeKey, failure.operation.Scope),
 		slog.String(failedOperationKey, failure.failedOperation.Name), slog.String(failedScopeKey, failure.failedOperation.Scope),
-		Duration(failure.duration), slog.Any("error", err))
+		Duration(failure.duration), Err(err))
 	From(ctx).LogAttrs(ctx, slog.LevelError, failure.operation.label(), attrs...)
 }
 

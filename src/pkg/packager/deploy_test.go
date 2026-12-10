@@ -595,7 +595,7 @@ func TestVerifyClusterCompatibilityArchitectureOverride(t *testing.T) {
 				require.NoError(t, err)
 			}
 			var output bytes.Buffer
-			l, err := logger.New(logger.WithLevel(logger.Info), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
+			l, err := logger.NewWithOptions(logger.WithLevel(logger.Info), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
 			require.NoError(t, err)
 			ctx := logger.WithContext(t.Context(), l)
 			err = verifyClusterCompatibility(ctx, &cluster.Cluster{Clientset: cs}, pkgLayout, tt.skip)
@@ -654,7 +654,7 @@ func TestDeployProxyInjectorImage(t *testing.T) {
 				Service: api.Service{Name: api.ServiceSeedRegistry},
 				Actions: api.ComponentActions{OnDeploy: api.ActionSet{Before: []api.Action{{Cmd: "exit 1"}}}},
 			}
-			_, err = d.deployInitComponent(ctx, pkgLayout, component, DeployOptions{InjectorImage: tt.requested})
+			_, _, err = d.deployInitComponent(ctx, pkgLayout, component, DeployOptions{InjectorImage: tt.requested})
 			if tt.want == "" {
 				require.ErrorContains(t, err, "injector image is required for proxy registry mode")
 				return

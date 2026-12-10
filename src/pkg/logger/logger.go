@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync/atomic"
 
 	"github.com/phsym/console-slog"
 
@@ -19,44 +20,64 @@ import (
 
 var discardLogger = slog.New(slog.DiscardHandler)
 
-var defaultLogger = func() *Logger {
-	l, err := New()
+var defaultLogger atomic.Pointer[Logger]
+
+func init() {
+	l, err := NewWithOptions()
 	if err != nil {
 		panic(err)
 	}
-	return l
-}()
+	defaultLogger.Store(l)
+}
 
 // Logger is the structured logger used by Zarf.
 type Logger = slog.Logger
 
-// Level is a standard slog level.
-type Level = slog.Level
+// Level is one of Zarf's supported logging levels.
+type Level int
 
-// Standard slog levels exposed for existing callers.
-const (
-	Debug = slog.LevelDebug
-	Info  = slog.LevelInfo
-	Warn  = slog.LevelWarn
-	Error = slog.LevelError
+// Standard log levels exposed by Zarf.
+var (
+	Debug = Level(slog.LevelDebug)
+	Info  = Level(slog.LevelInfo)
+	Warn  = Level(slog.LevelWarn)
+	Error = Level(slog.LevelError)
 )
 
-func validLevel(level slog.Level) bool {
-	switch level {
-	case slog.LevelDebug, slog.LevelInfo, slog.LevelWarn, slog.LevelError:
-		return true
+// String returns the lowercase name of the level, or "unknown".
+func (l Level) String() string {
+	switch l {
+	case Debug:
+		return "debug"
+	case Info:
+		return "info"
+	case Warn:
+		return "warn"
+	case Error:
+		return "error"
 	default:
-		return false
+		return "unknown"
 	}
+}
+
+func validLevel(level Level) bool {
+	return level == Debug || level == Info || level == Warn || level == Error
 }
 
 // ParseLevel parses one of Zarf's supported log level names.
 func ParseLevel(s string) (Level, error) {
-	var level slog.Level
-	if err := level.UnmarshalText([]byte(s)); err != nil || !strings.EqualFold(s, level.String()) {
-		return 0, fmt.Errorf("invalid log level: %s", strings.ToLower(s))
+	switch name := strings.ToLower(s); name {
+	case "debug":
+		return Debug, nil
+	case "info":
+		return Info, nil
+	case "warn":
+		return Warn, nil
+	case "error":
+		return Error, nil
+	default:
+		return 0, fmt.Errorf("invalid log level: %s", name)
 	}
-	return level, nil
 }
 
 // Format declares the kind of logging handler to use. An empty format disables output.
@@ -109,12 +130,35 @@ func WithColor(color bool) Option {
 	return func(cfg *settings) { cfg.color = color }
 }
 
-// New creates a logger. The default is color console output at info level on stderr.
-func New(options ...Option) (*Logger, error) {
+// NewWithOptions creates a logger. The default is color console output at info level on stderr.
+func NewWithOptions(options ...Option) (*Logger, error) {
 	cfg := settings{format: FormatConsole, color: true}
 	for _, option := range options {
 		option(&cfg)
 	}
+	l, err := newLogger(cfg, true)
+	if err != nil {
+		return nil, err
+	}
+	if l != discardLogger {
+		destination := "unknown"
+		switch cfg.destination {
+		case nil, os.Stderr:
+			destination = "os.Stderr"
+		case io.Discard:
+			destination = "io.Discard"
+		}
+		l.Debug("logger successfully initialized", slog.Group("cfg",
+			slog.String("level", cfg.level.String()),
+			slog.String("format", string(cfg.format.ToLower())),
+			slog.String("destination", destination),
+			slog.Bool("color", cfg.color),
+		))
+	}
+	return l, nil
+}
+
+func newLogger(cfg settings, zarfOutput bool) (*Logger, error) {
 	if cfg.destination == nil {
 		cfg.destination = os.Stderr
 	}
@@ -125,7 +169,7 @@ func New(options ...Option) (*Logger, error) {
 	}
 
 	opts := slog.HandlerOptions{
-		Level: cfg.level,
+		Level: slog.Level(cfg.level),
 	}
 
 	format := cfg.format.ToLower()
@@ -151,21 +195,10 @@ func New(options ...Option) (*Logger, error) {
 		return nil, fmt.Errorf("unsupported log format: %s", cfg.format)
 	}
 
-	l := NewWithHandler(handler, format)
-	destination := "unknown"
-	switch cfg.destination {
-	case os.Stderr:
-		destination = "os.Stderr"
-	case io.Discard:
-		destination = "io.Discard"
+	if zarfOutput {
+		return NewWithHandler(handler, format), nil
 	}
-	l.Debug("logger successfully initialized", slog.Group("cfg",
-		slog.String("level", strings.ToLower(cfg.level.String())),
-		slog.String("format", string(format)),
-		slog.String("destination", destination),
-		slog.Bool("color", cfg.color),
-	))
-	return l, nil
+	return slog.New(handler), nil
 }
 
 // NewWithHandler wraps a backend with Zarf's output conventions. The handler controls filtering and output.
@@ -200,7 +233,12 @@ func From(ctx context.Context) *slog.Logger {
 
 // Default returns Zarf's startup and library fallback logger.
 func Default() *Logger {
-	return defaultLogger
+	return defaultLogger.Load()
+}
+
+// Enabled reports whether l accepts records at the given Zarf level.
+func Enabled(ctx context.Context, l *Logger, level Level) bool {
+	return l.Enabled(ctx, slog.Level(level))
 }
 
 // Writer forwards text to l at the given level. It accepts writes even when that level is disabled.
@@ -222,7 +260,7 @@ func (w *logWriter) Write(p []byte) (n int, err error) {
 		return len(p), nil
 	}
 
-	w.logger.Log(context.Background(), w.level, msg)
+	w.logger.Log(context.Background(), slog.Level(w.level), msg)
 
 	return len(p), nil
 }

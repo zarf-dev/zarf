@@ -60,17 +60,17 @@ func ForResource(ctx context.Context, kind, identifier, condition, namespace str
 		clientCfg = clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loader, nil)
 		_, restConfig, err = cluster.ClientAndConfig()
 		if err != nil {
-			l.Debug("failed to get REST config, retrying", "error", err)
+			l.Debug("failed to get REST config, retrying", logger.Err(err))
 			return false, nil
 		}
 		discoveryClient, err = discovery.NewDiscoveryClientForConfig(restConfig)
 		if err != nil {
-			l.Debug("failed to get discovery client, retrying", "error", err)
+			l.Debug("failed to get discovery client, retrying", logger.Err(err))
 			return false, nil
 		}
 		_, err = discoveryClient.ServerVersion()
 		if err != nil {
-			l.Debug("cluster not reachable, retrying", "error", err)
+			l.Debug("cluster not reachable, retrying", logger.Err(err))
 			return false, nil
 		}
 		return true, nil
@@ -136,7 +136,7 @@ func waitFor(ctx context.Context, restConfig *rest.Config, clientCfg clientcmd.C
 		return fmt.Errorf("timed out waiting to resolve resource kind %q: %w", kind, err)
 	}
 	// Log the resource name from discovery because the requested kind can contain template values.
-	ctx = logger.With(ctx, "resource", mapping.Resource.Resource)
+	ctx = logger.With(ctx, logger.String("resource", mapping.Resource.Resource))
 
 	dynamicClient, err := dynamic.NewForConfig(restConfig)
 	if err != nil {
@@ -149,16 +149,16 @@ func waitFor(ctx context.Context, restConfig *rest.Config, clientCfg clientcmd.C
 			return fmt.Errorf("failed to get users' default namespace: %w", err)
 		}
 		namespace = ns
-		ctx = logger.With(ctx, "namespace", ns)
+		ctx = logger.With(ctx, logger.String("namespace", ns))
 	}
 
 	if identifier == "" {
-		ctx = logger.With(ctx, "conditionType", "exists")
+		ctx = logger.With(ctx, logger.String("conditionType", "exists"))
 		return waitForSingleResourceMatchingCriteria(ctx, dynamicClient, mapping.Resource, namespace, deadline)
 	}
 
 	if condition == "" {
-		ctx = logger.With(ctx, "conditionType", "readiness")
+		ctx = logger.With(ctx, logger.String("conditionType", "readiness"))
 		return waitForReconciled(ctx, restConfig, dynamicClient, mapping, identifier, namespace, deadline)
 	}
 
@@ -354,7 +354,7 @@ func waitForResourceCondition(ctx context.Context, dynamicClient dynamic.Interfa
 		forCondition = fmt.Sprintf("condition=%s", condition)
 	}
 
-	l := logger.From(ctx).With("conditionType", conditionType)
+	l := logger.From(ctx).With(logger.String("conditionType", conditionType))
 	l.Debug("waiting for resource")
 
 	configFlags := genericclioptions.NewConfigFlags(true)
@@ -431,9 +431,9 @@ func waitForNetwork(
 	}
 	if protocol == "http" || protocol == "https" {
 		if condition == "success" {
-			l = l.With("expectedStatus", "2xx")
+			l = l.With(logger.String("expectedStatus", "2xx"))
 		} else if code, err := strconv.Atoi(condition); err == nil && http.StatusText(code) != "" {
-			l = l.With("expectedStatus", code)
+			l = l.With(logger.Int("expectedStatus", code))
 		}
 	}
 	l.Debug("waiting for network endpoint")

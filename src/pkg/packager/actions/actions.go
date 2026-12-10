@@ -69,15 +69,18 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 	}
 
 	if action.Wait != nil {
-		waitCtx := logger.With(ctx, "phase", "wait action")
+		waitCtx := logger.With(ctx, logger.String("phase", "wait action"))
 		if action.Description != "" {
-			waitCtx = logger.With(waitCtx, "description", action.Description)
+			waitCtx = logger.With(waitCtx, logger.String("description", action.Description))
 		}
 		if cluster := action.Wait.Cluster; cluster != nil {
 			// Bind the declared target before expanding wait templates, which can reference credentials.
-			waitCtx = logger.With(waitCtx, "kind", cluster.Kind, "identifier", cluster.Name, "namespace", cluster.Namespace)
+			waitCtx = logger.With(waitCtx, logger.String("kind", cluster.Kind), logger.String("identifier", cluster.Name))
+			if cluster.Namespace != "" {
+				waitCtx = logger.With(waitCtx, logger.String("namespace", cluster.Namespace))
+			}
 		} else if network := action.Wait.Network; network != nil {
-			waitCtx = logger.With(waitCtx, "protocol", network.Protocol)
+			waitCtx = logger.With(waitCtx, logger.String("protocol", network.Protocol))
 		}
 		err := runWaitAction(waitCtx, action, variableConfig, tmplObjs)
 		if err != nil {
@@ -101,13 +104,13 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 		}
 	}
 
-	l.Debug("running command", "cmd", cmdEscaped)
+	l.Debug("running command", logger.String("cmd", cmdEscaped))
 
 	actionDefaults := actionGetCfg(ctx, defaultCfg, action, variableConfig.GetAllTemplates())
 	actionDefaults.Dir = filepath.Join(basePath, actionDefaults.Dir)
 
 	if cmd, err = actionCmdMutation(ctx, cmd, actionDefaults.Shell, runtime.GOOS); err != nil {
-		l.Debug("error mutating command", "cmd", cmdEscaped, "err", err.Error())
+		l.Debug("error mutating command", logger.String("cmd", cmdEscaped), logger.Err(err))
 	}
 
 	runCtx := ctx
@@ -115,9 +118,9 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 		var cancel context.CancelFunc
 		runCtx, cancel = context.WithTimeout(ctx, time.Duration(actionDefaults.MaxTotalSeconds)*time.Second)
 		defer cancel()
-		l.Debug("waiting for action", "cmd", cmdEscaped, "timeout", fmt.Sprintf("%d seconds", actionDefaults.MaxTotalSeconds))
+		l.Debug("waiting for action", logger.String("cmd", cmdEscaped), logger.String("timeout", fmt.Sprintf("%d seconds", actionDefaults.MaxTotalSeconds)))
 	} else {
-		l.Debug("waiting for action (no timeout)", "cmd", cmdEscaped)
+		l.Debug("waiting for action (no timeout)", logger.String("cmd", cmdEscaped))
 	}
 
 	tryCmd := func() error {
@@ -150,7 +153,7 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 			return nil
 		}
 		if remaining > 1 && runCtx.Err() == nil {
-			l.Debug("retrying action", "cmd", cmdEscaped, "retriesRemaining", remaining-1, "error", lastErr)
+			l.Debug("retrying action", logger.String("cmd", cmdEscaped), logger.Int("retriesRemaining", remaining-1), logger.Err(lastErr))
 		}
 	}
 

@@ -102,7 +102,7 @@ func TestNew(t *testing.T) {
 		{name: "color", options: []Option{WithColor(false)}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			l, err := New(tc.options...)
+			l, err := NewWithOptions(tc.options...)
 			require.NoError(t, err)
 			require.NotNil(t, l)
 		})
@@ -120,16 +120,42 @@ func TestNewErrors(t *testing.T) {
 		{name: "unknown format", option: WithFormat("foobar")},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			l, err := New(tc.option)
+			l, err := NewWithOptions(tc.option)
 			require.Error(t, err)
 			require.Nil(t, l)
 		})
 	}
 }
 
+func TestLegacyAPI(t *testing.T) {
+	// Check the original signature as well as calls with Config.
+	require.IsType(t, (func(Config) (*slog.Logger, error))(nil), New)
+	var output bytes.Buffer
+	cfg := ConfigDefault()
+	cfg.Level = Debug
+	cfg.Format = FormatJSON
+	cfg.Destination = &output
+	l, err := New(cfg)
+	require.NoError(t, err)
+	require.Equal(t, "debug", cfg.Level.String())
+	require.Empty(t, output.String())
+
+	previous := Default()
+	t.Cleanup(func() { SetDefault(previous) })
+	SetDefault(l)
+	require.Same(t, l, Default())
+
+	writer := LogWriter{Logger: l, Level: Warn}
+	n, err := writer.Write([]byte("legacy output\n"))
+	require.NoError(t, err)
+	require.Equal(t, len("legacy output\n"), n)
+	require.Contains(t, output.String(), `"msg":"legacy output"`)
+	require.Contains(t, output.String(), `"level":"WARN"`)
+}
+
 func TestWriterAcceptsDisabledWrites(t *testing.T) {
 	t.Parallel()
-	l, err := New(WithFormat(FormatNone))
+	l, err := NewWithOptions(WithFormat(FormatNone))
 	require.NoError(t, err)
 
 	var captured bytes.Buffer

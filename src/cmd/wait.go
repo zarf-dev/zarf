@@ -72,7 +72,10 @@ func (o *waitForResourceOptions) run(cmd *cobra.Command, args []string) error {
 		condition = args[2]
 	}
 
-	ctx := logger.With(cmd.Context(), "kind", kind, "identifier", identifier, "namespace", o.namespace)
+	ctx := logger.With(cmd.Context(), logger.String("kind", kind), logger.String("identifier", identifier))
+	if o.namespace != "" {
+		ctx = logger.With(ctx, logger.String("namespace", o.namespace))
+	}
 	l := logger.From(ctx)
 	l.Info("waiting for resource")
 	if err := wait.ForResourceDefaultReady(ctx, kind, identifier, condition, o.namespace, timeout); err != nil {
@@ -116,6 +119,6 @@ func (o *waitForNetworkOptions) run(cmd *cobra.Command, args []string) error {
 		condition = args[2]
 	}
 
-	ctx := logger.With(cmd.Context(), "protocol", protocol)
+	ctx := logger.With(cmd.Context(), logger.String("protocol", protocol))
 	return wait.ForNetwork(ctx, protocol, address, condition, timeout)
 }

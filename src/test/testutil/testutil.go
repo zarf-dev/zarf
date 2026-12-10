@@ -19,7 +19,7 @@ func TestContext(t *testing.T) context.Context {
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
-	l, err := logger.New()
+	l, err := logger.NewWithOptions()
 	require.NoError(t, err)
 	ctx = logger.WithContext(ctx, l)
 	return ctx
