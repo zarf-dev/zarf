@@ -290,6 +290,33 @@ func TestDeploySuccessHooksPersistStatusByAPIVersion(t *testing.T) {
 	}
 }
 
+func TestDeployFailureHookWarning(t *testing.T) {
+	t.Parallel()
+
+	var output bytes.Buffer
+	l, err := logger.NewWithOptions(logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
+	require.NoError(t, err)
+	ctx := logger.WithContext(t.Context(), l)
+	pkg := api.Package{
+		APIVersion: v1beta1.APIVersion,
+		Kind:       api.ZarfPackageConfig,
+		Metadata:   api.PackageMetadata{Name: "failure-hook"},
+		Components: []api.Component{{Name: "local", Actions: api.ComponentActions{OnDeploy: api.ActionSet{
+			Before:    []api.Action{{Cmd: "exit 1"}},
+			OnFailure: []api.Action{{Cmd: "exit 7"}},
+		}}}},
+	}
+	pkgLayout, err := assemble.AssemblePackage(ctx, &load.ResolvedPackage{Definition: pkg, Resources: load.NewResourceSet(t.TempDir())}, assemble.AssembleOptions{SkipSBOM: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
+
+	_, err = Deploy(ctx, pkgLayout, DeployOptions{})
+	require.ErrorContains(t, err, `command "exit 1" failed`)
+	require.Contains(t, output.String(), `"msg":"unable to run component failure action"`)
+	require.Contains(t, output.String(), `"component":"local"`)
+	require.NotContains(t, output.String(), "exit status 7")
+}
+
 func TestDeployPersistsSuccessfulConfigAndRetainsItOnFailure(t *testing.T) {
 	t.Parallel()
 

@@ -483,7 +483,8 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 				Values:         d.vals,
 				StateAccess:    template.StateAccess{State: d.s, AccessKeys: component.StateAccess},
 			}); err != nil {
-				l.Warn("unable to run component failure action", logger.Err(err))
+				// Failure hooks can return errors containing expanded action inputs.
+				l.Warn("unable to run component failure action")
 			}
 			return l.WrapErr(cause)
 		}
