@@ -17,7 +17,7 @@ import (
 	ociremote "github.com/sigstore/cosign/v3/pkg/oci/remote"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/types"
 )
@@ -39,7 +39,7 @@ type Finder struct {
 
 // NewFinder creates a finder that uses Docker credentials.
 func NewFinder(ctx context.Context, opts FinderOptions) (*Finder, error) {
-	client, err := ociv2.NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, 0, opts.PreAuthHosts)
+	client, err := oci.NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, 0, opts.PreAuthHosts)
 	if err != nil {
 		return nil, err
 	}
