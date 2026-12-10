@@ -25,7 +25,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
 	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
 )
@@ -77,7 +77,7 @@ func TestLoadPackagePinsManifestWhenTagMoves(t *testing.T) {
 		require.NoError(t, err)
 		t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
 		destination := testutil.OCIReference(t, ref.Registry(), ref.Repository(), tag, "")
-		remote, err := zoci.NewRemoteV2(ctx, destination, platform, zoci.RemoteClientOptionsV2{RemoteOptions: remoteOptions})
+		remote, err := zoci.NewRemote(ctx, destination, platform, zoci.RemoteClientOptions{RemoteOptions: remoteOptions})
 		require.NoError(t, err)
 		manifest, err := remote.PushPackage(ctx, pkg, zoci.PublishOptions{})
 		require.NoError(t, err)

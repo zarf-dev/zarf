@@ -45,7 +45,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 )
 
 func newPackageCommand(architecture *architectureOptions) *cobra.Command {
@@ -1895,7 +1895,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 		// The skeleton is already published, so failing to show the example should not fail the command.
-		if err := printSkeletonImportExample(ctx, pkgRef, zoci.RemoteClientOptionsV2{
+		if err := printSkeletonImportExample(ctx, pkgRef, zoci.RemoteClientOptions{
 			RemoteOptions: skeletonOpts.RemoteOptions,
 			RegistryTLS:   skeletonOpts.DestinationRegistryTLS,
 		}); err != nil {
@@ -1966,13 +1966,13 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 
 // printSkeletonImportExample prints components that import each component from the published skeleton.
 // It reads the definition back from the registry so it matches what was published without resolving imports again.
-func printSkeletonImportExample(ctx context.Context, pkgRef ref.Reference, remoteOpts zoci.RemoteClientOptionsV2) error {
+func printSkeletonImportExample(ctx context.Context, pkgRef ref.Reference, remoteOpts zoci.RemoteClientOptions) error {
 	l := logger.From(ctx)
-	remote, err := zoci.NewRemoteV2(ctx, pkgRef, zoci.PlatformForSkeleton(), remoteOpts)
+	remote, err := zoci.NewRemote(ctx, pkgRef, zoci.PlatformForArch(v1alpha1.SkeletonArch), remoteOpts)
 	if err != nil {
 		return fmt.Errorf("unable to create remote for %s: %w", pkgRef, err)
 	}
-	pkg, err := remote.FetchZarfYAML(ctx)
+	pkg, err := remote.FetchPackageDefinition(ctx)
 	if err != nil {
 		return fmt.Errorf("unable to fetch the published package definition: %w", err)
 	}

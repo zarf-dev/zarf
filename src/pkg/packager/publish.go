@@ -15,7 +15,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/types"
 
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
@@ -81,14 +81,14 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 	p := zoci.PlatformForArch(arch)
 
 	// Set up remote repo clients.
-	srcRemote, err := zoci.NewRemoteV2(ctx, src, p, zoci.RemoteClientOptionsV2{
+	srcRemote, err := zoci.NewRemote(ctx, src, p, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.SourceRegistryTLS,
 	})
 	if err != nil {
 		return fmt.Errorf("could not instantiate source remote: %w", err)
 	}
-	dstRemote, err := zoci.NewRemoteV2(ctx, dst, p, zoci.RemoteClientOptionsV2{
+	dstRemote, err := zoci.NewRemote(ctx, dst, p, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
 	})
@@ -102,7 +102,7 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 	}
 
 	// Execute copy
-	err = zoci.CopyPackageV2(ctx, srcRemote, dstRemote, publishOptions)
+	err = zoci.CopyPackage(ctx, srcRemote, dstRemote, publishOptions)
 	if err != nil {
 		return fmt.Errorf("could not copy package: %w", err)
 	}
@@ -154,12 +154,12 @@ func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayo
 		Tag: opts.Tag,
 	}
 	// Build Reference for remote from registry location and pkg
-	pkgRef, err := zoci.PackageReference(dst, pkgLayout.Definition(), referenceOptions)
+	pkgRef, err := zoci.ReferenceFromMetadata(dst, pkgLayout.Definition(), referenceOptions)
 	if err != nil {
 		return ref.Reference{}, err
 	}
 
-	if err := pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
+	if err := pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.RegistryTLS,
 	}); err != nil {
@@ -261,11 +261,11 @@ func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref
 		Tag: opts.Tag,
 	}
 	// Build Reference for remote from registry location and pkg
-	pkgRef, err := zoci.PackageReference(destination, pkgLayout.Definition(), referenceOptions)
+	pkgRef, err := zoci.ReferenceFromMetadata(destination, pkgLayout.Definition(), referenceOptions)
 	if err != nil {
 		return ref.Reference{}, err
 	}
-	err = pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptionsV2{
+	err = pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
 	})
@@ -275,12 +275,12 @@ func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref
 	return pkgRef, nil
 }
 
-func pushPackageToRegistry(ctx context.Context, layout *layout.PackageLayout, ref ref.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptionsV2) error {
+func pushPackageToRegistry(ctx context.Context, layout *layout.PackageLayout, ref ref.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptions) error {
 	arch := layout.Definition().Metadata.Architecture
 	// Set platform
 	platform := zoci.PlatformForArch(arch)
 
-	remote, err := zoci.NewRemoteV2(ctx, ref, platform, remoteOpts)
+	remote, err := zoci.NewRemote(ctx, ref, platform, remoteOpts)
 	if err != nil {
 		return fmt.Errorf("could not instantiate remote: %w", err)
 	}

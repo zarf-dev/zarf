@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-// Package zoci contains functions for interacting with Zarf packages stored in OCI registries.
 package zoci
 
 import (
@@ -9,18 +8,17 @@ import (
 	"fmt"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/oras-project/oras-go/v3/content"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
-	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
-	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The legacy SDK retains this type in its public API.
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
+	"oras.land/oras-go/v2/content"
 )
 
-// FetchPackageDefinition fetches and parses the zarf.yaml layer of an already-fetched root manifest.
-func FetchPackageDefinition(ctx context.Context, root *ocispec.Manifest, fetcher content.Fetcher) (api.Package, error) {
-	descriptor := spec.LocateLayer(root, layout.ZarfYAML)
-	if spec.IsEmptyDescriptor(descriptor) {
+// FetchZarfYAML fetches and parses the zarf.yaml layer of an already-fetched root manifest.
+func FetchZarfYAML(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher) (api.Package, error) {
+	descriptor := root.Locate(layout.ZarfYAML)
+	if oci.IsEmptyDescriptor(descriptor) {
 		return api.Package{}, fmt.Errorf("unable to find %s in the manifest", layout.ZarfYAML)
 	}
 	b, err := content.FetchAll(ctx, fetcher, descriptor)
@@ -35,16 +33,16 @@ func FetchPackageDefinition(ctx context.Context, root *ocispec.Manifest, fetcher
 }
 
 // FetchZarfYAML fetches the zarf.yaml file from the remote repository.
-func (r *RemoteV2) FetchZarfYAML(ctx context.Context) (api.Package, error) {
+func (r *Remote) FetchZarfYAML(ctx context.Context) (api.Package, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
 		return api.Package{}, err
 	}
-	return FetchPackageDefinition(ctx, root, r)
+	return FetchZarfYAML(ctx, root, r)
 }
 
 // FetchImagesIndex fetches the images/index.json file from the remote repository.
-func (r *RemoteV2) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
+func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 	manifest, err := r.FetchRoot(ctx)
 	if err != nil {
 		return nil, err

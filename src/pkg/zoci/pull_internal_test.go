@@ -30,12 +30,7 @@ func TestRestoreDuplicateLayers(t *testing.T) {
 		{Digest: digest, Size: int64(len(contents)), Annotations: map[string]string{ocispec.AnnotationTitle: originalTitle}},
 	}
 
-	dir, err := os.OpenRoot(destination)
-	require.NoError(t, err)
-	t.Cleanup(func() { require.NoError(t, dir.Close()) })
-	paths, err := packageLayerPaths(layers)
-	require.NoError(t, err)
-	require.NoError(t, restoreDuplicateLayers(dir, paths, nil))
+	require.NoError(t, restoreDuplicateLayers(destination, layers))
 	duplicateContents, err := os.ReadFile(filepath.Join(destination, filepath.FromSlash(duplicateTitle)))
 	require.NoError(t, err)
 	require.Equal(t, contents, duplicateContents)

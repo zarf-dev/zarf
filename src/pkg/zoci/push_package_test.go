@@ -16,7 +16,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
-	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // Exercise the legacy OCI types exposed by this package.
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -35,8 +35,8 @@ func TestPushPackage(t *testing.T) {
 	require.NoError(t, err)
 
 	pkgDefinition := pkgLayout.Definition()
-	platform := zoci.PlatformForArch(pkgDefinition.Build.Architecture)
-	remote, err := zoci.NewRemoteV2(ctx, testutil.OCIReference(t, pkg.registryAddr, pkgDefinition.Metadata.Name, pkgDefinition.Metadata.Version, ""), platform, zoci.RemoteClientOptionsV2{
+	platform := oci.PlatformForArch(pkgDefinition.Build.Architecture)
+	remote, err := zoci.NewRemote(ctx, pkg.registryAddr+"/"+pkgDefinition.Metadata.Name+":"+pkgDefinition.Metadata.Version, platform, zoci.RemoteClientOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)
@@ -87,7 +87,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		proxy.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
-	destination := testutil.OCIReference(t, strings.TrimPrefix(server.URL, "http://"), "multi-component", "0.0.1", "")
+	destination := testutil.OCIReference(t, server.Listener.Addr().String(), "multi-component", "0.0.1", "")
 
 	expected := map[string]string{}
 	for _, arch := range []string{"amd64", "arm64"} {
@@ -102,7 +102,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
 		expected[arch] = pkgLayout.Digest()
 
-		remote, err := zoci.NewRemoteV2(ctx, destination, zoci.PlatformForArch(arch), zoci.RemoteClientOptionsV2{
+		remote, err := zoci.NewRemote(ctx, destination.String(), oci.PlatformForArch(arch), zoci.RemoteClientOptions{
 			RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 		})
 		require.NoError(t, err)
@@ -110,9 +110,9 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		desc, err := remote.PushPackage(ctx, pkgLayout, zoci.PublishOptions{Retries: 1})
 		require.NoError(t, err, "publishing %s must tolerate an unreadable newly uploaded manifest", arch)
 		require.Equal(t, pkgLayout.Digest(), desc.Digest.String())
-		manifest, err := oci.FetchUnmarshal[ocispec.Manifest](ctx, repo, json.Unmarshal, desc)
+		manifest, err := oci.FetchUnmarshal[oci.Manifest](ctx, repo, json.Unmarshal, desc)
 		require.NoError(t, err)
-		localManifest, err := pkgLayout.OCIManifest()
+		localManifest, err := pkgLayout.Manifest() //nolint:staticcheck // Compare the legacy manifest returned by the SDK.
 		require.NoError(t, err)
 		require.Equal(t, *localManifest, manifest)
 	}

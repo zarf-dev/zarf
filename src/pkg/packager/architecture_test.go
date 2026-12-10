@@ -11,10 +11,11 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/pkg/lint"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
@@ -171,9 +172,9 @@ components:
 	reg := createRegistry(ctx, t)
 	ref, err := PublishSkeletonToRegistry(ctx, pkg, reg, PublishSkeletonOptions{Architecture: target, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
-	remote, err := zoci.NewRemoteV2(ctx, ref, zoci.PlatformForSkeleton(), zoci.RemoteClientOptionsV2{RemoteOptions: defaultTestRemoteOptions()})
+	remote, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(v1alpha1.SkeletonArch), zoci.RemoteClientOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
-	definition, err := remote.FetchZarfYAML(ctx)
+	definition, err := remote.FetchPackageDefinition(ctx)
 	require.NoError(t, err)
 	require.Equal(t, "skeleton", definition.Metadata.Architecture)
 	require.Len(t, definition.Components, 1)
