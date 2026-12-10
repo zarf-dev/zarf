@@ -843,34 +843,13 @@
           "type": "string"
         },
         "platform": {
-          "$ref": "#/$defs/ImagePlatform",
-          "description": "The platform of the image manifest."
+          "description": "The platform of the image manifest in \"os/architecture[/variant]\" form, such as linux/amd64 or linux/arm64/v8.\nAn omitted variant matches any variant.",
+          "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)?$",
+          "type": "string"
         }
       },
       "required": [
         "platform"
-      ],
-      "type": "object"
-    },
-    "ImagePlatform": {
-      "additionalProperties": false,
-      "description": "ImagePlatform identifies the operating system and CPU architecture of an image manifest.",
-      "patternProperties": {
-        "^x-": {}
-      },
-      "properties": {
-        "architecture": {
-          "description": "The CPU architecture, such as amd64.",
-          "type": "string"
-        },
-        "os": {
-          "description": "The operating system, such as linux.",
-          "type": "string"
-        }
-      },
-      "required": [
-        "os",
-        "architecture"
       ],
       "type": "object"
     },

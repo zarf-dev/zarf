@@ -318,18 +318,11 @@ type Image struct {
 
 // ImageManifest declares a platform-specific image manifest.
 type ImageManifest struct {
-	// The platform of the image manifest.
-	Platform ImagePlatform `json:"platform"`
+	// The platform of the image manifest in "os/architecture[/variant]" form, such as linux/amd64 or linux/arm64/v8.
+	// An omitted variant matches any variant.
+	Platform string `json:"platform" jsonschema:"pattern=^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)?$"`
 	// Optional digest of the image manifest (not an image index) for this platform.
 	Digest string `json:"digest,omitempty"`
-}
-
-// ImagePlatform identifies the operating system and CPU architecture of an image manifest.
-type ImagePlatform struct {
-	// The operating system, such as linux.
-	OS string `json:"os"`
-	// The CPU architecture, such as amd64.
-	Architecture string `json:"architecture"`
 }
 
 // ImageArchive defines a tar archive of images to include in the package.

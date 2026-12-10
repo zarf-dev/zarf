@@ -4,6 +4,7 @@
 package test
 
 import (
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -14,16 +15,15 @@ import (
 	"github.com/stretchr/testify/require"
 	"oras.land/oras-go/v2/registry/remote"
 
-	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
 // TestImageManifestDeclarations creates a v1beta1 package whose images resolve through multi-platform indexes,
 // one of them pinned to a manifest the tag's index lists but platform resolution would not select, and checks
-// build.images and pin verification failures.
+// the packaged manifests and pin verification failures.
 func TestImageManifestDeclarations(t *testing.T) {
-	t.Log("E2E: image manifest declarations and build.images")
+	t.Log("E2E: image manifest declarations")
 	ctx := testutil.TestContext(t)
 	registryURL := testutil.SetupInMemoryRegistryDynamic(ctx, t)
 
@@ -63,13 +63,9 @@ components:
     images:
       - name: %s
         manifests:
-          - platform:
-              os: linux
-              architecture: amd64
+          - platform: linux/amd64
             digest: %s
-          - platform:
-              os: linux
-              architecture: arm64
+          - platform: linux/arm64
 `, appRef, pinnedRef, pin)
 		require.NoError(t, os.WriteFile(filepath.Join(dir, layout.ZarfYAML), []byte(definition), 0o600))
 		return dir
@@ -82,11 +78,18 @@ components:
 	pkgLayout, err := layout.LoadFromTar(t.Context(), filepath.Join(output, "zarf-package-image-manifests-amd64.tar.zst"), layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
-	amd64 := api.ImagePlatform{OS: "linux", Architecture: "amd64"}
-	require.Equal(t, []api.ImageObservation{
-		{Component: "tagged", Reference: appRef, Platform: amd64, Digest: appChildren[0].Digest.String()},
-		{Component: "pinned", Reference: pinnedRef, Platform: amd64, Digest: pinnedAMD64.Digest.String()},
-	}, pkgLayout.Definition().Build.Images)
+	idxBytes, err := os.ReadFile(filepath.Join(pkgLayout.GetImageDirPath(), "index.json"))
+	require.NoError(t, err)
+	var idx ocispec.Index
+	require.NoError(t, json.Unmarshal(idxBytes, &idx))
+	packaged := map[string]string{}
+	for _, desc := range idx.Manifests {
+		packaged[desc.Annotations[ocispec.AnnotationRefName]] = desc.Digest.String()
+	}
+	require.Equal(t, map[string]string{
+		appRef:    appChildren[0].Digest.String(),
+		pinnedRef: pinnedAMD64.Digest.String(),
+	}, packaged)
 
 	for _, tc := range []struct {
 		name    string

@@ -483,7 +483,6 @@ func TestValidateComponentImageManifests(t *testing.T) {
 		digestA = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 		digestB = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 	)
-	amd64 := v1beta1.ImagePlatform{OS: "linux", Architecture: "amd64"}
 	tests := []struct {
 		name      string
 		manifests []v1beta1.ImageManifest
@@ -492,30 +491,37 @@ func TestValidateComponentImageManifests(t *testing.T) {
 		{
 			name: "valid declarations",
 			manifests: []v1beta1.ImageManifest{
-				{Platform: amd64, Digest: digestA},
-				{Platform: amd64, Digest: digestB},
-				{Platform: v1beta1.ImagePlatform{OS: "linux", Architecture: "arm64"}},
+				{Platform: "linux/amd64", Digest: digestA},
+				{Platform: "linux/amd64", Digest: digestB},
+				{Platform: "linux/arm64"},
+				{Platform: "linux/arm/v7"},
+				{Platform: "linux/arm"},
 			},
 		},
 		{
-			name:      "missing os",
-			manifests: []v1beta1.ImageManifest{{Platform: v1beta1.ImagePlatform{Architecture: "amd64"}}},
-			want:      []string{`component "app": images[0].manifests[0].platform.os is required`},
+			name:      "missing architecture",
+			manifests: []v1beta1.ImageManifest{{Platform: "linux"}},
+			want:      []string{`component "app": images[0].manifests[0].platform "linux" is invalid: must have the form os/architecture[/variant]`},
 		},
 		{
-			name:      "missing architecture",
-			manifests: []v1beta1.ImageManifest{{Platform: v1beta1.ImagePlatform{OS: "linux"}}},
-			want:      []string{`component "app": images[0].manifests[0].platform.architecture is required`},
+			name:      "missing os",
+			manifests: []v1beta1.ImageManifest{{Platform: "/amd64"}},
+			want:      []string{`component "app": images[0].manifests[0].platform "/amd64" is invalid: must have the form os/architecture[/variant]`},
 		},
 		{
 			name:      "invalid digest",
-			manifests: []v1beta1.ImageManifest{{Platform: amd64, Digest: "sha256:xyz"}},
+			manifests: []v1beta1.ImageManifest{{Platform: "linux/amd64", Digest: "sha256:xyz"}},
 			want:      []string{`component "app": images[0].manifests[0].digest "sha256:xyz" is invalid: invalid checksum digest length`},
 		},
 		{
 			name:      "duplicate declaration",
-			manifests: []v1beta1.ImageManifest{{Platform: amd64, Digest: digestA}, {Platform: amd64}, {Platform: amd64, Digest: digestA}},
+			manifests: []v1beta1.ImageManifest{{Platform: "linux/amd64", Digest: digestA}, {Platform: "linux/amd64"}, {Platform: "linux/amd64", Digest: digestA}},
 			want:      []string{`component "app": images[0].manifests[2] duplicates manifests[0]`},
+		},
+		{
+			name:      "duplicate after alias normalization",
+			manifests: []v1beta1.ImageManifest{{Platform: "linux/amd64"}, {Platform: "linux/x86_64"}},
+			want:      []string{`component "app": images[0].manifests[1] duplicates manifests[0]`},
 		},
 	}
 	for _, tt := range tests {

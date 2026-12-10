@@ -104,20 +104,6 @@ type BuildData struct {
 	ProvenanceFiles []string `json:"provenanceFiles,omitempty"`
 	// Checksum of a checksums.txt file that contains checksums all the layers within the package.
 	AggregateChecksum string `json:"aggregateChecksum"`
-	// Platform-specific images packaged for each component image reference.
-	Images []ImageObservation `json:"images,omitempty"`
-}
-
-// ImageObservation records one packaged platform-specific image manifest for a component image reference.
-type ImageObservation struct {
-	// The component that declares the image.
-	Component string `json:"component"`
-	// The image reference as declared in the component, including image archive entries.
-	Reference string `json:"reference"`
-	// The platform of the packaged image manifest.
-	Platform ImagePlatform `json:"platform"`
-	// The digest of the packaged image manifest.
-	Digest string `json:"digest"`
 }
 
 // Differential identifies the base package used to create a differential package.

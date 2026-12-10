@@ -198,15 +198,8 @@ func AssemblePackage(ctx context.Context, resolvedPackage *load.ResolvedPackage,
 		if err := utils.SortImagesIndex(filepath.Join(buildPath, layout.ImagesDir)); err != nil {
 			return nil, err
 		}
-	}
-
-	if definition.GetAPIVersion() == v1beta1.APIVersion {
-		definition.Build.Images = nil
-		if len(manifests) > 0 {
-			definition.Build.Images, err = collectImageObservations(filepath.Join(buildPath, layout.ImagesDir), pkg.Components, pkg.Metadata.Architecture)
-			if err != nil {
-				return nil, err
-			}
+		if err := verifyImageManifests(filepath.Join(buildPath, layout.ImagesDir), pkg.Components, pkg.Metadata.Architecture); err != nil {
+			return nil, err
 		}
 	}
 

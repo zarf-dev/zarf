@@ -50,11 +50,6 @@ func (p Package) Validate() error {
 			add("constants")
 		}
 	}
-	if version == v1alpha1.APIVersion {
-		if len(p.Build.Images) > 0 {
-			add("build.images")
-		}
-	}
 
 	for i, component := range p.Components {
 		path := fmt.Sprintf("components[%d]", i)

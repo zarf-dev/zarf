@@ -13,6 +13,7 @@ import (
 	"github.com/opencontainers/go-digest"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
+	"github.com/zarf-dev/zarf/src/internal/imageplatform"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -246,26 +247,32 @@ func ValidateImageIDs(spec v1beta1.ComponentSpec) ValidationErrors {
 // ValidateImageManifests checks the shape of image manifest declarations. Platform applicability and
 // membership depend on the package architecture and registry content, so package create checks them.
 func ValidateImageManifests(spec v1beta1.ComponentSpec) ValidationErrors {
+	type declarationKey struct {
+		platform string
+		digest   string
+	}
 	var errs ValidationErrors
 	for i, image := range spec.Images {
-		seen := make(map[v1beta1.ImageManifest]int, len(image.Manifests))
+		seen := make(map[declarationKey]int, len(image.Manifests))
 		for k, m := range image.Manifests {
-			if m.Platform.OS == "" {
-				errs = append(errs, fmt.Errorf("images[%d].manifests[%d].platform.os is required", i, k))
-			}
-			if m.Platform.Architecture == "" {
-				errs = append(errs, fmt.Errorf("images[%d].manifests[%d].platform.architecture is required", i, k))
+			constraint, err := imageplatform.Parse(m.Platform)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("images[%d].manifests[%d].platform %q is invalid: %w", i, k, m.Platform, err))
 			}
 			if m.Digest != "" {
 				if _, err := digest.Parse(m.Digest); err != nil {
 					errs = append(errs, fmt.Errorf("images[%d].manifests[%d].digest %q is invalid: %w", i, k, m.Digest, err))
 				}
 			}
-			if first, exists := seen[m]; exists {
+			if err != nil {
+				continue
+			}
+			key := declarationKey{platform: constraint.Key(), digest: m.Digest}
+			if first, exists := seen[key]; exists {
 				errs = append(errs, fmt.Errorf("images[%d].manifests[%d] duplicates manifests[%d]", i, k, first))
 				continue
 			}
-			seen[m] = k
+			seen[key] = k
 		}
 	}
 	return errs

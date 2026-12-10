@@ -4,14 +4,33 @@
 package assemble
 
 import (
-	"cmp"
 	"fmt"
 	"slices"
 
+	"github.com/containerd/platforms"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/api"
+	"github.com/zarf-dev/zarf/src/internal/imageplatform"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 )
+
+type manifestDeclaration struct {
+	constraint imageplatform.Constraint
+	digest     string
+}
+
+func parseManifestDeclarations(image api.Image) ([]manifestDeclaration, error) {
+	declarations := make([]manifestDeclaration, 0, len(image.Manifests))
+	for _, m := range image.Manifests {
+		constraint, err := imageplatform.Parse(m.Platform)
+		if err != nil {
+			return nil, fmt.Errorf("image %q: platform %q is invalid: %w", image.Name, m.Platform, err)
+		}
+		declarations = append(declarations, manifestDeclaration{constraint: constraint, digest: m.Digest})
+	}
+	return declarations, nil
+}
 
 // pinnedManifestDigest returns the digest pinned by the manifest declaration that applies to a
 // tag-based image on the package platform (linux/<arch>). Digest-based references return "".
@@ -19,26 +38,29 @@ func pinnedManifestDigest(image api.Image, refInfo transform.Image, arch string)
 	if refInfo.Digest != "" {
 		return "", nil
 	}
-	platform := api.ImagePlatform{OS: "linux", Architecture: arch}
-	var applicable []api.ImageManifest
-	for _, m := range image.Manifests {
-		if m.Platform == platform {
-			applicable = append(applicable, m)
+	declarations, err := parseManifestDeclarations(image)
+	if err != nil {
+		return "", err
+	}
+	var applicable []manifestDeclaration
+	for _, d := range declarations {
+		if d.constraint.AppliesTo(arch) {
+			applicable = append(applicable, d)
 		}
 	}
 	switch len(applicable) {
 	case 0:
 		return "", nil
 	case 1:
-		return applicable[0].Digest, nil
+		return applicable[0].digest, nil
 	default:
-		return "", fmt.Errorf("image %q has %d manifest declarations for platform %s", image.Name, len(applicable), platform)
+		return "", fmt.Errorf("image %q has %d manifest declarations for platform linux/%s", image.Name, len(applicable), arch)
 	}
 }
 
 type packagedManifest struct {
 	digest   string
-	platform api.ImagePlatform
+	platform ocispec.Platform
 }
 
 // loadPackagedManifests returns the platform-specific container image manifests stored for refInfo.
@@ -62,28 +84,21 @@ func loadPackagedManifests(imagesDir string, refInfo transform.Image) ([]package
 		if !images.IsImageConfig(string(manifest.Config.MediaType)) {
 			continue
 		}
-		var platform api.ImagePlatform
+		var platform ocispec.Platform
 		if pi.platform != nil && pi.platform.OS != "" && pi.platform.Architecture != "" {
-			platform = api.ImagePlatform{OS: pi.platform.OS, Architecture: pi.platform.Architecture}
+			platform = ocispec.Platform{OS: pi.platform.OS, Architecture: pi.platform.Architecture, Variant: pi.platform.Variant}
 		} else {
 			config, err := pi.image.ConfigFile()
 			if err != nil {
 				return nil, fmt.Errorf("failed to read config of image %q manifest %s: %w", refInfo.Reference, digest, err)
 			}
-			platform = api.ImagePlatform{OS: config.OS, Architecture: config.Architecture}
+			platform = ocispec.Platform{OS: config.OS, Architecture: config.Architecture, Variant: config.Variant}
 		}
 		if platform.OS == "" || platform.Architecture == "" {
 			return nil, fmt.Errorf("image %q manifest %s does not declare a platform", refInfo.Reference, digest)
 		}
 		packaged = append(packaged, packagedManifest{digest: digest, platform: platform})
 	}
-	slices.SortFunc(packaged, func(a, b packagedManifest) int {
-		return cmp.Or(
-			cmp.Compare(a.platform.OS, b.platform.OS),
-			cmp.Compare(a.platform.Architecture, b.platform.Architecture),
-			cmp.Compare(a.digest, b.digest),
-		)
-	})
 	return packaged, nil
 }
 
@@ -91,84 +106,59 @@ func loadPackagedManifests(imagesDir string, refInfo transform.Image) ([]package
 // Tag-based references only check declarations for the package platform, so one definition can
 // serve every package architecture.
 func verifyManifestDeclarations(image api.Image, refInfo transform.Image, packaged []packagedManifest, arch string) error {
-	packagePlatform := api.ImagePlatform{OS: "linux", Architecture: arch}
-	for _, m := range image.Manifests {
-		if refInfo.Digest == "" && m.Platform != packagePlatform {
+	declarations, err := parseManifestDeclarations(image)
+	if err != nil {
+		return err
+	}
+	for _, d := range declarations {
+		if refInfo.Digest == "" && !d.constraint.AppliesTo(arch) {
 			continue
 		}
-		if m.Digest != "" {
-			idx := slices.IndexFunc(packaged, func(p packagedManifest) bool { return p.digest == m.Digest })
+		if d.digest != "" {
+			idx := slices.IndexFunc(packaged, func(p packagedManifest) bool { return p.digest == d.digest })
 			if idx == -1 {
-				return fmt.Errorf("image %q: manifest %s declared for platform %s is not part of the packaged image", image.Name, m.Digest, m.Platform)
+				return fmt.Errorf("image %q: manifest %s declared for platform %s is not part of the packaged image", image.Name, d.digest, d.constraint.Declared)
 			}
-			if got := packaged[idx].platform; got != m.Platform {
-				return fmt.Errorf("image %q: manifest %s has platform %s, declared %s", image.Name, m.Digest, got, m.Platform)
+			if got := packaged[idx].platform; !d.constraint.Matches(got) {
+				return fmt.Errorf("image %q: manifest %s has platform %s, declared %s", image.Name, d.digest, platforms.Format(got), d.constraint.Declared)
 			}
 			continue
 		}
 		matches := 0
 		for _, p := range packaged {
-			if p.platform == m.Platform {
+			if d.constraint.Matches(p.platform) {
 				matches++
 			}
 		}
 		switch {
 		case matches == 0:
-			return fmt.Errorf("image %q: no packaged manifest matches declared platform %s", image.Name, m.Platform)
+			return fmt.Errorf("image %q: no packaged manifest matches declared platform %s", image.Name, d.constraint.Declared)
 		case matches > 1:
-			return fmt.Errorf("image %q: %d packaged manifests match declared platform %s; set a manifest digest to select one", image.Name, matches, m.Platform)
+			return fmt.Errorf("image %q: %d packaged manifests match declared platform %s; set a manifest digest to select one", image.Name, matches, d.constraint.Declared)
 		}
 	}
 	return nil
 }
 
-// collectImageObservations verifies manifest declarations against the packaged image layout and returns
-// one observation per distinct component, declared reference, and packaged platform-specific manifest.
-func collectImageObservations(imagesDir string, components []api.Component, arch string) ([]api.ImageObservation, error) {
-	var observations []api.ImageObservation
-	seen := map[api.ImageObservation]struct{}{}
-	record := func(component api.Component, image api.Image, verify bool) error {
-		refInfo, err := transform.ParseImageRef(image.Name)
-		if err != nil {
-			return fmt.Errorf("failed to create ref for image %s: %w", image.Name, err)
-		}
-		packaged, err := loadPackagedManifests(imagesDir, refInfo)
-		if err != nil {
-			return err
-		}
-		if verify {
+// verifyImageManifests checks every image manifest declaration against the packaged image layout.
+func verifyImageManifests(imagesDir string, components []api.Component, arch string) error {
+	for _, component := range components {
+		for _, image := range component.Images {
+			if len(image.Manifests) == 0 {
+				continue
+			}
+			refInfo, err := transform.ParseImageRef(image.Name)
+			if err != nil {
+				return fmt.Errorf("failed to create ref for image %s: %w", image.Name, err)
+			}
+			packaged, err := loadPackagedManifests(imagesDir, refInfo)
+			if err != nil {
+				return err
+			}
 			if err := verifyManifestDeclarations(image, refInfo, packaged, arch); err != nil {
 				return fmt.Errorf("component %q: %w", component.Name, err)
 			}
 		}
-		for _, p := range packaged {
-			observation := api.ImageObservation{
-				Component: component.Name,
-				Reference: image.Name,
-				Platform:  p.platform,
-				Digest:    p.digest,
-			}
-			if _, exists := seen[observation]; exists {
-				continue
-			}
-			seen[observation] = struct{}{}
-			observations = append(observations, observation)
-		}
-		return nil
 	}
-	for _, component := range components {
-		for _, image := range component.Images {
-			if err := record(component, image, true); err != nil {
-				return nil, err
-			}
-		}
-		for _, archive := range component.ImageArchives {
-			for _, image := range archive.Images {
-				if err := record(component, api.Image{Name: image.Name}, false); err != nil {
-					return nil, err
-				}
-			}
-		}
-	}
-	return observations, nil
+	return nil
 }

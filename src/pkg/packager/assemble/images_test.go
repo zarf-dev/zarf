@@ -19,7 +19,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 )
 
-func fixtureImage(t *testing.T, arch string) v1.Image {
+func fixtureImage(t *testing.T, arch, variant string) v1.Image {
 	t.Helper()
 	img, err := random.Image(64, 1)
 	require.NoError(t, err)
@@ -28,21 +28,21 @@ func fixtureImage(t *testing.T, arch string) v1.Image {
 	cfg = cfg.DeepCopy()
 	cfg.OS = "linux"
 	cfg.Architecture = arch
+	cfg.Variant = variant
 	img, err = mutate.ConfigFile(img, cfg)
 	require.NoError(t, err)
 	return img
 }
 
-func fixtureIndex(t *testing.T, images map[string]v1.Image, order ...string) v1.ImageIndex {
+func fixtureIndex(t *testing.T, images ...v1.Image) v1.ImageIndex {
 	t.Helper()
 	var idx v1.ImageIndex = empty.Index
-	for _, key := range order {
-		img := images[key]
+	for _, img := range images {
 		cfg, err := img.ConfigFile()
 		require.NoError(t, err)
 		idx = mutate.AppendManifests(idx, mutate.IndexAddendum{
 			Add:        img,
-			Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: cfg.OS, Architecture: cfg.Architecture}},
+			Descriptor: v1.Descriptor{Platform: &v1.Platform{OS: cfg.OS, Architecture: cfg.Architecture, Variant: cfg.Variant}},
 		})
 	}
 	return idx
@@ -62,7 +62,7 @@ func canonicalRef(t *testing.T, name string) string {
 	return ref.Reference
 }
 
-func TestCollectImageObservations(t *testing.T) {
+func TestVerifyImageManifests(t *testing.T) {
 	t.Parallel()
 
 	imagesDir := filepath.Join(t.TempDir(), "images")
@@ -71,26 +71,21 @@ func TestCollectImageObservations(t *testing.T) {
 	appendImage := func(name string, img v1.Image) {
 		require.NoError(t, p.AppendImage(img, clayout.WithAnnotations(map[string]string{ocispec.AnnotationRefName: canonicalRef(t, name)})))
 	}
-	appendIndex := func(name string, idx v1.ImageIndex) {
-		require.NoError(t, p.AppendIndex(idx, clayout.WithAnnotations(map[string]string{ocispec.AnnotationRefName: canonicalRef(t, name)})))
+	appendIndex := func(name string, idx v1.ImageIndex) string {
+		ref := name + "@" + digestOf(t, idx)
+		require.NoError(t, p.AppendIndex(idx, clayout.WithAnnotations(map[string]string{ocispec.AnnotationRefName: canonicalRef(t, ref)})))
+		return ref
 	}
 
-	app := fixtureImage(t, "amd64")
-	appendImage("app:1.0", app)
-	archived := fixtureImage(t, "amd64")
-	appendImage("example.com/archived:1.0", archived)
-	tagged := fixtureImage(t, "amd64")
+	tagged := fixtureImage(t, "amd64", "")
 	appendImage("example.com/tagged:1.0", tagged)
+	otherDigest := digestOf(t, fixtureImage(t, "amd64", ""))
 
-	multiChildren := map[string]v1.Image{"amd64": fixtureImage(t, "amd64"), "arm64": fixtureImage(t, "arm64")}
-	multi := fixtureIndex(t, multiChildren, "arm64", "amd64")
-	multiRef := "example.com/multi@" + digestOf(t, multi)
-	appendIndex(multiRef, multi)
-
-	dupChildren := map[string]v1.Image{"a": fixtureImage(t, "amd64"), "b": fixtureImage(t, "amd64")}
-	dup := fixtureIndex(t, dupChildren, "a", "b")
-	dupRef := "example.com/dup@" + digestOf(t, dup)
-	appendIndex(dupRef, dup)
+	multiAMD64, multiARM64 := fixtureImage(t, "amd64", ""), fixtureImage(t, "arm64", "v8")
+	multiRef := appendIndex("example.com/multi", fixtureIndex(t, multiARM64, multiAMD64))
+	dupRef := appendIndex("example.com/dup", fixtureIndex(t, fixtureImage(t, "amd64", ""), fixtureImage(t, "amd64", "")))
+	armV6, armV7 := fixtureImage(t, "arm", "v6"), fixtureImage(t, "arm", "v7")
+	armRef := appendIndex("example.com/arm", fixtureIndex(t, armV6, armV7))
 
 	// Generic OCI artifacts (e.g. `oras push`) use an empty config but may carry standard image layer media types.
 	artifactLayer, err := random.Layer(64, types.OCILayer)
@@ -100,103 +95,87 @@ func TestCollectImageObservations(t *testing.T) {
 	artifact = mutate.ConfigMediaType(mutate.MediaType(artifact, types.OCIManifestSchema1), types.MediaType(ocispec.MediaTypeEmptyJSON))
 	appendImage("example.com/artifact:1.0", artifact)
 
-	amd64 := api.ImagePlatform{OS: "linux", Architecture: "amd64"}
-	arm64 := api.ImagePlatform{OS: "linux", Architecture: "arm64"}
-	appDigest := digestOf(t, app)
-	multiAMD64 := digestOf(t, multiChildren["amd64"])
-	multiARM64 := digestOf(t, multiChildren["arm64"])
-
+	image := func(name string, manifests ...api.ImageManifest) []api.Component {
+		return []api.Component{{Name: "c", Images: []api.Image{{Name: name, Manifests: manifests}}}}
+	}
 	tests := []struct {
 		name       string
 		components []api.Component
-		want       []api.ImageObservation
 		wantErr    string
 	}{
 		{
-			name: "aliases across components and archive images keep declared references",
-			components: []api.Component{
-				{Name: "a", Images: []api.Image{{Name: "app:1.0"}}},
-				{Name: "b", Images: []api.Image{{Name: "docker.io/library/app:1.0"}}, ImageArchives: []api.ImageArchive{{
-					Path: "images.tar", Images: []api.ArchiveImage{{Name: "example.com/archived:1.0"}},
-				}}},
-			},
-			want: []api.ImageObservation{
-				{Component: "a", Reference: "app:1.0", Platform: amd64, Digest: appDigest},
-				{Component: "b", Reference: "docker.io/library/app:1.0", Platform: amd64, Digest: appDigest},
-				{Component: "b", Reference: "example.com/archived:1.0", Platform: amd64, Digest: digestOf(t, archived)},
-			},
-		},
-		{
-			name:       "preserved index records every platform sorted",
-			components: []api.Component{{Name: "c", Images: []api.Image{{Name: multiRef}}}},
-			want: []api.ImageObservation{
-				{Component: "c", Reference: multiRef, Platform: amd64, Digest: multiAMD64},
-				{Component: "c", Reference: multiRef, Platform: arm64, Digest: multiARM64},
-			},
+			name: "images without declarations are not inspected",
+			components: []api.Component{{Name: "c", Images: []api.Image{{Name: "example.com/not-in-layout:1.0"}}, ImageArchives: []api.ImageArchive{{
+				Path: "images.tar", Images: []api.ArchiveImage{{Name: "example.com/also-missing:1.0"}},
+			}}}},
 		},
 		{
 			name: "tag reference ignores declarations for other platforms",
-			components: []api.Component{{Name: "c", Images: []api.Image{{Name: "example.com/tagged:1.0", Manifests: []api.ImageManifest{
-				{Platform: amd64, Digest: digestOf(t, tagged)},
-				{Platform: arm64},
-			}}}}},
-			want: []api.ImageObservation{
-				{Component: "c", Reference: "example.com/tagged:1.0", Platform: amd64, Digest: digestOf(t, tagged)},
-			},
+			components: image("example.com/tagged:1.0",
+				api.ImageManifest{Platform: "linux/amd64", Digest: digestOf(t, tagged)},
+				api.ImageManifest{Platform: "linux/arm64"},
+			),
 		},
 		{
-			name: "pinned digest missing from layout",
-			components: []api.Component{{Name: "c", Images: []api.Image{{Name: "example.com/tagged:1.0", Manifests: []api.ImageManifest{
-				{Platform: amd64, Digest: appDigest},
-			}}}}},
-			wantErr: `component "c": image "example.com/tagged:1.0": manifest ` + appDigest + ` declared for platform linux/amd64 is not part of the packaged image`,
+			name:       "architecture aliases normalize",
+			components: image(multiRef, api.ImageManifest{Platform: "linux/x86_64", Digest: digestOf(t, multiAMD64)}),
 		},
 		{
-			name: "declared digest has a different platform",
-			components: []api.Component{{Name: "c", Images: []api.Image{{Name: multiRef, Manifests: []api.ImageManifest{
-				{Platform: amd64, Digest: multiARM64},
-			}}}}},
-			wantErr: "has platform linux/arm64, declared linux/amd64",
+			name: "omitted and default variants match a v8 arm64 manifest",
+			components: image(multiRef,
+				api.ImageManifest{Platform: "linux/arm64"},
+				api.ImageManifest{Platform: "linux/arm64/v8", Digest: digestOf(t, multiARM64)},
+			),
 		},
 		{
-			name: "declared platform missing from index",
-			components: []api.Component{{Name: "c", Images: []api.Image{{Name: multiRef, Manifests: []api.ImageManifest{
-				{Platform: api.ImagePlatform{OS: "linux", Architecture: "s390x"}},
-			}}}}},
-			wantErr: "no packaged manifest matches declared platform linux/s390x",
+			name:       "declared variant selects one manifest",
+			components: image(armRef, api.ImageManifest{Platform: "linux/arm/v7"}),
 		},
 		{
-			name: "ambiguous platform requires digest",
-			components: []api.Component{{Name: "c", Images: []api.Image{{Name: dupRef, Manifests: []api.ImageManifest{
-				{Platform: amd64},
-			}}}}},
-			wantErr: "2 packaged manifests match declared platform linux/amd64; set a manifest digest",
+			name:       "omitted variant matches every variant",
+			components: image(armRef, api.ImageManifest{Platform: "linux/arm"}),
+			wantErr:    "2 packaged manifests match declared platform linux/arm; set a manifest digest",
 		},
 		{
-			name:       "repeated image in one component records once",
-			components: []api.Component{{Name: "a", Images: []api.Image{{Name: "app:1.0"}, {Name: "app:1.0"}}}},
-			want: []api.ImageObservation{
-				{Component: "a", Reference: "app:1.0", Platform: amd64, Digest: appDigest},
-			},
+			name:       "declared variant must match the pinned manifest",
+			components: image(armRef, api.ImageManifest{Platform: "linux/arm/v7", Digest: digestOf(t, armV6)}),
+			wantErr:    "has platform linux/arm/v6, declared linux/arm/v7",
 		},
 		{
-			name:       "OCI artifact with image layers records nothing",
-			components: []api.Component{{Name: "a", Images: []api.Image{{Name: "example.com/artifact:1.0"}, {Name: "app:1.0"}}}},
-			want: []api.ImageObservation{
-				{Component: "a", Reference: "app:1.0", Platform: amd64, Digest: appDigest},
-			},
+			name:       "pinned digest missing from layout",
+			components: image("example.com/tagged:1.0", api.ImageManifest{Platform: "linux/amd64", Digest: otherDigest}),
+			wantErr:    `component "c": image "example.com/tagged:1.0": manifest ` + otherDigest + ` declared for platform linux/amd64 is not part of the packaged image`,
+		},
+		{
+			name:       "declared digest has a different platform",
+			components: image(multiRef, api.ImageManifest{Platform: "linux/amd64", Digest: digestOf(t, multiARM64)}),
+			wantErr:    "has platform linux/arm64/v8, declared linux/amd64",
+		},
+		{
+			name:       "declared platform missing from index",
+			components: image(multiRef, api.ImageManifest{Platform: "linux/s390x"}),
+			wantErr:    "no packaged manifest matches declared platform linux/s390x",
+		},
+		{
+			name:       "ambiguous platform requires digest",
+			components: image(dupRef, api.ImageManifest{Platform: "linux/amd64"}),
+			wantErr:    "2 packaged manifests match declared platform linux/amd64; set a manifest digest",
+		},
+		{
+			name:       "OCI artifact has no platform to match",
+			components: image("example.com/artifact:1.0", api.ImageManifest{Platform: "linux/amd64"}),
+			wantErr:    "no packaged manifest matches declared platform linux/amd64",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			got, err := collectImageObservations(imagesDir, tt.components, "amd64")
+			err := verifyImageManifests(imagesDir, tt.components, "amd64")
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return
 			}
 			require.NoError(t, err)
-			require.Equal(t, tt.want, got)
 		})
 	}
 }
@@ -207,34 +186,44 @@ func TestPinnedManifestDigest(t *testing.T) {
 		digestA = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
 		digestB = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
 	)
-	amd64 := api.ImagePlatform{OS: "linux", Architecture: "amd64"}
-	arm64 := api.ImagePlatform{OS: "linux", Architecture: "arm64"}
 	tests := []struct {
 		name    string
 		image   api.Image
+		arch    string
 		want    string
 		wantErr string
 	}{
 		{
 			name: "tag reference returns applicable digest",
 			image: api.Image{Name: "example.com/app:1.0", Manifests: []api.ImageManifest{
-				{Platform: arm64, Digest: digestB},
-				{Platform: amd64, Digest: digestA},
+				{Platform: "linux/arm64", Digest: digestB},
+				{Platform: "linux/amd64", Digest: digestA},
 			}},
+			arch: "amd64",
 			want: digestA,
+		},
+		{
+			name: "declared variant applies to its architecture",
+			image: api.Image{Name: "example.com/app:1.0", Manifests: []api.ImageManifest{
+				{Platform: "linux/arm64/v8", Digest: digestB},
+			}},
+			arch: "arm64",
+			want: digestB,
 		},
 		{
 			name: "digest reference ignores declarations",
 			image: api.Image{Name: "example.com/app@" + digestB, Manifests: []api.ImageManifest{
-				{Platform: amd64, Digest: digestA},
+				{Platform: "linux/amd64", Digest: digestA},
 			}},
+			arch: "amd64",
 		},
 		{
 			name: "multiple applicable declarations",
 			image: api.Image{Name: "example.com/app:1.0", Manifests: []api.ImageManifest{
-				{Platform: amd64, Digest: digestA},
-				{Platform: amd64, Digest: digestB},
+				{Platform: "linux/amd64", Digest: digestA},
+				{Platform: "linux/x86_64", Digest: digestB},
 			}},
+			arch:    "amd64",
 			wantErr: `image "example.com/app:1.0" has 2 manifest declarations for platform linux/amd64`,
 		},
 	}
@@ -243,7 +232,7 @@ func TestPinnedManifestDigest(t *testing.T) {
 			t.Parallel()
 			refInfo, err := transform.ParseImageRef(tt.image.Name)
 			require.NoError(t, err)
-			got, err := pinnedManifestDigest(tt.image, refInfo, "amd64")
+			got, err := pinnedManifestDigest(tt.image, refInfo, tt.arch)
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
 				return

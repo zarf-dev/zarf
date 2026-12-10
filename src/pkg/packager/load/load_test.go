@@ -207,23 +207,23 @@ func TestPackageDefinitionV1Beta1ImageIDs(t *testing.T) {
 		{
 			name: "head manifests replace imported manifests",
 			imported: []v1beta1.Image{{ID: "app", Name: "example.com/app:1", Manifests: []v1beta1.ImageManifest{
-				{Platform: v1beta1.ImagePlatform{OS: "linux", Architecture: "amd64"}, Digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"},
+				{Platform: "linux/amd64", Digest: "sha256:1111111111111111111111111111111111111111111111111111111111111111"},
 			}}},
 			head: []v1beta1.Image{{ID: "app", Name: "example.com/app:1", Manifests: []v1beta1.ImageManifest{
-				{Platform: v1beta1.ImagePlatform{OS: "linux", Architecture: "amd64"}, Digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
+				{Platform: "linux/amd64", Digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
 			}}},
 			want: []v1beta1.Image{{ID: "app", Name: "example.com/app:1", Manifests: []v1beta1.ImageManifest{
-				{Platform: v1beta1.ImagePlatform{OS: "linux", Architecture: "amd64"}, Digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
+				{Platform: "linux/amd64", Digest: "sha256:2222222222222222222222222222222222222222222222222222222222222222"},
 			}}},
 		},
 		{
 			name: "omitted head manifests inherit imported",
 			imported: []v1beta1.Image{{ID: "app", Name: "example.com/app:1", Manifests: []v1beta1.ImageManifest{
-				{Platform: v1beta1.ImagePlatform{OS: "linux", Architecture: "amd64"}},
+				{Platform: "linux/amd64"},
 			}}},
 			head: []v1beta1.Image{{ID: "app", Name: "example.com/app:2"}},
 			want: []v1beta1.Image{{ID: "app", Name: "example.com/app:2", Manifests: []v1beta1.ImageManifest{
-				{Platform: v1beta1.ImagePlatform{OS: "linux", Architecture: "amd64"}},
+				{Platform: "linux/amd64"},
 			}}},
 		},
 	}
