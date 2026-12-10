@@ -49,7 +49,7 @@ func negotiateChartPlainHTTP(ctx context.Context, ociURL string, remoteOptions t
 	if !remoteOptions.PlainHTTP {
 		return false, nil
 	}
-	ref, err := ref.Parse(strings.TrimPrefix(ociURL, helpers.OCIURLPrefix))
+	ref, err := ref.Parse(ociURL)
 	if err != nil {
 		return false, fmt.Errorf("unable to parse chart url %q: %w", ociURL, err)
 	}
