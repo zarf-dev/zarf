@@ -128,7 +128,7 @@ func NewRemoteV2(ctx context.Context, ref ref.Reference, platform ocispec.Platfo
 		modifiers = append(modifiers, ociv2.WithCacheDir(filepath.Join(options.CachePath, ImageCacheDirectory)))
 	}
 
-	orasRemote, err := ociv2.NewOrasRemote(ctx, ref, platform, modifiers...)
+	orasRemote, err := ociv2.NewRemote(ctx, ref, platform, modifiers...)
 	if err != nil {
 		return nil, err
 	}

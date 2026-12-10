@@ -119,7 +119,7 @@ func TestNewOrasRemoteCredentialFunc(t *testing.T) {
 			tc.setup(t, host)
 			modifiers := append([]Modifier{WithPlainHTTP(true)}, tc.modifiers...)
 
-			remote, err := NewOrasRemote(t.Context(), testutil.OCIReference(t, host, "credential-tests", "latest", ""), ocispec.Platform{}, modifiers...)
+			remote, err := NewRemote(t.Context(), testutil.OCIReference(t, host, "credential-tests", "latest", ""), ocispec.Platform{}, modifiers...)
 			require.NoError(t, err)
 			resolved, err := remote.Repo().Resolve(context.Background(), "latest")
 			if tc.wantErr != nil {
@@ -147,7 +147,7 @@ func TestNewOrasRemoteCredentialFuncUsesNormalizedRegistry(t *testing.T) {
 	}
 	t.Cleanup(transport.CloseIdleConnections)
 	var credentialHost string
-	remote, err := NewOrasRemote(t.Context(), testutil.OCIReference(t, "docker.io", "credential-tests", "latest", ""), ocispec.Platform{},
+	remote, err := NewRemote(t.Context(), testutil.OCIReference(t, "docker.io", "credential-tests", "latest", ""), ocispec.Platform{},
 		WithPlainHTTP(true), WithTransport(transport),
 		WithCredentialFunc(func(_ context.Context, resource properties.Resource) (credentials.Credential, error) {
 			credentialHost = resource.Registry
