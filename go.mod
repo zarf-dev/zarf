@@ -16,7 +16,6 @@ require (
 	github.com/anchore/stereoscope v0.3.1
 	github.com/anchore/syft v1.51.1
 	github.com/avast/retry-go/v4 v4.7.0
-	github.com/containerd/platforms v1.0.0-rc.5
 	github.com/derailed/k9s v0.51.0
 	github.com/distribution/distribution/v3 v3.1.2
 	github.com/distribution/reference v0.6.0
@@ -111,6 +110,7 @@ require (
 	github.com/containerd/containerd/v2 v2.3.7 // indirect
 	github.com/containerd/errdefs v1.0.0 // indirect
 	github.com/containerd/errdefs/pkg v0.3.0 // indirect
+	github.com/containerd/platforms v1.0.0-rc.5 // indirect
 	github.com/containerd/plugin v1.1.0 // indirect
 	github.com/coreos/go-systemd/v22 v22.7.0 // indirect
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1 // indirect

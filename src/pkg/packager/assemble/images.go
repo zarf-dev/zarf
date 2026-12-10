@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"slices"
 
-	"github.com/containerd/platforms"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/imageplatform"
@@ -120,7 +119,7 @@ func verifyManifestDeclarations(image api.Image, refInfo transform.Image, packag
 				return fmt.Errorf("image %q: manifest %s declared for platform %s is not part of the packaged image", image.Name, d.digest, d.constraint.Declared)
 			}
 			if got := packaged[idx].platform; !d.constraint.Matches(got) {
-				return fmt.Errorf("image %q: manifest %s has platform %s, declared %s", image.Name, d.digest, platforms.Format(got), d.constraint.Declared)
+				return fmt.Errorf("image %q: manifest %s has platform %s, declared %s", image.Name, d.digest, imageplatform.Format(got), d.constraint.Declared)
 			}
 			continue
 		}
