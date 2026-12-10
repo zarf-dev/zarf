@@ -32,6 +32,16 @@ func deploymentStateText(size int) string {
 	return base64.StdEncoding.EncodeToString(data)
 }
 
+func TestCreateMaxLayerSizeValidation(t *testing.T) {
+	ctx := testutil.TestContext(t)
+
+	_, err := Create(ctx, "", "oci://example.com/packages", CreateOptions{MaxLayerSizeMB: -1})
+	require.ErrorContains(t, err, "max layer size cannot be negative")
+
+	_, err = Create(ctx, "", t.TempDir(), CreateOptions{MaxLayerSizeMB: 1})
+	require.ErrorContains(t, err, "max layer size is only supported for OCI output")
+}
+
 func TestPackageCreateSecretSize(t *testing.T) {
 	t.Parallel()
 	large := deploymentStateText(1_100_000)

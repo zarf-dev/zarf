@@ -135,6 +135,7 @@ const (
 	// Package publish config keys
 
 	VPkgPublishRetries              = "package.publish.retries"
+	VPkgPublishMaxLayerSize         = "package.publish.max_layer_size"
 	VPkgPublishWithBuildMachineInfo = "package.publish.with_build_machine_info"
 
 	// Package sign config keys
@@ -300,8 +301,9 @@ func setDefaults(v *viper.Viper) {
 	// Deploy opts that are non-zero values
 	v.SetDefault(VPkgDeployTimeout, config.ZarfDefaultTimeout)
 
-	// Package publish opts that are non-zero values
+	// Package publish defaults
 	v.SetDefault(VPkgPublishRetries, 1)
+	v.SetDefault(VPkgPublishMaxLayerSize, 0)
 
 	// Package sign keyless defaults
 	v.SetDefault(VPkgSignFulcioURL, "https://fulcio.sigstore.dev")

@@ -61,6 +61,28 @@ func TestPushPackage(t *testing.T) {
 	require.Equal(t, pkgLayout.Definition().Metadata.Version, configPkg.Metadata.Version)
 }
 
+func TestPushPackageChunkingDoesNotAffectLaterDefaultPublish(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	pkgLayout, _ := buildChunkableComponentPackage(ctx, t)
+	legacyDigest := pkgLayout.Digest()
+
+	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+	remote, err := zoci.NewRemote(ctx, address+"/chunked-round-trip:0.0.1", oci.PlatformForArch(pkgLayout.Definition().Build.Architecture), zoci.RemoteClientOptions{
+		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
+	})
+	require.NoError(t, err)
+
+	chunked, err := remote.PushPackage(ctx, pkgLayout, zoci.PublishOptions{Retries: 1, MaxLayerSizeMB: 1})
+	require.NoError(t, err)
+	require.NotEqual(t, legacyDigest, chunked.Digest.String())
+	require.Equal(t, legacyDigest, pkgLayout.Digest())
+
+	unchunked, err := remote.PushPackage(ctx, pkgLayout, zoci.PublishOptions{Retries: 1})
+	require.NoError(t, err)
+	require.Equal(t, legacyDigest, unchunked.Digest.String())
+}
+
 func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 	ctx := testutil.TestContext(t)
 	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)

@@ -1812,6 +1812,7 @@ type packagePublishOptions struct {
 	flavor               string
 	retries              int
 	ociConcurrency       int
+	maxLayerSizeMB       int
 	skipVersionCheck     bool
 	withBuildMachineInfo bool
 	tag                  string
@@ -1827,6 +1828,7 @@ func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions)
 		Use:     "publish { PACKAGE_SOURCE | SKELETON DIRECTORY } REPOSITORY",
 		Aliases: []string{"push"},
 		Short:   lang.CmdPackagePublishShort,
+		Long:    lang.CmdPackagePublishLong,
 		Example: lang.CmdPackagePublishExample,
 		Args:    cobra.ExactArgs(2),
 		PreRunE: o.preRunE,
@@ -1836,6 +1838,7 @@ func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
 	cmd.Flags().StringVarP(&o.flavor, "flavor", "f", v.GetString(VPkgCreateFlavor), lang.CmdPackagePublishFlagFlavor)
 	cmd.Flags().IntVar(&o.retries, "retries", v.GetInt(VPkgPublishRetries), lang.CmdPackageFlagRetries)
+	cmd.Flags().IntVar(&o.maxLayerSizeMB, "max-layer-size", v.GetInt(VPkgPublishMaxLayerSize), lang.CmdPackagePublishFlagMaxLayerSize)
 	cmd.Flags().StringVarP(&o.tag, "tag", "t", "", lang.CmdPackagePublishFlagTag)
 	cmd.Flags().BoolVar(&o.skipVersionCheck, "skip-version-check", false, "Ignore version requirements when publishing the package")
 	_ = cmd.Flags().MarkHidden("skip-version-check")
@@ -1855,6 +1858,13 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 	isSkeletonPackage := helpers.IsDir(packageSource)
 	if !isSkeletonPackage {
 		packageSource = zoci.NormalizeOCISource(packageSource)
+	}
+
+	if o.maxLayerSizeMB < 0 {
+		return errors.New("max layer size cannot be negative")
+	}
+	if helpers.IsOCIURL(packageSource) && (cmd.Flags().Changed("max-layer-size") || o.maxLayerSizeMB != 0) {
+		return errors.New("--max-layer-size cannot be used when publishing from OCI")
 	}
 
 	if !helpers.IsOCIURL(packageDestination) {
@@ -1888,6 +1898,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			DestinationRegistryTLS: destinationTLS,
 			Architecture:           o.selectedArchitecture(),
 			OCIConcurrency:         o.ociConcurrency,
+			MaxLayerSizeMB:         o.maxLayerSizeMB,
 			Retries:                o.retries,
 			RemoteOptions:          defaultRemoteOptions(),
 			CachePath:              cachePath,
@@ -1966,6 +1977,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 
 	publishPackageOpts := packager.PublishPackageOptions{
 		OCIConcurrency: o.ociConcurrency,
+		MaxLayerSizeMB: o.maxLayerSizeMB,
 		Retries:        o.retries,
 		RemoteOptions:  defaultRemoteOptions(),
 		RegistryTLS:    destinationTLS,

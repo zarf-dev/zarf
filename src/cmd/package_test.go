@@ -767,6 +767,41 @@ func newTestViper() *viper.Viper {
 	return v
 }
 
+func TestPackagePublishMaxLayerSize(t *testing.T) {
+	v := newTestViper()
+	publishCmd := newPackagePublishCommand(v, &architectureOptions{})
+	flag := publishCmd.Flags().Lookup("max-layer-size")
+	require.NotNil(t, flag)
+	require.Equal(t, "0", flag.DefValue)
+
+	createCmd := newPackageCreateCommand(v, &architectureOptions{})
+	require.Nil(t, createCmd.Flags().Lookup("max-layer-size"))
+
+	v.Set(VPkgPublishMaxLayerSize, 12)
+	publishCmd = newPackagePublishCommand(v, &architectureOptions{})
+	require.Equal(t, "12", publishCmd.Flags().Lookup("max-layer-size").DefValue)
+}
+
+func TestPackagePublishMaxLayerSizeValidation(t *testing.T) {
+	t.Run("rejects negative values", func(t *testing.T) {
+		source := filepath.Join(t.TempDir(), "package.tar.zst")
+		require.NoError(t, os.WriteFile(source, nil, 0o600))
+		cmd := newPackagePublishCommand(newTestViper(), &architectureOptions{})
+		cmd.SilenceErrors = true
+		cmd.SilenceUsage = true
+		cmd.SetArgs([]string{source, "oci://example.com/packages", "--max-layer-size=-1"})
+		require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "max layer size cannot be negative")
+	})
+
+	t.Run("rejects OCI source", func(t *testing.T) {
+		cmd := newPackagePublishCommand(newTestViper(), &architectureOptions{})
+		cmd.SilenceErrors = true
+		cmd.SilenceUsage = true
+		cmd.SetArgs([]string{"oci://example.com/packages/demo:1.0.0", "oci://example.org/packages", "--max-layer-size=1"})
+		require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "--max-layer-size cannot be used when publishing from OCI")
+	})
+}
+
 func TestSignConfirmNotViperBound(t *testing.T) {
 	t.Parallel()
 	v := newTestViper()

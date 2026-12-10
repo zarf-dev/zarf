@@ -10,6 +10,14 @@ tableOfContents: false
 
 Publishes a Zarf package to a remote registry
 
+### Synopsis
+
+Publishes a Zarf package to a remote registry
+
+For local sources, --max-layer-size splits oversized component archives into OCI layers no larger than the specified MiB. It does not limit image blobs, attachments, SBOMs, or other layers. The default of 0 publishes without chunking. OCI-to-OCI copies preserve the source representation and do not accept this flag.
+
+Zarf v1.1.0 and earlier cannot pull or deploy chunked component archives. Before enabling chunking, upgrade consumers to a Zarf release that supports --max-layer-size. For mixed-version environments, publish the original local package without chunking under a separate tag for older consumers.
+
 ```
 zarf package publish { PACKAGE_SOURCE | SKELETON DIRECTORY } REPOSITORY [flags]
 ```
@@ -46,6 +54,7 @@ $ zarf package publish zarf-package-my-app-amd64-1.0.0.tar.zst oci://my-registry
   -h, --help                                    help for publish
       --insecure-ignore-tlog                    Skip Rekor transparency log inclusion verification. Default true for air-gap. Auto-disabled when keyless identity flags are set (keyless signatures require Rekor inclusion proof to remain verifiable past certificate expiry). (default true)
   -k, --key string                              Path to public key file for validating signed packages
+      --max-layer-size int                      Maximum OCI layer size in MiB for component archives only; 0 disables chunking
       --oci-concurrency int                     Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries. (default 6)
       --retries int                             Maximum attempts for retryable Zarf operations, including image, Git, and transient Helm failures (default 1)
       --source-tls-ca string                    Path to a PEM-encoded CA bundle for the source Zarf package registry

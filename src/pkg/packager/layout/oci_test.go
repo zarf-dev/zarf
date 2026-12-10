@@ -4,11 +4,13 @@
 package layout
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 
 	godigest "github.com/opencontainers/go-digest"
@@ -19,6 +21,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
+	"github.com/zarf-dev/zarf/src/pkg/oci"
 	"oras.land/oras-go/v2/errdef"
 )
 
@@ -215,6 +218,97 @@ func TestTotalSize(t *testing.T) {
 	assert.Positive(t, p.TotalSize())
 }
 
+func TestComputeManifestChunkedComponentArchive(t *testing.T) {
+	t.Parallel()
+
+	const oneMiB = 1024 * 1024
+	tests := []struct {
+		name       string
+		size       int
+		wantChunks int
+	}{
+		{name: "below threshold", size: oneMiB - 1, wantChunks: 0},
+		{name: "equal threshold", size: oneMiB, wantChunks: 0},
+		{name: "above threshold", size: 2*oneMiB + 17, wantChunks: 3},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			dir := t.TempDir()
+			componentPath := filepath.Join(dir, ComponentsDir, "demo.tar")
+			require.NoError(t, os.MkdirAll(filepath.Dir(componentPath), 0o700))
+			content := bytes.Repeat([]byte("z"), tt.size)
+			require.NoError(t, os.WriteFile(componentPath, content, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, Checksums), []byte{}, 0o600))
+			require.NoError(t, os.WriteFile(filepath.Join(dir, ZarfYAML), []byte("apiVersion: zarf.dev/v1alpha1\nkind: ZarfPackageConfig\nmetadata:\n  name: test-pkg\n  version: 1.0.0\n"), 0o600))
+
+			pkgLayout := &PackageLayout{dirPath: dir}
+			require.NoError(t, pkgLayout.computeManifest(t.Context()))
+			legacyDigest := pkgLayout.Digest()
+			source, err := pkgLayout.OCIContentForPublish(t.Context(), 1)
+			require.NoError(t, err)
+			require.Equal(t, legacyDigest, pkgLayout.Digest(), "preparing a publish source must not change the layout")
+			legacySource, err := pkgLayout.OCIContentForPublish(t.Context(), 0)
+			require.NoError(t, err)
+			require.Equal(t, legacyDigest, legacySource.Root.Digest.String(), "disabled chunking must preserve the manifest")
+
+			manifest, err := oci.FetchUnmarshal[oci.Manifest](t.Context(), source, json.Unmarshal, source.Root)
+			require.NoError(t, err)
+			chunkDescriptors := []ocispec.Descriptor{}
+			for _, descriptor := range manifest.Layers {
+				if descriptor.MediaType == oci.ZarfChunkLayerMediaType {
+					chunkDescriptors = append(chunkDescriptors, descriptor)
+				}
+			}
+			require.Len(t, chunkDescriptors, tt.wantChunks)
+			if tt.wantChunks == 0 {
+				require.Empty(t, manifest.Annotations[oci.ZarfChunkedManifestAnnotation])
+				require.Equal(t, legacyDigest, source.Root.Digest.String(), "files at or below the threshold must keep the legacy manifest")
+				return
+			}
+
+			require.Equal(t, oci.ZarfChunkedManifestVersion, manifest.Annotations[oci.ZarfChunkedManifestAnnotation])
+			logicalFile, err := manifest.LocateFile(ComponentsDir + "/demo.tar")
+			require.NoError(t, err)
+			require.Len(t, logicalFile.Descriptors, tt.wantChunks)
+			reconstructed := make([]byte, 0, len(content))
+			for index, descriptor := range logicalFile.Descriptors {
+				require.Equal(t, ComponentsDir+"/demo.tar", descriptor.Annotations[oci.ZarfChunkPathAnnotation])
+				require.Equal(t, int64(index*oneMiB), mustParseInt64(t, descriptor.Annotations[oci.ZarfChunkOffsetAnnotation]))
+				reader, err := source.Fetch(t.Context(), descriptor)
+				require.NoError(t, err)
+				chunk, err := io.ReadAll(reader)
+				require.NoError(t, err)
+				require.NoError(t, reader.Close())
+				reconstructed = append(reconstructed, chunk...)
+			}
+			require.Equal(t, content, reconstructed)
+
+			repeated, err := pkgLayout.OCIContentForPublish(t.Context(), 1)
+			require.NoError(t, err)
+			require.Equal(t, source.Root.Digest, repeated.Root.Digest)
+		})
+	}
+}
+
+func TestOCIContentForPublishRejectsChangedComponentArchive(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	componentPath := filepath.Join(dir, ComponentsDir, "demo.tar")
+	require.NoError(t, os.MkdirAll(filepath.Dir(componentPath), 0o700))
+	original := bytes.Repeat([]byte("a"), 1024*1024+1)
+	require.NoError(t, os.WriteFile(componentPath, original, 0o600))
+	checksumLine := godigest.FromBytes(original).Encoded() + " " + ComponentsDir + "/demo.tar\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, Checksums), []byte(checksumLine), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ZarfYAML), []byte("apiVersion: zarf.dev/v1alpha1\nkind: ZarfPackageConfig\nmetadata:\n  name: test-pkg\n  version: 1.0.0\n"), 0o600))
+
+	pkgLayout := &PackageLayout{dirPath: dir}
+	require.NoError(t, pkgLayout.computeManifest(t.Context()))
+	require.NoError(t, os.WriteFile(componentPath, bytes.Repeat([]byte("b"), len(original)), 0o600))
+	_, err := pkgLayout.OCIContentForPublish(t.Context(), 1)
+	require.ErrorContains(t, err, "digest changed after package validation")
+}
+
 func TestComputeManifestDeterministic(t *testing.T) {
 	t.Parallel()
 	p, _ := newTestLayout(t)
@@ -369,6 +463,13 @@ func TestExists(t *testing.T) {
 		require.NoError(t, err)
 		assert.False(t, ok)
 	})
+}
+
+func mustParseInt64(t *testing.T, value string) int64 {
+	t.Helper()
+	parsed, err := strconv.ParseInt(value, 10, 64)
+	require.NoError(t, err)
+	return parsed
 }
 
 func TestSetRegistryDigest(t *testing.T) {

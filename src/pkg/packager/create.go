@@ -37,9 +37,11 @@ type CreateOptions struct {
 	Flavor            string
 	RegistryOverrides []images.RegistryOverride
 	// A nil value leaves the package unsigned; a non-nil value requests signing.
-	SignBlobOptions         *signing.SignBlobOptions
-	SetVariables            map[string]string
-	MaxPackageSizeMB        int
+	SignBlobOptions  *signing.SignBlobOptions
+	SetVariables     map[string]string
+	MaxPackageSizeMB int
+	// MaxLayerSizeMB limits OCI layers for component archives only, in MiB; 0 disables chunking.
+	MaxLayerSizeMB          int
 	SBOMOut                 string
 	SkipSBOM                bool
 	DifferentialPackagePath string
@@ -60,6 +62,12 @@ type CreateOptions struct {
 
 // Create takes a path to a directory containing a ZarfPackageConfig and returns the path to the created package
 func Create(ctx context.Context, packagePath string, output string, opts CreateOptions) (_ string, err error) {
+	if err := validateMaxLayerSizeMB(opts.MaxLayerSizeMB); err != nil {
+		return "", err
+	}
+	if !helpers.IsOCIURL(output) && opts.MaxLayerSizeMB != 0 {
+		return "", fmt.Errorf("max layer size is only supported for OCI output")
+	}
 	if opts.SkipSBOM && opts.SBOMOut != "" {
 		return "", fmt.Errorf("cannot skip SBOM creation and specify an SBOM output directory")
 	}
@@ -153,6 +161,7 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 		publishOptions := zoci.PublishOptions{
 			Retries:        1,
 			OCIConcurrency: opts.OCIConcurrency,
+			MaxLayerSizeMB: opts.MaxLayerSizeMB,
 		}
 		_, err = remote.PushPackage(ctx, pkgLayout, publishOptions)
 		if err != nil {

@@ -25,20 +25,16 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 	if opts.OCIConcurrency == 0 {
 		opts.OCIConcurrency = DefaultConcurrency
 	}
-
-	if !pkgLayout.IsPushable() {
-		return ocispec.Descriptor{}, fmt.Errorf("package layout is not pushable; manifest cache must be computed before publishing")
+	source, err := pkgLayout.OCIContentForPublish(ctx, opts.MaxLayerSizeMB)
+	if err != nil {
+		return ocispec.Descriptor{}, fmt.Errorf("preparing OCI publish source: %w", err)
 	}
 
 	copyOpts := r.OrasRemote.GetDefaultCopyOpts()
 	copyOpts.Concurrency = opts.OCIConcurrency
 	// log the manifest descriptor size to monitor for any reported errors >4mb
-	manifestDesc, err := pkgLayout.Resolve(ctx, pkgLayout.Digest())
-	if err != nil {
-		return ocispec.Descriptor{}, fmt.Errorf("resolving package manifest: %w", err)
-	}
-
-	totalSize := pkgLayout.TotalSize()
+	manifestDesc := source.Root
+	totalSize := source.TotalSize
 	l.Info("pushing package to registry", "destination", r.Repo().Reference.String(),
 		"architecture", pkgLayout.Definition().Build.Architecture,
 		"size", utils.ByteFormat(float64(totalSize), 2),
@@ -55,7 +51,7 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 
 		// Copy the manifest and its dependencies without tagging
 		// UpdateIndex publishes the index under the destination tag
-		if err := oras.CopyGraph(ctx, pkgLayout, trackedRemote, manifestDesc, copyOpts.CopyGraphOptions); err != nil {
+		if err := oras.CopyGraph(ctx, source, trackedRemote, manifestDesc, copyOpts.CopyGraphOptions); err != nil {
 			return err
 		}
 

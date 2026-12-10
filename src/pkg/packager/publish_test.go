@@ -163,6 +163,16 @@ func TestPublishFromOCIValidation(t *testing.T) {
 	}
 }
 
+func TestPublishPackageRejectsNegativeMaxLayerSize(t *testing.T) {
+	_, err := PublishPackage(context.Background(), nil, registry.Reference{}, PublishPackageOptions{MaxLayerSizeMB: -1})
+	require.ErrorContains(t, err, "max layer size cannot be negative")
+}
+
+func TestPublishSkeletonRejectsNegativeMaxLayerSize(t *testing.T) {
+	_, err := PublishSkeleton(context.Background(), "", registry.Reference{}, PublishSkeletonOptions{MaxLayerSizeMB: -1})
+	require.ErrorContains(t, err, "max layer size cannot be negative")
+}
+
 func TestPublishSkeleton(t *testing.T) {
 	tt := []struct {
 		name        string

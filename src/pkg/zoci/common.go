@@ -84,6 +84,8 @@ type PublishOptions struct {
 	Retries int
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// MaxLayerSizeMB limits OCI layers for component archives only, in MiB; 0 disables chunking on local publishes.
+	MaxLayerSizeMB int
 	// Tag allows for overriding the destination reference
 	Tag string
 }

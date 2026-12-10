@@ -5,13 +5,19 @@
 package zoci_test
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -70,6 +76,152 @@ func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci
 	require.NoError(t, err)
 
 	return remote, pkgLayout
+}
+
+func buildChunkableComponentPackage(ctx context.Context, t *testing.T) (*layout.PackageLayout, []byte) {
+	t.Helper()
+	source := t.TempDir()
+	definition := `kind: ZarfPackageConfig
+metadata:
+  name: chunked-round-trip
+  version: 0.0.1
+  architecture: amd64
+components:
+  - name: demo
+    required: true
+    manifests:
+      - name: demo
+        namespace: default
+        files:
+          - big.yaml
+`
+	require.NoError(t, os.WriteFile(filepath.Join(source, layout.ZarfYAML), []byte(definition), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(source, "big.yaml"), bytes.Repeat([]byte("# large manifest data\n"), 120_000), 0o600))
+
+	packagePath, err := packager.Create(ctx, source, t.TempDir(), packager.CreateOptions{SkipSBOM: true, CachePath: t.TempDir()})
+	require.NoError(t, err)
+	pkgLayout, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
+	originalComponent, err := os.ReadFile(filepath.Join(pkgLayout.DirPath(), layout.ComponentsDir, "demo.tar"))
+	require.NoError(t, err)
+	require.Greater(t, len(originalComponent), 2*1024*1024)
+	return pkgLayout, originalComponent
+}
+
+func publishChunkedComponentPackage(ctx context.Context, t *testing.T) (registry.Reference, []byte) {
+	t.Helper()
+	pkgLayout, originalComponent := buildChunkableComponentPackage(ctx, t)
+	packageRef, err := packager.PublishPackage(ctx, pkgLayout, createRegistry(ctx, t), packager.PublishPackageOptions{
+		MaxLayerSizeMB: 1,
+		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
+	})
+	require.NoError(t, err)
+	return packageRef, originalComponent
+}
+
+func TestChunkedComponentRoundTrip(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	packageRef, originalComponent := publishChunkedComponentPackage(ctx, t)
+	remote, err := zoci.NewRemote(ctx, packageRef.String(), oci.PlatformForArch("amd64"), zoci.RemoteClientOptions{
+		CachePath:     t.TempDir(),
+		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
+	})
+	require.NoError(t, err)
+	root, err := remote.FetchRoot(ctx)
+	require.NoError(t, err)
+	chunkedFile, err := root.LocateFile(layout.ComponentsDir + "/demo.tar")
+	require.NoError(t, err)
+	require.True(t, chunkedFile.Chunked)
+	require.Greater(t, len(chunkedFile.Descriptors), 2)
+
+	layers, err := remote.AssembleLayers(ctx, zoci.AllLayerSelection())
+	require.NoError(t, err)
+	destination := t.TempDir()
+	_, err = remote.PullPackage(ctx, destination, 3, layers...)
+	require.NoError(t, err)
+	reconstructed, err := os.ReadFile(filepath.Join(destination, layout.ComponentsDir, "demo.tar"))
+	require.NoError(t, err)
+	require.Equal(t, originalComponent, reconstructed)
+	for _, descriptor := range chunkedFile.Descriptors {
+		require.NoFileExists(t, filepath.Join(destination, filepath.FromSlash(descriptor.Annotations[ocispec.AnnotationTitle])))
+	}
+
+	reconstructedLayout, err := layout.LoadFromDir(ctx, destination, layout.PackageLayoutOptions{})
+	require.NoError(t, err, "reconstructed package must pass package checksum validation")
+	require.NoError(t, reconstructedLayout.Cleanup())
+}
+
+func TestInterruptedChunkedPullReusesCachedChunks(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	packageRef, _ := publishChunkedComponentPackage(ctx, t)
+	target := &url.URL{Scheme: "http", Host: packageRef.Registry}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+
+	var (
+		mu             sync.Mutex
+		chunkDigests   = map[string]struct{}{}
+		requests       = map[string]int{}
+		firstDigest    string
+		injectFailures = true
+	)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		digest := path.Base(r.URL.Path)
+		mu.Lock()
+		_, isChunk := chunkDigests[digest]
+		shouldFail := false
+		if r.Method == http.MethodGet && isChunk {
+			requests[digest]++
+			if firstDigest == "" {
+				firstDigest = digest
+			} else {
+				shouldFail = injectFailures && digest != firstDigest
+			}
+		}
+		mu.Unlock()
+		if shouldFail {
+			panic(http.ErrAbortHandler)
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	proxiedRef := packageRef
+	proxiedRef.Registry = strings.TrimPrefix(server.URL, "http://")
+	remote, err := zoci.NewRemote(ctx, proxiedRef.String(), oci.PlatformForArch("amd64"), zoci.RemoteClientOptions{
+		CachePath:     t.TempDir(),
+		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
+	})
+	require.NoError(t, err)
+	root, err := remote.FetchRoot(ctx)
+	require.NoError(t, err)
+	chunkedFile, err := root.LocateFile(layout.ComponentsDir + "/demo.tar")
+	require.NoError(t, err)
+	mu.Lock()
+	for _, descriptor := range chunkedFile.Descriptors {
+		chunkDigests[descriptor.Digest.String()] = struct{}{}
+	}
+	uniqueChunkCount := len(chunkDigests)
+	mu.Unlock()
+	require.Greater(t, uniqueChunkCount, 1)
+	layers, err := remote.AssembleLayers(ctx, zoci.AllLayerSelection())
+	require.NoError(t, err)
+
+	_, err = remote.PullPackage(ctx, t.TempDir(), 1, layers...)
+	require.Error(t, err)
+	mu.Lock()
+	cachedDigest := firstDigest
+	injectFailures = false
+	requests = map[string]int{}
+	mu.Unlock()
+	require.NotEmpty(t, cachedDigest)
+
+	_, err = remote.PullPackage(ctx, t.TempDir(), 1, layers...)
+	require.NoError(t, err)
+	mu.Lock()
+	cachedRequests := requests[cachedDigest]
+	mu.Unlock()
+	require.Zero(t, cachedRequests, "successfully cached chunk must not be downloaded again")
 }
 
 func TestAllLayersRespectsRequestedComponents(t *testing.T) {

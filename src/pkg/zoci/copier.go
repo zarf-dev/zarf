@@ -14,6 +14,9 @@ import (
 
 // CopyPackage copies a zarf package from one OCI registry to another using ORAS with retry.
 func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOptions) (err error) {
+	if opts.MaxLayerSizeMB != 0 {
+		return fmt.Errorf("max layer size cannot be used for OCI-to-OCI publishing")
+	}
 	if opts.OCIConcurrency <= 0 {
 		opts.OCIConcurrency = DefaultConcurrency
 	}

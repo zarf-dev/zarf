@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -51,6 +52,12 @@ const (
 	OCITimestampFormat = time.RFC3339
 )
 
+type fileSection struct {
+	path   string
+	offset int64
+	size   int64
+}
+
 // manifestCache holds the computed OCI manifest for the package layout.
 // Populated by computeManifest; nil until then.
 type manifestCache struct {
@@ -58,8 +65,8 @@ type manifestCache struct {
 	manifestJSON []byte
 	configBytes  []byte
 	configDigest godigest.Digest
-	blobs        map[godigest.Digest]string // layer digest → file path
-	totalSize    int64                      // layers + config + manifest
+	blobs        map[godigest.Digest]fileSection // layer digest → source file section
+	totalSize    int64                           // layers + config + manifest
 }
 
 // AnnotationsFromMetadata extracts OCI manifest annotations from a package definition.
@@ -125,6 +132,41 @@ func resourceMediaType(resourcePath string, pkg api.Package) string {
 // time), so only the small files excluded from that list (zarf.yaml, checksums.txt
 // itself, and post-signing provenance files) are read from disk.
 func (p *PackageLayout) computeManifest(ctx context.Context) error {
+	return p.computeManifestWithMaxLayerSize(ctx, 0)
+}
+
+// OCIPublishSource is a read-only OCI graph and its root descriptor for publishing.
+type OCIPublishSource struct {
+	oras.ReadOnlyTarget
+	Root      ocispec.Descriptor
+	TotalSize int64
+}
+
+// OCIContentForPublish prepares an OCI source without changing the layout's
+// manifest. The source shares the original files and must not outlive the layout.
+// A zero maxLayerSizeMB uses the layout's existing unchunked manifest.
+func (p *PackageLayout) OCIContentForPublish(ctx context.Context, maxLayerSizeMB int) (OCIPublishSource, error) {
+	if !p.IsPushable() {
+		return OCIPublishSource{}, fmt.Errorf("package layout is not pushable; manifest cache must be computed before publishing")
+	}
+	if maxLayerSizeMB < 0 {
+		return OCIPublishSource{}, fmt.Errorf("max layer size cannot be negative")
+	}
+	const bytesPerMiB = int64(1024 * 1024)
+	maxLayerSize := int64(maxLayerSizeMB) * bytesPerMiB
+	if maxLayerSize/bytesPerMiB != int64(maxLayerSizeMB) {
+		return OCIPublishSource{}, fmt.Errorf("max layer size is too large")
+	}
+	view := *p
+	if maxLayerSize != 0 {
+		if err := view.computeManifestWithMaxLayerSize(ctx, maxLayerSize); err != nil {
+			return OCIPublishSource{}, err
+		}
+	}
+	return OCIPublishSource{ReadOnlyTarget: &view, Root: view.cache.desc, TotalSize: view.cache.totalSize}, nil
+}
+
+func (p *PackageLayout) computeManifestWithMaxLayerSize(ctx context.Context, maxLayerSize int64) error {
 	// Parse checksums.txt into relpath → sha256hex.
 	checksumsPath := filepath.Join(p.dirPath, Checksums)
 	checksumsBytes, err := os.ReadFile(checksumsPath)
@@ -163,7 +205,8 @@ func (p *PackageLayout) computeManifest(ctx context.Context) error {
 	var (
 		descs          []ocispec.Descriptor
 		totalLayerSize int64
-		blobs          = map[godigest.Digest]string{}
+		blobs          = map[godigest.Digest]fileSection{}
+		chunked        bool
 	)
 	for filePath := range files {
 		rel, err := filepath.Rel(p.dirPath, filePath)
@@ -210,13 +253,50 @@ func (p *PackageLayout) computeManifest(ctx context.Context) error {
 			fileSize = info.Size()
 		}
 
+		if maxLayerSize > 0 && isChunkableComponentArchive(rel) && fileSize > maxLayerSize {
+			file, err := os.Open(filePath)
+			if err != nil {
+				return fmt.Errorf("opening %q for chunking: %w", rel, err)
+			}
+			fullDigester := godigest.SHA256.Digester()
+			for offset := int64(0); offset < fileSize; offset += maxLayerSize {
+				chunkSize := min(maxLayerSize, fileSize-offset)
+				digester := godigest.SHA256.Digester()
+				if _, copyErr := io.Copy(io.MultiWriter(digester.Hash(), fullDigester.Hash()), io.NewSectionReader(file, offset, chunkSize)); copyErr != nil {
+					return fmt.Errorf("hashing chunk for %q at offset %d: %w", rel, offset, errors.Join(copyErr, file.Close()))
+				}
+				chunkDigest := digester.Digest()
+				annotations := resourceAnnotations(rel, configPackage)
+				annotations[ocispec.AnnotationTitle] = chunkTitle(rel, offset)
+				annotations[oci.ZarfChunkPathAnnotation] = rel
+				annotations[oci.ZarfChunkOffsetAnnotation] = strconv.FormatInt(offset, 10)
+				annotations[oci.ZarfChunkTotalSizeAnnotation] = strconv.FormatInt(fileSize, 10)
+				descs = append(descs, ocispec.Descriptor{
+					MediaType:   oci.ZarfChunkLayerMediaType,
+					Digest:      chunkDigest,
+					Size:        chunkSize,
+					Annotations: annotations,
+				})
+				blobs[chunkDigest] = fileSection{path: filePath, offset: offset, size: chunkSize}
+				totalLayerSize += chunkSize
+			}
+			if err := file.Close(); err != nil {
+				return fmt.Errorf("closing %q after chunking: %w", rel, err)
+			}
+			if actualDigest := fullDigester.Digest(); actualDigest != fileDigest {
+				return fmt.Errorf("component archive %q digest changed after package validation: expected %s, found %s", rel, fileDigest, actualDigest)
+			}
+			chunked = true
+			continue
+		}
+
 		descs = append(descs, ocispec.Descriptor{
 			MediaType:   resourceMediaType(rel, configPackage),
 			Digest:      fileDigest,
 			Size:        fileSize,
 			Annotations: resourceAnnotations(rel, configPackage),
 		})
-		blobs[fileDigest] = filePath
+		blobs[fileDigest] = fileSection{path: filePath, size: fileSize}
 		totalLayerSize += fileSize
 	}
 
@@ -242,6 +322,9 @@ func (p *PackageLayout) computeManifest(ctx context.Context) error {
 		t = time.Time{}
 	}
 	annotations[ocispec.AnnotationCreated] = t.UTC().Format(OCITimestampFormat)
+	if chunked {
+		annotations[oci.ZarfChunkedManifestAnnotation] = oci.ZarfChunkedManifestVersion
+	}
 
 	memStore := memory.New()
 	root, err := oras.PackManifest(ctx, memStore, oras.PackManifestVersion1_1, "", oras.PackManifestOptions{
@@ -311,10 +394,30 @@ func (p *PackageLayout) Fetch(_ context.Context, target ocispec.Descriptor) (io.
 	case p.cache.configDigest:
 		return io.NopCloser(bytes.NewReader(p.cache.configBytes)), nil
 	}
-	if filePath, ok := p.cache.blobs[target.Digest]; ok {
-		return os.Open(filePath)
+	if section, ok := p.cache.blobs[target.Digest]; ok {
+		file, err := os.Open(section.path)
+		if err != nil {
+			return nil, err
+		}
+		return &sectionReadCloser{Reader: io.NewSectionReader(file, section.offset, section.size), Closer: file}, nil
 	}
 	return nil, errdef.ErrNotFound
+}
+
+type sectionReadCloser struct {
+	io.Reader
+	io.Closer
+}
+
+func isChunkableComponentArchive(rel string) bool {
+	if !strings.HasPrefix(rel, ComponentsDir+"/") || !strings.HasSuffix(rel, ".tar") {
+		return false
+	}
+	return !strings.Contains(strings.TrimPrefix(rel, ComponentsDir+"/"), "/")
+}
+
+func chunkTitle(rel string, offset int64) string {
+	return rel + ".chunk-" + strconv.FormatInt(offset, 10)
 }
 
 // Manifest returns the package's computed OCI manifest for use in zoci functions

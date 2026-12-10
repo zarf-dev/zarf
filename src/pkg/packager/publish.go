@@ -120,6 +120,8 @@ func PublishFromOCI(ctx context.Context, src registry.Reference, dst registry.Re
 type PublishPackageOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// MaxLayerSizeMB limits OCI layers for component archives only, in MiB; 0 disables chunking.
+	MaxLayerSizeMB int
 	// Retries specifies the number of retries to use
 	Retries int
 	types.RemoteOptions
@@ -133,6 +135,10 @@ type PublishPackageOptions struct {
 // dst is the path to the registry namespace, e.g. my-registry.com/my-namespace. The full package ref is created using the package name and returned
 func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst registry.Reference, opts PublishPackageOptions) (registry.Reference, error) {
 	l := logger.From(ctx)
+
+	if err := validateMaxLayerSizeMB(opts.MaxLayerSizeMB); err != nil {
+		return registry.Reference{}, err
+	}
 
 	// disallow infinite or negative
 	if opts.Retries <= 0 {
@@ -163,7 +169,7 @@ func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst re
 		return registry.Reference{}, err
 	}
 
-	if err := pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
+	if err := pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, opts.MaxLayerSizeMB, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.RegistryTLS,
 	}); err != nil {
@@ -179,6 +185,8 @@ type PublishSkeletonOptions struct {
 	Architecture string
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// MaxLayerSizeMB limits OCI layers for component archives only, in MiB; 0 disables chunking.
+	MaxLayerSizeMB int
 	// CachePath is used to cache layers from skeleton package pulls
 	CachePath string
 	// Flavor specifies the flavor to use
@@ -203,6 +211,10 @@ type PublishSkeletonOptions struct {
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, opts PublishSkeletonOptions) (_ registry.Reference, err error) {
 	l := logger.From(ctx)
+
+	if err := validateMaxLayerSizeMB(opts.MaxLayerSizeMB); err != nil {
+		return registry.Reference{}, err
+	}
 
 	// disallow infinite or negative
 	if opts.Retries <= 0 {
@@ -269,7 +281,7 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 	if err != nil {
 		return registry.Reference{}, err
 	}
-	err = pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
+	err = pushToRemote(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, opts.MaxLayerSizeMB, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
 	})
@@ -279,8 +291,15 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 	return pkgRef, nil
 }
 
+func validateMaxLayerSizeMB(maxLayerSizeMB int) error {
+	if maxLayerSizeMB < 0 {
+		return fmt.Errorf("max layer size cannot be negative")
+	}
+	return nil
+}
+
 // pushToRemote pushes a package to the given reference
-func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref registry.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptions) error {
+func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref registry.Reference, concurrency int, retries int, maxLayerSizeMB int, remoteOpts zoci.RemoteClientOptions) error {
 	arch := layout.Definition().Metadata.Architecture
 	// Set platform
 	platform := oci.PlatformForArch(arch)
@@ -293,6 +312,7 @@ func pushToRemote(ctx context.Context, layout *layout.PackageLayout, ref registr
 	publishOptions := zoci.PublishOptions{
 		OCIConcurrency: concurrency,
 		Retries:        retries,
+		MaxLayerSizeMB: maxLayerSizeMB,
 	}
 
 	_, err = remote.PushPackage(ctx, layout, publishOptions)

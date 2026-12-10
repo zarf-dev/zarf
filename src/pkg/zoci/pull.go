@@ -9,6 +9,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path"
 	"path/filepath"
@@ -16,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	godigest "github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
@@ -26,6 +28,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
+	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/content/file"
 )
@@ -47,6 +50,17 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 		concurrency = DefaultConcurrency
 	}
 
+	chunkedFiles, err := chunkedFilesFromLayers(layersToPull)
+	if err != nil {
+		return nil, err
+	}
+	if err := ensureChunkLayersAbsent(destinationDir, chunkedFiles); err != nil {
+		return nil, err
+	}
+	defer func() {
+		err = errors.Join(err, removeChunkLayers(destinationDir, chunkedFiles))
+	}()
+
 	layerSize := oci.SumDescsSize(layersToPull)
 	logger.From(ctx).Info("pulling package", "name", r.Repo().Reference, "size", utils.ByteFormat(float64(layerSize), 2))
 
@@ -64,7 +78,8 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 	copyOpts := r.GetDefaultCopyOpts()
 	copyOpts.Concurrency = concurrency
 
-	trackedDst := images.NewTrackedTarget(dst, layerSize, images.DefaultReport(r.Log(), "package pull in progress", r.Repo().Reference.String()))
+	selectedDst := &selectedDescriptorTarget{Target: dst, descriptors: canonicalDescriptors(layersToPull)}
+	trackedDst := images.NewTrackedTarget(selectedDst, layerSize, images.DefaultReport(r.Log(), "package pull in progress", r.Repo().Reference.String()))
 	trackedDst.StartReporting(ctx)
 	defer trackedDst.StopReporting()
 
@@ -75,9 +90,179 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 	if err := restoreDuplicateLayers(destinationDir, layersToPull); err != nil {
 		return nil, err
 	}
+	if err := reconstructChunkedFiles(destinationDir, chunkedFiles); err != nil {
+		return nil, err
+	}
 
 	r.Log().Info("finished pulling package layers", "duration", time.Since(start).Round(time.Millisecond*100))
 	return layersToPull, nil
+}
+
+type selectedDescriptorTarget struct {
+	oras.Target
+	descriptors map[godigest.Digest]ocispec.Descriptor
+}
+
+func (t *selectedDescriptorTarget) Exists(ctx context.Context, descriptor ocispec.Descriptor) (bool, error) {
+	if selected, found := t.descriptors[descriptor.Digest]; found {
+		descriptor = selected
+	}
+	return t.Target.Exists(ctx, descriptor)
+}
+
+func (t *selectedDescriptorTarget) Push(ctx context.Context, descriptor ocispec.Descriptor, reader io.Reader) error {
+	if selected, found := t.descriptors[descriptor.Digest]; found {
+		descriptor = selected
+	}
+	return t.Target.Push(ctx, descriptor, reader)
+}
+
+func canonicalDescriptors(layers []ocispec.Descriptor) map[godigest.Digest]ocispec.Descriptor {
+	selected := make(map[godigest.Digest]ocispec.Descriptor, len(layers))
+	for _, layer := range layers {
+		current, found := selected[layer.Digest]
+		if !found || layer.Annotations[ocispec.AnnotationTitle] < current.Annotations[ocispec.AnnotationTitle] {
+			selected[layer.Digest] = layer
+		}
+	}
+	return selected
+}
+
+func chunkedFilesFromLayers(layers []ocispec.Descriptor) ([]oci.File, error) {
+	chunked := false
+	for _, layer := range layers {
+		if layer.MediaType == oci.ZarfChunkLayerMediaType {
+			chunked = true
+			break
+		}
+	}
+	if !chunked {
+		return nil, nil
+	}
+	manifest := &oci.Manifest{Manifest: ocispec.Manifest{
+		Layers: layers,
+		Annotations: map[string]string{
+			oci.ZarfChunkedManifestAnnotation: oci.ZarfChunkedManifestVersion,
+		},
+	}}
+	return manifest.ChunkedFiles()
+}
+
+func reconstructChunkedFiles(destinationDir string, files []oci.File) error {
+	for _, file := range files {
+		if err := reconstructChunkedFile(destinationDir, file); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func reconstructChunkedFile(destinationDir string, file oci.File) (err error) {
+	destinationPath, err := packageLayerPath(destinationDir, file.Path)
+	if err != nil {
+		return err
+	}
+	if err := helpers.CreateParentDirectory(destinationPath); err != nil {
+		return fmt.Errorf("creating destination for chunked file %q: %w", file.Path, err)
+	}
+	temporary, err := os.CreateTemp(filepath.Dir(destinationPath), ".zarf-chunk-*")
+	if err != nil {
+		return fmt.Errorf("creating temporary file for %q: %w", file.Path, err)
+	}
+	temporaryPath := temporary.Name()
+	defer func() {
+		if temporary != nil {
+			err = errors.Join(err, temporary.Close())
+		}
+		if removeErr := os.Remove(temporaryPath); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
+			err = errors.Join(err, removeErr)
+		}
+	}()
+
+	var written int64
+	for _, descriptor := range file.Descriptors {
+		title := descriptor.Annotations[ocispec.AnnotationTitle]
+		chunkPath, err := packageLayerPath(destinationDir, title)
+		if err != nil {
+			return err
+		}
+		copied, err := copyChunk(temporary, chunkPath, title, file.Path, descriptor.Size)
+		if err != nil {
+			return err
+		}
+		written += copied
+	}
+	closeErr := temporary.Close()
+	temporary = nil
+	if closeErr != nil {
+		return fmt.Errorf("closing reconstructed file %q: %w", file.Path, closeErr)
+	}
+	if written != file.Size {
+		return fmt.Errorf("reconstructed file %q has size %d, expected %d", file.Path, written, file.Size)
+	}
+	if err := os.Rename(temporaryPath, destinationPath); err != nil {
+		return fmt.Errorf("installing reconstructed file %q: %w", file.Path, err)
+	}
+	return nil
+}
+
+func copyChunk(destination io.Writer, chunkPath, title, logicalPath string, expectedSize int64) (_ int64, err error) {
+	chunk, err := os.Open(chunkPath)
+	if err != nil {
+		return 0, fmt.Errorf("opening chunk %q for %q: %w", title, logicalPath, err)
+	}
+	defer func() { err = errors.Join(err, chunk.Close()) }()
+
+	info, err := chunk.Stat()
+	if err != nil {
+		return 0, fmt.Errorf("checking chunk %q for %q: %w", title, logicalPath, err)
+	}
+	if !info.Mode().IsRegular() || info.Size() != expectedSize {
+		return 0, fmt.Errorf("chunk %q for %q has size %d, expected %d", title, logicalPath, info.Size(), expectedSize)
+	}
+	copied, err := io.Copy(destination, chunk)
+	if err != nil {
+		return copied, fmt.Errorf("copying chunk %q for %q: %w", title, logicalPath, err)
+	}
+	if copied != expectedSize {
+		return copied, fmt.Errorf("copied %d bytes from chunk %q for %q, expected %d", copied, title, logicalPath, expectedSize)
+	}
+	return copied, nil
+}
+
+func ensureChunkLayersAbsent(destinationDir string, files []oci.File) error {
+	for _, file := range files {
+		for _, descriptor := range file.Descriptors {
+			title := descriptor.Annotations[ocispec.AnnotationTitle]
+			chunkPath, err := packageLayerPath(destinationDir, title)
+			if err != nil {
+				return err
+			}
+			if _, err := os.Lstat(chunkPath); err == nil {
+				return fmt.Errorf("chunk staging path %q already exists", title)
+			} else if !errors.Is(err, os.ErrNotExist) {
+				return fmt.Errorf("checking chunk staging path %q: %w", title, err)
+			}
+		}
+	}
+	return nil
+}
+
+func removeChunkLayers(destinationDir string, files []oci.File) error {
+	var cleanupErr error
+	for _, file := range files {
+		for _, descriptor := range file.Descriptors {
+			chunkPath, err := packageLayerPath(destinationDir, descriptor.Annotations[ocispec.AnnotationTitle])
+			if err != nil {
+				cleanupErr = errors.Join(cleanupErr, err)
+				continue
+			}
+			if err := os.Remove(chunkPath); err != nil && !errors.Is(err, os.ErrNotExist) {
+				cleanupErr = errors.Join(cleanupErr, fmt.Errorf("removing chunk %q: %w", chunkPath, err))
+			}
+		}
+	}
+	return cleanupErr
 }
 
 // restoreDuplicateLayers restores each package file represented by duplicate OCI descriptors.
@@ -158,6 +343,10 @@ func packageLayerPath(destinationDir, title string) (string, error) {
 // AssembleLayers returns the OCI layer descriptors for the requested package resources.
 // Metadata layers are always included.
 func AssembleLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, selection LayerSelection) ([]ocispec.Descriptor, error) {
+	files, err := root.IndexFiles()
+	if err != nil {
+		return nil, err
+	}
 	layers := make([]ocispec.Descriptor, 0)
 	for _, path := range PackageAlwaysPull {
 		desc := root.Locate(path)
@@ -176,7 +365,7 @@ func AssembleLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fet
 		if requestedComponents == nil {
 			requestedComponents = pkg.Components
 		}
-		componentLayers, images, err := LayersFromComponents(root, pkg, requestedComponents)
+		componentLayers, images, err := layersFromComponents(files, pkg, requestedComponents)
 		if err != nil {
 			return nil, err
 		}
@@ -371,6 +560,14 @@ func checksumVerifiedSBOMLayers(ctx context.Context, root *oci.Manifest, fetcher
 // LayersFromComponents returns the layers for the requested components and
 // the set of images those components reference, selecting from root.
 func LayersFromComponents(root *oci.Manifest, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
+	files, err := root.IndexFiles()
+	if err != nil {
+		return nil, nil, err
+	}
+	return layersFromComponents(files, pkg, requestedComponents)
+}
+
+func layersFromComponents(files oci.FileIndex, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
 	layers := make([]ocispec.Descriptor, 0)
 
 	images := map[string]bool{}
@@ -386,8 +583,15 @@ func LayersFromComponents(root *oci.Manifest, pkg api.Package, requestedComponen
 		for _, image := range component.GetImages() {
 			images[image] = true
 		}
-		desc := root.Locate(filepath.Join(layout.ComponentsDir, fmt.Sprintf(tarballFormat, component.Name)))
-		layers = append(layers, desc)
+		componentPath := filepath.ToSlash(filepath.Join(layout.ComponentsDir, fmt.Sprintf(tarballFormat, component.Name)))
+		file, err := files.Lookup(componentPath)
+		if err != nil {
+			return nil, nil, err
+		}
+		if len(file.Descriptors) == 0 {
+			return nil, nil, fmt.Errorf("component archive %q is missing from OCI manifest", componentPath)
+		}
+		layers = append(layers, file.Descriptors...)
 	}
 	return layers, images, nil
 }

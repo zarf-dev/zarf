@@ -388,7 +388,12 @@ $ zarf package remove oci://ghcr.io/my-org/my-package:1.0.0 --confirm
 	CmdPackageRemoveFlagNamespace   = "[Alpha] Override the namespace for package removal. Applicable only to packages deployed using the namespace flag."
 	CmdPackageRemoveFlagValuesFiles = "Path to values file(s) for removal actions"
 
-	CmdPackagePublishShort   = "Publishes a Zarf package to a remote registry"
+	CmdPackagePublishShort = "Publishes a Zarf package to a remote registry"
+	CmdPackagePublishLong  = CmdPackagePublishShort + `
+
+For local sources, --max-layer-size splits oversized component archives into OCI layers no larger than the specified MiB. It does not limit image blobs, attachments, SBOMs, or other layers. The default of 0 publishes without chunking. OCI-to-OCI copies preserve the source representation and do not accept this flag.
+
+Zarf v1.1.0 and earlier cannot pull or deploy chunked component archives. Before enabling chunking, upgrade consumers to a Zarf release that supports --max-layer-size. For mixed-version environments, publish the original local package without chunking under a separate tag for older consumers.`
 	CmdPackagePublishExample = `
 # Publish a local package tarball to a remote registry
 $ zarf package publish zarf-package-my-app-amd64-1.0.0.tar.zst oci://my-registry.com/my-namespace
@@ -402,8 +407,9 @@ $ zarf package publish oci://source-registry.com/my-namespace/my-package:1.0.0 o
 # Publish a package with a specific tag different from the package metadata.version
 $ zarf package publish zarf-package-my-app-amd64-1.0.0.tar.zst oci://my-registry.com/my-namespace --tag v0.0.1
 `
-	CmdPackagePublishFlagFlavor = "The flavor of components to include in the resulting package. The flavor will be appended to the package tag"
-	CmdPackagePublishFlagTag    = "The tag to be used in the OCI reference for the package in the registry"
+	CmdPackagePublishFlagFlavor       = "The flavor of components to include in the resulting package. The flavor will be appended to the package tag"
+	CmdPackagePublishFlagMaxLayerSize = "Maximum OCI layer size in MiB for component archives only; 0 disables chunking"
+	CmdPackagePublishFlagTag          = "The tag to be used in the OCI reference for the package in the registry"
 
 	CmdComponentShort          = "Commands for reusable Zarf components"
 	CmdComponentPublishShort   = "Publishes a v1beta1 Zarf component to a remote registry"
