@@ -30,7 +30,7 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	ctx := testutil.TestContext(t)
 	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "packages", "example", "")
 	cache := memory.New()
-	remote, err := NewOrasRemote(ctx, ref, ocispec.Platform{}, WithPlainHTTP(true),
+	remote, err := NewRemote(ctx, ref, ocispec.Platform{}, WithPlainHTTP(true),
 		WithCache(cache), WithRetryPolicy(testRetryPolicy(1)))
 	require.NoError(t, err)
 
@@ -160,7 +160,7 @@ func TestCopyLayersReportsProgress(t *testing.T) {
 		body, err := content.FetchAll(ctx, source, manifest)
 		require.NoError(t, err)
 
-		remote, err := NewOrasRemote(ctx, testutil.OCIReference(t, "example.com", "packages", "latest", ""),
+		remote, err := NewRemote(ctx, testutil.OCIReference(t, "example.com", "packages", "latest", ""),
 			ocispec.Platform{}, WithCache(source))
 		require.NoError(t, err)
 		remote.Repo().Registry.Client = staticResponseClient{body: body, desc: manifest}
@@ -210,7 +210,7 @@ func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
 	ref := testutil.OCIReference(t, address, "packages", "untagged", manifest.Digest.String())
 
 	cacheDir := t.TempDir()
-	remote, err := NewOrasRemote(ctx, ref, ocispec.Platform{}, WithCacheDir(cacheDir), WithPlainHTTP(true))
+	remote, err := NewRemote(ctx, ref, ocispec.Platform{}, WithCacheDir(cacheDir), WithPlainHTTP(true))
 	require.NoError(t, err)
 	root, err := remote.ResolveRoot(ctx)
 	require.NoError(t, err)
@@ -220,7 +220,7 @@ func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
 	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
 		return nil, errors.New("registry unavailable")
 	}}
-	offline, err := NewOrasRemote(ctx, ref, ocispec.Platform{},
+	offline, err := NewRemote(ctx, ref, ocispec.Platform{},
 		WithCacheDir(cacheDir), WithPlainHTTP(true), WithTransport(transport))
 	require.NoError(t, err)
 

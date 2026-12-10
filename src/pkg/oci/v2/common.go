@@ -161,13 +161,13 @@ func WithRetryPolicy(policy retry.Policy) Modifier {
 	}
 }
 
-// NewOrasRemote configures an OCI repository client for ref and platform.
+// NewRemote configures an OCI repository client for ref and platform.
 // Modifiers run in the order supplied and construction stops at the first error.
 // Setup logs use ctx. Copy logs use the context of the copy operation.
 //
 // Registry credentials come from the Docker credential store by default.
 // Use WithCredentialFunc to provide a different credential source.
-func NewOrasRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform, modifiers ...Modifier) (*Remote, error) {
+func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform, modifiers ...Modifier) (*Remote, error) {
 	if err := ref.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid OCI reference %q: %w", ref, err)
 	}

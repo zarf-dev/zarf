@@ -25,10 +25,10 @@ func TestStageIndexAndTag(t *testing.T) {
 
 	ctx := testutil.TestContext(t)
 	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "components", "example", "")
-	amd64, err := NewOrasRemote(ctx, ref, ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
+	amd64, err := NewRemote(ctx, ref, ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
 	require.NoError(t, err)
 	armRef := testutil.OCIReference(t, ref.Registry(), ref.Repository(), "other", "")
-	arm64, err := NewOrasRemote(ctx, armRef, ocispec.Platform{Architecture: "arm64"}, WithPlainHTTP(true))
+	arm64, err := NewRemote(ctx, armRef, ocispec.Platform{Architecture: "arm64"}, WithPlainHTTP(true))
 	require.NoError(t, err)
 
 	amd64First := pushManifest(ctx, t, amd64, "amd64-first")
@@ -90,7 +90,7 @@ func TestStageIndexRejectsMismatchedDescriptor(t *testing.T) {
 	expected := []byte(`{"schemaVersion":2,"manifests":[]}`)
 	received := []byte(`{"schemaVersion":3,"manifests":[]}`)
 	descriptor := content.NewDescriptorFromBytes(ocispec.MediaTypeImageIndex, expected)
-	remote, err := NewOrasRemote(t.Context(), testutil.OCIReference(t, "example.com", "components", "original", ""), ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
+	remote, err := NewRemote(t.Context(), testutil.OCIReference(t, "example.com", "components", "original", ""), ocispec.Platform{Architecture: "amd64"}, WithPlainHTTP(true))
 	require.NoError(t, err)
 	remote.Repo().Registry.Client = staticResponseClient{body: received, desc: descriptor}
 
