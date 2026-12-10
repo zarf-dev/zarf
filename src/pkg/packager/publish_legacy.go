@@ -47,6 +47,8 @@ func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst re
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 // Use [PublishSkeletonToRegistry] to publish to a ref.Namespace.
+//
+// TODO: remove after v1.5.0
 func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, opts PublishSkeletonOptions) (registry.Reference, error) {
 	destination, err := ocicompat.NamespaceFromLegacy(ref)
 	if err != nil {
