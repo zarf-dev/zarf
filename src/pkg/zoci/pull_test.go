@@ -65,7 +65,7 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 	t.Cleanup(server.Close)
 	ref = testutil.OCIReference(t, server.Listener.Addr().String(), ref.Repository(), ref.Tag(), ref.Digest())
 	// A cache could hide the second GET even when both files are copied independently.
-	orasRemote, err := ociv2.NewOrasRemote(ctx, ref, ocispec.Platform{}, ociv2.WithPlainHTTP(true))
+	orasRemote, err := ociv2.NewRemote(ctx, ref, ocispec.Platform{}, ociv2.WithPlainHTTP(true))
 	require.NoError(t, err)
 	remote := &zoci.RemoteV2{Remote: orasRemote}
 
