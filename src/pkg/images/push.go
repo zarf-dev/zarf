@@ -13,12 +13,12 @@ import (
 
 	"github.com/avast/retry-go/v4"
 	"github.com/oras-project/oras-go/v3"
-	"github.com/oras-project/oras-go/v3/content/oci"
+	ocistore "github.com/oras-project/oras-go/v3/content/oci"
 	orasRemote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/oras-project/oras-go/v3/registry/remote/auth"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
@@ -73,7 +73,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 	}
 	l := logger.From(ctx)
 
-	src, err := oci.NewWithContext(ctx, sourceDirectory)
+	src, err := ocistore.NewWithContext(ctx, sourceDirectory)
 	if err != nil {
 		return fmt.Errorf("failed to instantiate oci directory: %w", err)
 	}
@@ -244,7 +244,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 	return nil
 }
 
-func copyImage(ctx context.Context, src *oci.Store, remote oras.Target, srcName string, dstName string, concurrency int) error {
+func copyImage(ctx context.Context, src *ocistore.Store, remote oras.Target, srcName string, dstName string, concurrency int) error {
 	fetchOpts := oras.DefaultFetchBytesOptions
 	desc, b, err := oras.FetchBytes(ctx, src, srcName, fetchOpts)
 	if err != nil {
@@ -270,8 +270,8 @@ func copyImage(ctx context.Context, src *oci.Store, remote oras.Target, srcName 
 	copyOpts := oras.DefaultCopyOptions
 	copyOpts.Concurrency = concurrency
 
-	report := ociv2.DefaultReport(logger.From(ctx), "image push in progress", srcName)
-	err = ociv2.WithCopyProgress(ctx, remote, size, report, func(target oras.Target) error {
+	report := oci.DefaultReport(logger.From(ctx), "image push in progress", srcName)
+	err = oci.WithCopyProgress(ctx, remote, size, report, func(target oras.Target) error {
 		_, err := oras.Copy(ctx, src, srcName, target, dstName, copyOpts)
 		return err
 	})

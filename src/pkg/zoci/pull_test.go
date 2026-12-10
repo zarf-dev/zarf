@@ -29,7 +29,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
@@ -65,7 +65,7 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 	t.Cleanup(server.Close)
 	ref = testutil.OCIReference(t, server.Listener.Addr().String(), ref.Repository(), ref.Tag(), ref.Digest())
 	// A cache could hide the second GET even when both files are copied independently.
-	orasRemote, err := ociv2.NewRemote(ctx, ref, ocispec.Platform{}, ociv2.WithPlainHTTP(true))
+	orasRemote, err := oci.NewRemote(ctx, ref, ocispec.Platform{}, oci.WithPlainHTTP(true))
 	require.NoError(t, err)
 	remote := &zoci.RemoteV2{Remote: orasRemote}
 

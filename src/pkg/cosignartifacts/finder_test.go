@@ -12,7 +12,7 @@ import (
 
 	"github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
 )
@@ -30,7 +30,7 @@ func TestFinderAuthenticates(t *testing.T) {
 	repository := address + "/example"
 	repo, err := remote.NewRepository(repository)
 	require.NoError(t, err)
-	repo.Registry.Client, err = ociv2.NewAuthClientFromDocker(ctx, true, 0, nil)
+	repo.Registry.Client, err = oci.NewAuthClientFromDocker(ctx, true, 0, nil)
 	require.NoError(t, err)
 	manifest := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
 	require.NoError(t, repo.Tag(ctx, manifest, "v1"))

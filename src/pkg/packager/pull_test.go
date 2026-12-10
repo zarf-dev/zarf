@@ -22,7 +22,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
@@ -87,7 +87,7 @@ func TestLoadPackagePinsManifestWhenTagMoves(t *testing.T) {
 	first, firstIndex, firstName := publish(ref.Tag(), "compressed/zarf-package-test-amd64-0.0.1.tar.zst")
 	_, nextIndex, _ := publish("next", "uncompressed/zarf-package-test-uncompressed-amd64-0.0.1.tar")
 	require.NotEqual(t, firstIndex.Digest, nextIndex.Digest)
-	remote, err := ociv2.NewRemote(ctx, ref, platform, ociv2.WithPlainHTTP(true))
+	remote, err := oci.NewRemote(ctx, ref, platform, oci.WithPlainHTTP(true))
 	require.NoError(t, err)
 	manifest, err := remote.FetchManifest(ctx, first)
 	require.NoError(t, err)

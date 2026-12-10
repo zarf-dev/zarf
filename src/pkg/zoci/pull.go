@@ -27,7 +27,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
@@ -46,7 +46,7 @@ func (r *RemoteV2) PullPackage(ctx context.Context, root ocispec.Descriptor, des
 	return pullPackage(ctx, l, ref, destinationDir, layersToPull, func(dst *file.Store, dir *os.Root) ([]ocispec.Descriptor, error) {
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
-		progress := ociv2.DefaultReport(l, "package pull in progress", ref)
+		progress := oci.DefaultReport(l, "package pull in progress", ref)
 		return r.CopyLayers(ctx, root, layersToPull, packageFileStore{Store: dst, dir: dir}, copyOpts.CopyGraphOptions, progress)
 	})
 }
@@ -76,7 +76,7 @@ func pullPackage(ctx context.Context, completionLogger *slog.Logger, ref, destin
 		return nil, err
 	}
 
-	layerSize := ociv2.SumDescsSize(layersToPull)
+	layerSize := oci.SumDescsSize(layersToPull)
 	logger.From(ctx).Info("pulling package", "name", ref, "size", utils.ByteFormat(float64(layerSize), 2))
 
 	dst, err := file.New(destinationDir)
@@ -242,11 +242,11 @@ func linkLayerFile(dir *os.Root, source, destination string) (err error) {
 
 // AssemblePackageLayers returns the OCI layer descriptors for the requested package resources.
 // Metadata layers are always included.
-func AssemblePackageLayers(ctx context.Context, root *ociv2.Manifest, fetcher content.Fetcher, selection LayerSelection) ([]ocispec.Descriptor, error) {
+func AssemblePackageLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, selection LayerSelection) ([]ocispec.Descriptor, error) {
 	layers := make([]ocispec.Descriptor, 0)
 	for _, path := range PackageAlwaysPull {
 		desc := root.Locate(path)
-		if !ociv2.IsEmptyDescriptor(desc) {
+		if !oci.IsEmptyDescriptor(desc) {
 			layers = append(layers, desc)
 		}
 	}
@@ -287,7 +287,7 @@ func AssemblePackageLayers(ctx context.Context, root *ociv2.Manifest, fetcher co
 				return nil, err
 			}
 			layers = append(layers, sbomLayers...)
-		} else if desc := root.Locate(layout.SBOMTar); !ociv2.IsEmptyDescriptor(desc) {
+		} else if desc := root.Locate(layout.SBOMTar); !oci.IsEmptyDescriptor(desc) {
 			layers = append(layers, desc)
 		}
 	}
@@ -300,7 +300,7 @@ func AssemblePackageLayers(ctx context.Context, root *ociv2.Manifest, fetcher co
 			}
 			layers = append(layers, attachmentLayers...)
 		} else if len(pkg.Attachments) > 0 {
-			if desc := root.Locate(layout.DocumentationTar); !ociv2.IsEmptyDescriptor(desc) {
+			if desc := root.Locate(layout.DocumentationTar); !oci.IsEmptyDescriptor(desc) {
 				layers = append(layers, desc)
 			}
 		}
@@ -309,7 +309,7 @@ func AssemblePackageLayers(ctx context.Context, root *ociv2.Manifest, fetcher co
 }
 
 // attachmentResourceLayers validates every declared attachment resource before selecting the requested descriptors.
-func attachmentResourceLayers(root *ociv2.Manifest, attachments map[string]string, keys []string) ([]ocispec.Descriptor, error) {
+func attachmentResourceLayers(root *oci.Manifest, attachments map[string]string, keys []string) ([]ocispec.Descriptor, error) {
 	allFileNames, err := layout.GetAttachmentFileNames(attachments, nil)
 	if err != nil {
 		return nil, err
@@ -362,9 +362,9 @@ func attachmentResourceLayers(root *ociv2.Manifest, attachments map[string]strin
 }
 
 // checksumVerifiedSBOMLayers validates every checksum-listed SBOM resource before selecting requested resources.
-func checksumVerifiedSBOMLayers(ctx context.Context, root *ociv2.Manifest, fetcher content.Fetcher, pkg api.Package, keys []string) ([]ocispec.Descriptor, error) {
+func checksumVerifiedSBOMLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, pkg api.Package, keys []string) ([]ocispec.Descriptor, error) {
 	checksumDesc := root.Locate(layout.Checksums)
-	if ociv2.IsEmptyDescriptor(checksumDesc) {
+	if oci.IsEmptyDescriptor(checksumDesc) {
 		return nil, fmt.Errorf("checksums descriptor not found in OCI manifest")
 	}
 	checksums, err := content.FetchAll(ctx, fetcher, checksumDesc)
@@ -455,7 +455,7 @@ func checksumVerifiedSBOMLayers(ctx context.Context, root *ociv2.Manifest, fetch
 
 // PackageLayersFromComponents returns the layers for the requested components and
 // the set of images those components reference, selecting from root.
-func PackageLayersFromComponents(root *ociv2.Manifest, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
+func PackageLayersFromComponents(root *oci.Manifest, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
 	layers := make([]ocispec.Descriptor, 0)
 
 	images := map[string]bool{}
@@ -472,7 +472,7 @@ func PackageLayersFromComponents(root *ociv2.Manifest, pkg api.Package, requeste
 			images[image] = true
 		}
 		desc := root.Locate(filepath.Join(layout.ComponentsDir, fmt.Sprintf(tarballFormat, component.Name)))
-		if !ociv2.IsEmptyDescriptor(desc) {
+		if !oci.IsEmptyDescriptor(desc) {
 			layers = append(layers, desc)
 		}
 	}
@@ -481,8 +481,8 @@ func PackageLayersFromComponents(root *ociv2.Manifest, pkg api.Package, requeste
 
 // PackageLayersFromImages returns the image blob layers referenced by imageList, selecting
 // from root. fetcher reads image manifests/indexes to walk multi-arch children.
-func PackageLayersFromImages(ctx context.Context, root *ociv2.Manifest, fetcher content.Fetcher, imageList map[string]bool) ([]ocispec.Descriptor, error) {
-	index, err := ociv2.FetchJSONFile[*ocispec.Index](ctx, fetcher, root, layout.IndexPath)
+func PackageLayersFromImages(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, imageList map[string]bool) ([]ocispec.Descriptor, error) {
+	index, err := oci.FetchJSONFile[*ocispec.Index](ctx, fetcher, root, layout.IndexPath)
 	if err != nil {
 		return nil, err
 	}
@@ -527,11 +527,11 @@ func PackageLayersFromImages(ctx context.Context, root *ociv2.Manifest, fetcher 
 		}
 	}
 	// Remove duplicate descriptors in case of shared base layers
-	return ociv2.RemoveDuplicateDescriptors(layers), nil
+	return oci.RemoveDuplicateDescriptors(layers), nil
 }
 
-func layersFromManifestChildren(ctx context.Context, root *ociv2.Manifest, fetcher content.Fetcher, manifestDesc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
-	manifest, err := ociv2.FetchJSONFile[*ocispec.Manifest](ctx, fetcher, root, filepath.Join(layout.ImagesBlobsDir, manifestDesc.Digest.Encoded()))
+func layersFromManifestChildren(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, manifestDesc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+	manifest, err := oci.FetchJSONFile[*ocispec.Manifest](ctx, fetcher, root, filepath.Join(layout.ImagesBlobsDir, manifestDesc.Digest.Encoded()))
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch manifest %s: %w", manifestDesc.Digest, err)
 	}
@@ -545,8 +545,8 @@ func layersFromManifestChildren(ctx context.Context, root *ociv2.Manifest, fetch
 	return layers, nil
 }
 
-func layersFromIndexChildren(ctx context.Context, root *ociv2.Manifest, fetcher content.Fetcher, indexDesc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
-	idx, err := ociv2.FetchJSONFile[*ocispec.Index](ctx, fetcher, root, filepath.Join(layout.ImagesBlobsDir, indexDesc.Digest.Encoded()))
+func layersFromIndexChildren(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, indexDesc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+	idx, err := oci.FetchJSONFile[*ocispec.Index](ctx, fetcher, root, filepath.Join(layout.ImagesBlobsDir, indexDesc.Digest.Encoded()))
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch child index %s: %w", indexDesc.Digest, err)
 	}

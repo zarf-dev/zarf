@@ -18,7 +18,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/types"
@@ -65,7 +65,7 @@ func AllLayerSelection() LayerSelection {
 
 const (
 	// DefaultConcurrency is the default concurrency used for operations.
-	DefaultConcurrency = ociv2.DefaultConcurrency
+	DefaultConcurrency = oci.DefaultConcurrency
 	// DefaultRetries is the default number of retries for operations.
 	DefaultRetries = 1
 	// ImageCacheDirectory is the directory within the Zarf cache containing OCI blobs.
@@ -107,28 +107,28 @@ type RemoteClientOptionsV2 struct {
 
 // RemoteV2 provides Zarf package operations on an ORAS v3 remote.
 type RemoteV2 struct {
-	*ociv2.Remote
+	*oci.Remote
 }
 
 // NewRemoteV2 returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
 func NewRemoteV2(ctx context.Context, ref ref.Reference, platform ocispec.Platform, options RemoteClientOptionsV2) (*RemoteV2, error) {
-	modifiers := []ociv2.Modifier{
-		ociv2.WithUserAgent("zarf/" + config.CLIVersion),
-		ociv2.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
-		ociv2.WithRegistryTLS(options.RegistryTLS),
+	modifiers := []oci.Modifier{
+		oci.WithUserAgent("zarf/" + config.CLIVersion),
+		oci.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
+		oci.WithRegistryTLS(options.RegistryTLS),
 	}
 	if options.CredentialFunc != nil {
-		modifiers = append(modifiers, ociv2.WithCredentialFunc(options.CredentialFunc))
+		modifiers = append(modifiers, oci.WithCredentialFunc(options.CredentialFunc))
 	}
 	if options.Transport != nil {
-		modifiers = append(modifiers, ociv2.WithTransport(options.Transport))
+		modifiers = append(modifiers, oci.WithTransport(options.Transport))
 	}
 	if options.CachePath != "" {
-		modifiers = append(modifiers, ociv2.WithCacheDir(filepath.Join(options.CachePath, ImageCacheDirectory)))
+		modifiers = append(modifiers, oci.WithCacheDir(filepath.Join(options.CachePath, ImageCacheDirectory)))
 	}
 
-	orasRemote, err := ociv2.NewRemote(ctx, ref, platform, modifiers...)
+	orasRemote, err := oci.NewRemote(ctx, ref, platform, modifiers...)
 	if err != nil {
 		return nil, err
 	}
@@ -153,7 +153,7 @@ func NewRemoteV2(ctx context.Context, ref ref.Reference, platform ocispec.Platfo
 }
 
 // transportForProbe returns a copy of transport with the same TLS verification
-// setting that ociv2.WithInsecureSkipVerify applies to the remote client.
+// setting that oci.WithInsecureSkipVerify applies to the remote client.
 func transportForProbe(transport *http.Transport, insecureSkipTLSVerify bool) *http.Transport {
 	if transport == nil {
 		return nil

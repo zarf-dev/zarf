@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-// Package ociv2 provides Zarf's OCI registry client and descriptor helpers using ORAS Go v3.
-package ociv2
+// Package oci provides Zarf's OCI registry client and descriptor helpers using ORAS Go v3.
+package oci
 
 import (
 	"context"

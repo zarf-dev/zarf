@@ -23,12 +23,12 @@ import (
 	"github.com/moby/moby/client"
 	"github.com/moby/moby/client/pkg/versions"
 	"github.com/oras-project/oras-go/v3"
-	"github.com/oras-project/oras-go/v3/content/oci"
+	ocistore "github.com/oras-project/oras-go/v3/content/oci"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"golang.org/x/sync/errgroup"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -153,7 +153,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			uniqueHosts[ref.Registry()] = struct{}{}
 		}
 	}
-	client, err := ociv2.NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, opts.ResponseHeaderTimeout, uniqueHosts)
+	client, err := oci.NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, opts.ResponseHeaderTimeout, uniqueHosts)
 	if err != nil {
 		return nil, err
 	}
@@ -277,7 +277,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 
 	l.Info("pulling images", "count", imageCount)
 
-	dst, err := oci.NewWithContext(ctx, destinationDirectory)
+	dst, err := ocistore.NewWithContext(ctx, destinationDirectory)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create oci layout: %w", err)
 	}
@@ -328,7 +328,7 @@ func getDockerEndpointHost() (string, error) {
 	return endpoint.Host, nil
 }
 
-func pullFromDockerDaemon(ctx context.Context, daemonImages []imageWithOverride, dst *oci.Store, arch string, concurrency, count int) (_ []PulledImage, err error) {
+func pullFromDockerDaemon(ctx context.Context, daemonImages []imageWithOverride, dst *ocistore.Store, arch string, concurrency, count int) (_ []PulledImage, err error) {
 	pulledImages := []PulledImage{}
 	dockerEndPointHost, err := getDockerEndpointHost()
 	if err != nil {
@@ -378,7 +378,7 @@ func checkDaemonOCIExportSupport(ctx context.Context, cli *client.Client) error 
 
 // saveImageFromDockerDaemon exports a single image from the Docker daemon via the engine's OCI image export
 // (the equivalent of `docker save`) and copies it into dst.
-func saveImageFromDockerDaemon(ctx context.Context, cli *client.Client, dst *oci.Store, daemonImage imageWithOverride, arch string, concurrency, index, count int) (err error) {
+func saveImageFromDockerDaemon(ctx context.Context, cli *client.Client, dst *ocistore.Store, daemonImage imageWithOverride, arch string, concurrency, index, count int) (err error) {
 	l := logger.From(ctx)
 	l.Debug("pulling image from the Docker Daemon using Docker SDK")
 	tmpDir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
@@ -419,7 +419,7 @@ func saveImageFromDockerDaemon(ctx context.Context, cli *client.Client, dst *oci
 		return fmt.Errorf("expected exactly one manifest in image export, found %d", len(manifests))
 	}
 
-	dockerImageSrc, err := oci.NewWithContext(ctx, dockerImageOCILayoutPath)
+	dockerImageSrc, err := ocistore.NewWithContext(ctx, dockerImageOCILayoutPath)
 	if err != nil {
 		return fmt.Errorf("failed to create OCI store: %w", err)
 	}
@@ -428,7 +428,7 @@ func saveImageFromDockerDaemon(ctx context.Context, cli *client.Client, dst *oci
 	return err
 }
 
-func orasSave(ctx context.Context, imageInfo imagePullInfo, index, count int, opts PullOptions, dst *oci.Store, client *auth.Client) error {
+func orasSave(ctx context.Context, imageInfo imagePullInfo, index, count int, opts PullOptions, dst *ocistore.Store, client *auth.Client) error {
 	l := logger.From(ctx)
 	var pullSrc oras.ReadOnlyTarget
 	ref, err := ref.Parse(imageInfo.registryOverrideRef)
@@ -453,16 +453,16 @@ func orasSave(ctx context.Context, imageInfo imagePullInfo, index, count int, op
 	}
 	logArgs = append(logArgs, "count", fmt.Sprintf("%d/%d", index, count))
 	l.Info("saving image", logArgs...)
-	localCache, err := oci.NewStorage(opts.CacheDirectory)
+	localCache, err := ocistore.NewStorage(opts.CacheDirectory)
 	if err != nil {
 		return fmt.Errorf("failed to create oci cache storage: %w", err)
 	}
 	pullSrc = orasCache.New(repo, localCache)
 	var desc ocispec.Descriptor
-	report := ociv2.DefaultReport(l, "image pull in progress", imageInfo.registryOverrideRef)
+	report := oci.DefaultReport(l, "image pull in progress", imageInfo.registryOverrideRef)
 	err = retry.Do(
 		func() error {
-			return ociv2.WithCopyProgress(ctx, dst, imageInfo.byteSize, report, func(target oras.Target) error {
+			return oci.WithCopyProgress(ctx, dst, imageInfo.byteSize, report, func(target oras.Target) error {
 				var err error
 				desc, err = oras.Copy(ctx, pullSrc, ref.GetReference(), target, imageInfo.ref, copyOpts)
 				return err

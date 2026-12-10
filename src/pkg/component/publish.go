@@ -32,7 +32,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
@@ -184,7 +184,7 @@ func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourc
 	}
 	copyOpts := remote.GetDefaultCopyOpts()
 	copyOpts.Concurrency = opts.OCIConcurrency
-	report := ociv2.DefaultReport(l, "component publish in progress", componentRef.String())
+	report := oci.DefaultReport(l, "component publish in progress", componentRef.String())
 
 	var published ocispec.Descriptor
 	err = zoci.Retry(ctx, opts.Retries,
@@ -200,7 +200,7 @@ func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourc
 				return fmt.Errorf("cannot publish architecture-specific component: %s already contains an architecture-generic artifact", componentRef.String())
 			}
 			l.Info("pushing component to registry", "destination", componentRef.String(), "size", utils.ByteFormat(float64(totalSize), 2))
-			if err := ociv2.WithCopyProgress(ctx, remote.Repo(), totalSize, report, func(target oras.Target) error {
+			if err := oci.WithCopyProgress(ctx, remote.Repo(), totalSize, report, func(target oras.Target) error {
 				var err error
 				published, err = oras.Copy(ctx, store, sourceRef, target, "", copyOpts)
 				return err

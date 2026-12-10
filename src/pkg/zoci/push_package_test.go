@@ -16,7 +16,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -110,7 +110,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		desc, err := remote.PushPackage(ctx, pkgLayout, zoci.PublishOptions{Retries: 1})
 		require.NoError(t, err, "publishing %s must tolerate an unreadable newly uploaded manifest", arch)
 		require.Equal(t, pkgLayout.Digest(), desc.Digest.String())
-		manifest, err := ociv2.FetchUnmarshal[ocispec.Manifest](ctx, repo, json.Unmarshal, desc)
+		manifest, err := oci.FetchUnmarshal[ocispec.Manifest](ctx, repo, json.Unmarshal, desc)
 		require.NoError(t, err)
 		localManifest, err := pkgLayout.OCIManifest()
 		require.NoError(t, err)
@@ -119,7 +119,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 
 	desc, err := repo.Resolve(ctx, destination.Tag())
 	require.NoError(t, err)
-	index, err := ociv2.FetchUnmarshal[ocispec.Index](ctx, repo, json.Unmarshal, desc)
+	index, err := oci.FetchUnmarshal[ocispec.Index](ctx, repo, json.Unmarshal, desc)
 	require.NoError(t, err)
 	require.Len(t, index.Manifests, len(expected))
 	actual := map[string]string{}
