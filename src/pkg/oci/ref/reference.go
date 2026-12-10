@@ -7,8 +7,10 @@ package ref
 import (
 	_ "crypto/sha256" // Register SHA-256 with go-digest.
 	_ "crypto/sha512" // Register SHA-384 and SHA-512 with go-digest.
+	"fmt"
 	"strings"
 
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/oras-project/oras-go/v3/registry/remote/properties"
 )
 
@@ -37,11 +39,23 @@ func NewReference(registry, repository, tag, digest string) (Reference, error) {
 	return Reference{value: value}, nil
 }
 
-// Parse parses a repository or artifact reference with an optional oci, http,
-// or https scheme. It lowercases the registry and preserves the tag and digest.
+// Parse parses a repository or artifact reference with an optional oci:// prefix.
+// It lowercases the registry and preserves the tag and digest.
 func Parse(value string) (Reference, error) {
+	value, err := stripOCIScheme(value)
+	if err != nil {
+		return Reference{}, err
+	}
 	parsed, err := properties.NewReference(value)
 	return Reference{value: parsed}, err
+}
+
+func stripOCIScheme(value string) (string, error) {
+	value = strings.TrimPrefix(value, "oci://")
+	if strings.Contains(value, "://") {
+		return "", fmt.Errorf("%w: expected an address with an optional oci:// prefix", errdef.ErrInvalidReference)
+	}
+	return value, nil
 }
 
 // Registry returns the registry name, including any port.

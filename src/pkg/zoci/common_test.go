@@ -64,7 +64,7 @@ func TestNewRemoteTransportNegotiation(t *testing.T) {
 			}))
 			t.Cleanup(server.Close)
 
-			ref, err := ref.Parse(server.URL + "/test:latest")
+			ref, err := ref.NewReference(server.Listener.Addr().String(), "test", "latest", "")
 			require.NoError(t, err)
 			remote, err := NewRemoteV2(context.Background(), ref, PlatformForArch("amd64"), RemoteClientOptionsV2{
 				RemoteOptions: tt.remoteOpts,
@@ -95,7 +95,7 @@ func TestNewRemoteUsesCustomTransportForNegotiation(t *testing.T) {
 		transport, ok := server.Client().Transport.(*http.Transport)
 		require.True(t, ok)
 
-		ref, err := ref.Parse(server.URL + "/test:latest")
+		ref, err := ref.NewReference(server.Listener.Addr().String(), "test", "latest", "")
 		require.NoError(t, err)
 		remote, err := NewRemoteV2(context.Background(), ref, PlatformForArch("amd64"), RemoteClientOptionsV2{
 			Transport: transport,
@@ -113,7 +113,7 @@ func TestNewRemoteUsesCustomTransportForNegotiation(t *testing.T) {
 		require.True(t, ok)
 		transport := defaultTransport.Clone()
 
-		ref, err := ref.Parse(server.URL + "/test:latest")
+		ref, err := ref.NewReference(server.Listener.Addr().String(), "test", "latest", "")
 		require.NoError(t, err)
 		remote, err := NewRemoteV2(context.Background(), ref, PlatformForArch("amd64"), RemoteClientOptionsV2{
 			Transport: transport,
@@ -143,7 +143,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 			assert.NoError(t, err)
 		}))
 		t.Cleanup(registry.Close)
-		ref, err := ref.Parse(registry.URL + "/test:latest")
+		ref, err := ref.NewReference(registry.Listener.Addr().String(), "test", "latest", "")
 		require.NoError(t, err)
 		remote, err := NewRemoteV2(t.Context(), ref, PlatformForArch("amd64"), RemoteClientOptionsV2{
 			RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
@@ -215,7 +215,7 @@ func TestNewRemoteScopesRegistryTLSToRegistryOrigin(t *testing.T) {
 				baseRoots.AddCert(storage.Certificate())
 			}
 			base := &http.Transport{TLSClientConfig: &tls.Config{RootCAs: baseRoots, MinVersion: tls.VersionTLS12}}
-			ref, err := ref.Parse(registry.URL + "/test:latest")
+			ref, err := ref.NewReference(registry.Listener.Addr().String(), "test", "latest", "")
 			require.NoError(t, err)
 			remote, err := NewRemoteV2(t.Context(), ref, PlatformForArch("amd64"), RemoteClientOptionsV2{
 				Transport:      base,
