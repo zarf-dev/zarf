@@ -150,7 +150,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			if err != nil {
 				return nil, fmt.Errorf("invalid image reference %q: %w", v.overridden.Reference, err)
 			}
-			uniqueHosts[ref.Registry] = struct{}{}
+			uniqueHosts[ref.Registry()] = struct{}{}
 		}
 	}
 	client, err := ociv2.NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, opts.ResponseHeaderTimeout, uniqueHosts)
@@ -185,7 +185,7 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			if err != nil {
 				return err
 			}
-			repo, err := orasRemote.NewRepository(ref.Registry + "/" + ref.Repository)
+			repo, err := orasRemote.NewRepository(ref.Registry() + "/" + ref.Repository())
 			if err != nil {
 				return err
 			}
@@ -435,7 +435,7 @@ func orasSave(ctx context.Context, imageInfo imagePullInfo, index, count int, op
 	if err != nil {
 		return fmt.Errorf("failed to parse image reference %s: %w", imageInfo.registryOverrideRef, err)
 	}
-	repo, err := orasRemote.NewRepository(ref.Registry + "/" + ref.Repository)
+	repo, err := orasRemote.NewRepository(ref.Registry() + "/" + ref.Repository())
 	if err != nil {
 		return err
 	}

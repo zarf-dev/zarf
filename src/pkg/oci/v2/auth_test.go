@@ -24,7 +24,7 @@ import (
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/oras-project/oras-go/v3/registry/remote/properties"
 	"github.com/stretchr/testify/require"
-	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
 func TestNewOrasRemoteCredentialFunc(t *testing.T) {
@@ -119,7 +119,7 @@ func TestNewOrasRemoteCredentialFunc(t *testing.T) {
 			tc.setup(t, host)
 			modifiers := append([]Modifier{WithPlainHTTP(true)}, tc.modifiers...)
 
-			remote, err := NewOrasRemote(t.Context(), ref.Reference{Registry: host, Repository: "credential-tests", Tag: "latest"}, ocispec.Platform{}, modifiers...)
+			remote, err := NewOrasRemote(t.Context(), testutil.OCIReference(t, host, "credential-tests", "latest", ""), ocispec.Platform{}, modifiers...)
 			require.NoError(t, err)
 			resolved, err := remote.Repo().Resolve(context.Background(), "latest")
 			if tc.wantErr != nil {
@@ -147,7 +147,7 @@ func TestNewOrasRemoteCredentialFuncUsesNormalizedRegistry(t *testing.T) {
 	}
 	t.Cleanup(transport.CloseIdleConnections)
 	var credentialHost string
-	remote, err := NewOrasRemote(t.Context(), ref.Reference{Registry: "docker.io", Repository: "credential-tests", Tag: "latest"}, ocispec.Platform{},
+	remote, err := NewOrasRemote(t.Context(), testutil.OCIReference(t, "docker.io", "credential-tests", "latest", ""), ocispec.Platform{},
 		WithPlainHTTP(true), WithTransport(transport),
 		WithCredentialFunc(func(_ context.Context, resource properties.Resource) (credentials.Credential, error) {
 			credentialHost = resource.Registry
@@ -159,7 +159,7 @@ func TestNewOrasRemoteCredentialFuncUsesNormalizedRegistry(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, descriptor, resolved)
 	require.Equal(t, "docker.io", credentialHost)
-	require.Equal(t, "credential-tests", remote.Reference().Repository)
+	require.Equal(t, "credential-tests", remote.Reference().Repository())
 }
 
 func newCredentialTestRegistry(t *testing.T, credential credentials.Credential, anonymous bool) (*httptest.Server, ocispec.Descriptor) {

@@ -1924,10 +1924,9 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		dstRef := ref.Reference{
-			Registry:   destination.Registry,
-			Repository: path.Join(destination.Path, path.Base(srcRef.Repository)),
-			Tag:        o.tag,
+		dstRef, err := ref.NewReference(destination.Registry(), path.Join(destination.Path(), path.Base(srcRef.Repository())), o.tag, "")
+		if err != nil {
+			return fmt.Errorf("failed to validate destination registry: %w", err)
 		}
 
 		return packager.CopyPackageToRegistry(ctx, srcRef, dstRef, ociOpts)
@@ -2152,20 +2151,20 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 			if err != nil {
 				return fmt.Errorf("failed to parse source OCI reference: %w", err)
 			}
-			if srcRef.Digest == "" {
-				publishTag = srcRef.Tag
+			if srcRef.Digest() == "" {
+				publishTag = srcRef.Tag()
 			}
 
 			// Extract repository path without the package name
 			// e.g., "registry.com/namespace/package:tag" -> "registry.com/namespace"
-			repoParts := strings.Split(srcRef.Repository, "/")
+			repoParts := strings.Split(srcRef.Repository(), "/")
 			if len(repoParts) > 1 {
 				// Remove the last part (package name)
 				repoPath := strings.Join(repoParts[:len(repoParts)-1], "/")
-				outputDest = helpers.OCIURLPrefix + srcRef.Registry + "/" + repoPath
+				outputDest = helpers.OCIURLPrefix + srcRef.Registry() + "/" + repoPath
 			} else {
 				// Package is directly under registry (no namespace)
-				outputDest = helpers.OCIURLPrefix + srcRef.Registry
+				outputDest = helpers.OCIURLPrefix + srcRef.Registry()
 			}
 		} else {
 			// For file sources, use the same directory as the source

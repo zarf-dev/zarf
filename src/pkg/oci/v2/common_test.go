@@ -11,13 +11,14 @@ import (
 	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
 func TestNewOrasRemoteReturnsModifierError(t *testing.T) {
 	t.Parallel()
 
 	setupErr := errors.New("registry configuration failed")
-	remote, err := NewOrasRemote(t.Context(), ref.Reference{Registry: "registry.example.com", Repository: "packages/demo"}, PlatformForArch("amd64"),
+	remote, err := NewOrasRemote(t.Context(), testutil.OCIReference(t, "registry.example.com", "packages/demo", "", ""), PlatformForArch("amd64"),
 		func(context.Context, *OrasRemote) error { return setupErr })
 	require.ErrorIs(t, err, setupErr)
 	require.Nil(t, remote)
@@ -26,8 +27,8 @@ func TestNewOrasRemoteReturnsModifierError(t *testing.T) {
 func TestNewOrasRemoteRejectsInvalidReference(t *testing.T) {
 	t.Parallel()
 
-	ref := ref.Reference{Registry: "registry.example.com", Repository: "packages/demo", Tag: "invalid/tag"}
-	remote, err := NewOrasRemote(t.Context(), ref, PlatformForArch("amd64"))
+	var invalid ref.Reference
+	remote, err := NewOrasRemote(t.Context(), invalid, PlatformForArch("amd64"))
 	require.ErrorIs(t, err, errdef.ErrInvalidReference)
 	require.Nil(t, remote)
 }

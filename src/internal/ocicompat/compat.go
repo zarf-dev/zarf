@@ -16,14 +16,11 @@ import (
 )
 
 // FromLegacy converts an ORAS v2 registry reference.
-func FromLegacy(legacy registry.Reference) ref.Reference {
-	result := ref.Reference{Registry: legacy.Registry, Repository: legacy.Repository}
+func FromLegacy(legacy registry.Reference) (ref.Reference, error) {
 	if strings.Contains(legacy.Reference, ":") {
-		result.Digest = legacy.Reference
-	} else {
-		result.Tag = legacy.Reference
+		return ref.NewReference(legacy.Registry, legacy.Repository, "", legacy.Reference)
 	}
-	return result
+	return ref.NewReference(legacy.Registry, legacy.Repository, legacy.Reference, "")
 }
 
 // NamespaceFromLegacy converts an ORAS v2 package publishing destination.
@@ -32,12 +29,16 @@ func NamespaceFromLegacy(legacy registry.Reference) (ref.Namespace, error) {
 	if legacy.Repository != "" && legacy.Reference != "" {
 		return ref.Namespace{}, fmt.Errorf("%w: namespace must not include a tag or digest", newerr.ErrInvalidReference)
 	}
-	return ref.Namespace{Registry: legacy.Registry, Path: legacy.Repository}, nil
+	namespace, err := ref.NewNamespace(legacy.Registry, legacy.Repository)
+	if err != nil {
+		return ref.Namespace{}, fmt.Errorf("invalid publishing destination: %w", err)
+	}
+	return namespace, nil
 }
 
 // ToLegacy converts a Zarf reference to the ORAS v2 reference format.
 func ToLegacy(ref ref.Reference) registry.Reference {
-	return registry.Reference{Registry: ref.Registry, Repository: ref.Repository, Reference: ref.GetReference()}
+	return registry.Reference{Registry: ref.Registry(), Repository: ref.Repository(), Reference: ref.GetReference()}
 }
 
 // WithLegacyErrors lets errors from ORAS v3 match their original ORAS v2 sentinels.

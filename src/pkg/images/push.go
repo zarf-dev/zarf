@@ -129,7 +129,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 				Transport: transport,
 			},
 			Cache: auth.NewCache(),
-			CredentialFunc: credentials.StaticCredentialFunc(registryRef.Registry, credentials.Credential{
+			CredentialFunc: credentials.StaticCredentialFunc(registryRef.Registry(), credentials.Credential{
 				Username: registryInfo.PushUsername,
 				Password: registryInfo.PushPassword,
 			}),
@@ -150,7 +150,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 			if err != nil {
 				return fmt.Errorf("failed to parse ref %s: %w", dstName, err)
 			}
-			remoteRepo, err := orasRemote.NewRepository(ref.Registry + "/" + ref.Repository)
+			remoteRepo, err := orasRemote.NewRepository(ref.Registry() + "/" + ref.Repository())
 			if err != nil {
 				return err
 			}
@@ -283,11 +283,8 @@ func copyImage(ctx context.Context, src *oci.Store, remote oras.Target, srcName 
 
 // parseRegistryReference also accepts a registry address without a repository.
 func parseRegistryReference(registryURL string) (ref.Reference, error) {
-	parts := strings.SplitN(registryURL, "/", 2)
-	if len(parts) == 1 {
-		return ref.Reference{
-			Registry: registryURL,
-		}, nil
+	if !strings.Contains(registryURL, "/") {
+		return ref.NewReference(registryURL, "", "", "")
 	}
 	return ref.Parse(registryURL)
 }

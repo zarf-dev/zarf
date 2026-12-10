@@ -27,10 +27,10 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/feature"
 	"github.com/zarf-dev/zarf/src/pkg/images"
-	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
+	"github.com/zarf-dev/zarf/src/test/testutil"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -1002,7 +1002,7 @@ func TestBuildVerifyBlobOptions(t *testing.T) {
 
 func TestSkeletonImportExample(t *testing.T) {
 	t.Parallel()
-	ref := ref.Reference{Registry: "localhost:5000", Repository: "skeletons/test", Tag: "0.0.1"}
+	ref := testutil.OCIReference(t, "localhost:5000", "skeletons/test", "0.0.1", "")
 	pkg := api.Package{Components: []api.Component{{Name: "first"}, {Name: "second", Description: "not copied"}}}
 
 	data, err := goyaml.Marshal(skeletonImportExample(pkg, ref))

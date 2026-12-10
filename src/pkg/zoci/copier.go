@@ -28,7 +28,7 @@ func CopyPackageV2(ctx context.Context, src *RemoteV2, dst *RemoteV2, opts Publi
 	destinationRef := dst.Reference()
 	source := src.Repo()
 	destination := dst.Repo()
-	destinationSelector := cmp.Or(opts.Tag, destinationRef.GetReference(), sourceRef.Tag, sourceRef.Digest)
+	destinationSelector := cmp.Or(opts.Tag, destinationRef.GetReference(), sourceRef.Tag(), sourceRef.Digest())
 	selector, err := destination.ParseReference(destinationSelector)
 	if err != nil {
 		return fmt.Errorf("invalid destination selector: %w", err)

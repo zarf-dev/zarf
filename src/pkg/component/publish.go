@@ -163,12 +163,12 @@ func PublishToRegistry(ctx context.Context, componentPath string, destination re
 		return ref.Reference{}, err
 	}
 	if opts.SignManifestOptions != nil {
-		immutableRef := fmt.Sprintf("%s/%s@%s", componentRef.Registry, componentRef.Repository, published.Digest)
+		immutableRef := fmt.Sprintf("%s/%s@%s", componentRef.Registry(), componentRef.Repository(), published.Digest)
 		if err := signing.SignManifest(ctx, immutableRef, *opts.SignManifestOptions, opts.RemoteOptions); err != nil {
 			return ref.Reference{}, fmt.Errorf("failed to sign published component: %w", err)
 		}
 	}
-	if err := remote.Tag(ctx, published, componentRef.Tag); err != nil {
+	if err := remote.Tag(ctx, published, componentRef.Tag()); err != nil {
 		return ref.Reference{}, fmt.Errorf("tag published component: %w", err)
 	}
 	logger.From(ctx).Info("published component", "destination", helpers.OCIURLPrefix+componentRef.String())
@@ -189,7 +189,7 @@ func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourc
 	var published ocispec.Descriptor
 	err = zoci.Retry(ctx, opts.Retries,
 		func() error {
-			existing, err := remote.Repo().Resolve(ctx, componentRef.Tag)
+			existing, err := remote.Repo().Resolve(ctx, componentRef.Tag())
 			if err != nil && !errors.Is(err, errdef.ErrNotFound) {
 				return err
 			}
@@ -208,7 +208,7 @@ func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourc
 				return err
 			}
 			if architecture != "" {
-				indexDescriptor, err := remote.StageIndex(ctx, componentRef.Tag, published)
+				indexDescriptor, err := remote.StageIndex(ctx, componentRef.Tag(), published)
 				if err != nil {
 					return err
 				}
@@ -364,5 +364,5 @@ func componentReference(destination ref.Namespace, component v1beta1.ComponentCo
 	if component.Variant.Flavor != "" {
 		tag += "-" + component.Variant.Flavor
 	}
-	return ref.Parse(fmt.Sprintf("%s/%s:%s", destination.Registry, path.Join(destination.Path, component.Metadata.Name), tag))
+	return ref.NewReference(destination.Registry(), path.Join(destination.Path(), component.Metadata.Name), tag, "")
 }

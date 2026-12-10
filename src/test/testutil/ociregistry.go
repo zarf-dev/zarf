@@ -16,7 +16,24 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 )
+
+// OCIReference constructs an OCI reference for a test fixture.
+func OCIReference(t *testing.T, registry, repository, tag, digest string) ref.Reference {
+	t.Helper()
+	reference, err := ref.NewReference(registry, repository, tag, digest)
+	require.NoError(t, err)
+	return reference
+}
+
+// OCINamespace constructs an OCI namespace for a test fixture.
+func OCINamespace(t *testing.T, registry, path string) ref.Namespace {
+	t.Helper()
+	namespace, err := ref.NewNamespace(registry, path)
+	require.NoError(t, err)
+	return namespace
+}
 
 // NewRepo returns a plaintext-HTTP oras-go Repository suitable for pushing fixtures into an
 // in-memory registry during tests.
