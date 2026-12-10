@@ -23,15 +23,11 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 )
 
-const (
-	// DefaultConcurrency is the maximum number of concurrent copy tasks by default.
-	DefaultConcurrency = 6
-	// MultiOS is the OS used for multi-platform packages
-	MultiOS = "multi"
-)
+// DefaultConcurrency is the maximum number of concurrent copy tasks by default.
+const DefaultConcurrency = 6
 
-// OrasRemote is a wrapper around the Oras remote repository.
-type OrasRemote struct {
+// Remote provides access to a repository in an OCI registry.
+type Remote struct {
 	repo               *remote.Repository
 	ref                ref.Reference
 	cache              content.Storage
@@ -46,12 +42,12 @@ type OrasRemote struct {
 }
 
 // Modifier configures an OrasRemote using the constructor's context. An error stops construction.
-type Modifier func(context.Context, *OrasRemote) error
+type Modifier func(context.Context, *Remote) error
 
 // WithCredentialFunc sets fn as the source of registry credentials.
 // If fn is nil, the Docker credential store is used instead.
 func WithCredentialFunc(fn credentials.CredentialFunc) Modifier {
-	return func(_ context.Context, o *OrasRemote) error {
+	return func(_ context.Context, o *Remote) error {
 		o.credentialFunc = fn
 		return nil
 	}
@@ -59,7 +55,7 @@ func WithCredentialFunc(fn credentials.CredentialFunc) Modifier {
 
 // WithPlainHTTP sets the plain HTTP flag for the remote
 func WithPlainHTTP(plainHTTP bool) Modifier {
-	return func(_ context.Context, o *OrasRemote) error {
+	return func(_ context.Context, o *Remote) error {
 		o.repo.Registry.PlainHTTP = plainHTTP
 		return nil
 	}
@@ -69,7 +65,7 @@ func WithPlainHTTP(plainHTTP bool) Modifier {
 // An explicit value takes precedence over WithTransport regardless of modifier order.
 // Construction fails if the base transport cannot be configured.
 func WithInsecureSkipVerify(insecure bool) Modifier {
-	return func(_ context.Context, o *OrasRemote) error {
+	return func(_ context.Context, o *Remote) error {
 		transport, ok := o.progTransport.Base.(*http.Transport)
 		if !ok || transport == nil {
 			return fmt.Errorf("TLS verification setting requires a non-nil *http.Transport")
@@ -84,7 +80,7 @@ func WithInsecureSkipVerify(insecure bool) Modifier {
 
 // WithTransport sets the HTTP transport for the remote.
 func WithTransport(transport *http.Transport) Modifier {
-	return func(_ context.Context, o *OrasRemote) error {
+	return func(_ context.Context, o *Remote) error {
 		if transport == nil {
 			return nil
 		}
@@ -101,7 +97,7 @@ func WithTransport(transport *http.Transport) Modifier {
 // HTTPS origin. The client requires HTTPS for all requests and uses the base
 // transport for other origins.
 func WithRegistryTLS(opts *pki.GeneratedPKI) Modifier {
-	return func(_ context.Context, o *OrasRemote) error {
+	return func(_ context.Context, o *Remote) error {
 		o.registryTLS = opts
 		return nil
 	}
@@ -109,7 +105,7 @@ func WithRegistryTLS(opts *pki.GeneratedPKI) Modifier {
 
 // WithUserAgent sets the user agent for the remote
 func WithUserAgent(userAgent string) Modifier {
-	return func(ctx context.Context, o *OrasRemote) error {
+	return func(ctx context.Context, o *Remote) error {
 		client, ok := o.repo.Registry.Client.(*auth.Client)
 		if ok {
 			client.SetUserAgent(userAgent)
@@ -122,7 +118,7 @@ func WithUserAgent(userAgent string) Modifier {
 
 // WithCache sets the cache for the remote
 func WithCache(cache content.Storage) Modifier {
-	return func(_ context.Context, o *OrasRemote) error {
+	return func(_ context.Context, o *Remote) error {
 		o.cache = cache
 		return nil
 	}
@@ -133,7 +129,7 @@ func WithCacheDir(dir string) Modifier {
 	if dir == "" {
 		return WithCache(nil)
 	}
-	return func(_ context.Context, o *OrasRemote) error {
+	return func(_ context.Context, o *Remote) error {
 		cache, err := ocistore.NewStorage(dir)
 		if err != nil {
 			return fmt.Errorf("failed to open OCI cache: %w", err)
@@ -155,7 +151,7 @@ func WithCacheDir(dir string) Modifier {
 //
 // The policy may be called concurrently. For read failures, the response is nil.
 func WithRetryPolicy(policy retry.Policy) Modifier {
-	return func(_ context.Context, o *OrasRemote) error {
+	return func(_ context.Context, o *Remote) error {
 		o.retryPolicy = policy
 		o.progTransport.Policy = nil
 		if policy != nil {
@@ -165,21 +161,13 @@ func WithRetryPolicy(policy retry.Policy) Modifier {
 	}
 }
 
-// PlatformForArch sets the target architecture for the remote
-func PlatformForArch(arch string) ocispec.Platform {
-	return ocispec.Platform{
-		OS:           MultiOS,
-		Architecture: arch,
-	}
-}
-
 // NewOrasRemote configures an OCI repository client for ref and platform.
 // Modifiers run in the order supplied and construction stops at the first error.
 // Setup logs use ctx. Copy logs use the context of the copy operation.
 //
 // Registry credentials come from the Docker credential store by default.
 // Use WithCredentialFunc to provide a different credential source.
-func NewOrasRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform, modifiers ...Modifier) (*OrasRemote, error) {
+func NewOrasRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform, modifiers ...Modifier) (*Remote, error) {
 	if err := ref.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid OCI reference %q: %w", ref, err)
 	}
@@ -198,7 +186,7 @@ func NewOrasRemote(ctx context.Context, ref ref.Reference, platform ocispec.Plat
 		Cache:  auth.NewCache(),
 	}
 	repo.Registry.Client = client
-	o := &OrasRemote{
+	o := &Remote{
 		repo:           repo,
 		ref:            ref,
 		progTransport:  progTransport,
@@ -229,12 +217,12 @@ func NewOrasRemote(ctx context.Context, ref ref.Reference, platform ocispec.Plat
 }
 
 // Repo gives you access to the underlying remote repository
-func (o *OrasRemote) Repo() *remote.Repository {
+func (o *Remote) Repo() *remote.Repository {
 	return o.repo
 }
 
 // Reference returns the artifact reference configured for the remote, including its tag or digest.
-func (o *OrasRemote) Reference() ref.Reference {
+func (o *Remote) Reference() ref.Reference {
 	return o.ref
 }
 
