@@ -33,7 +33,7 @@ type ZarfE2ETest struct {
 // GetLogger returns the default log configuration for the tests.
 func GetLogger(t *testing.T) *logger.Logger {
 	t.Helper()
-	l, err := logger.New(logger.WithColor(false))
+	l, err := logger.NewWithOptions(logger.WithColor(false))
 	require.NoError(t, err)
 	return l
 }

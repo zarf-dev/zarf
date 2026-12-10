@@ -94,7 +94,7 @@ func TestGetDeployedPackageWarnsOnUnrecognizedAPIVersion(t *testing.T) {
 	}
 	c := &Cluster{Clientset: fake.NewClientset(secret)}
 	var logs bytes.Buffer
-	l, err := logger.New(logger.WithDestination(&logs), logger.WithFormat(logger.FormatJSON))
+	l, err := logger.NewWithOptions(logger.WithDestination(&logs), logger.WithFormat(logger.FormatJSON))
 	require.NoError(t, err)
 	ctx := logger.WithContext(t.Context(), l)
 	known := deployed

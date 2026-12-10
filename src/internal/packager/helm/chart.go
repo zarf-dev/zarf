@@ -87,11 +87,11 @@ type InstallUpgradeOptions struct {
 // InstallOrUpgradeChart performs a helm install of the given chart.
 func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *chartv2.Chart, values common.Values, opts InstallUpgradeOptions) (_ state.ConnectStrings, _ string, err error) {
 	start := time.Now()
-	operation, target := chartDeployment, []any{"chart", zarfChart.Name}
+	operation, target := chartDeployment, []any{logger.String("chart", zarfChart.Name)}
 	if opts.ManifestName != "" {
-		operation, target = manifestDeployment, []any{"manifest", opts.ManifestName}
+		operation, target = manifestDeployment, []any{logger.String("manifest", opts.ManifestName)}
 	}
-	l := logger.NewScope(ctx, operation, append(target, "namespace", zarfChart.Namespace)...)
+	l := logger.NewScope(ctx, operation, append(target, logger.String("namespace", zarfChart.Namespace))...)
 	l.InfoContext(ctx, operation.Message, logger.Event(logger.Started))
 	ctx = l.Context()
 	defer func() { err = l.WrapErr(err) }()
@@ -99,7 +99,7 @@ func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *char
 	if source == "" {
 		source = "Zarf-generated"
 	}
-	l.Debug("processing Helm chart", "name", zarfChart.Name, "source", source)
+	l.Debug("processing Helm chart", logger.String("name", zarfChart.Name), logger.String("source", source))
 
 	// If no release name is specified, use the chart name.
 	if zarfChart.ReleaseName == "" {
@@ -125,19 +125,19 @@ func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *char
 	defer helmCtxCancel()
 
 	var newRelease release.Releaser
-	err = retryHelmChartOperation(helmCtx, zarfChart.Name, opts.Retries, func() error {
+	err = retryHelmChartOperation(helmCtx, opts.Retries, func() error {
 		releases, histErr := histClient.Run(zarfChart.ReleaseName)
 
 		l.Debug("checking for existing helm deployment")
 
 		if errors.Is(histErr, driver.ErrReleaseNotFound) {
 			// No prior release, try to install it.
-			l.Debug("performing Helm install", "chart", zarfChart.Name)
+			l.Debug("performing Helm install")
 
 			newRelease, err = installChart(helmCtx, zarfChart, chart, values, opts, actionConfig, postRender)
 		} else if histErr == nil && len(releases) > 0 {
 			// Otherwise, there is a prior release so upgrade it.
-			l.Debug("performing Helm upgrade", "chart", zarfChart.Name)
+			l.Debug("performing Helm upgrade")
 
 			lastReleaser := releases[len(releases)-1]
 
@@ -202,7 +202,7 @@ func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *char
 	healthCheckResult := "skipped"
 	if !zarfChart.SkipWait {
 		// Ensure we don't go past the timeout by using a context initialized with the helm timeout.
-		checkCtx := logger.With(helmCtx, "phase", "readiness")
+		checkCtx := logger.With(helmCtx, logger.String("phase", "readiness"))
 		logger.From(checkCtx).Debug("waiting for resources to become ready")
 		if err := healthchecks.WaitForReadyRuntime(checkCtx, opts.Cluster.Watcher, runtimeObjs); err != nil {
 			return nil, zarfChart.ReleaseName, logger.WrapErr(checkCtx, err)
@@ -210,7 +210,7 @@ func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *char
 		logger.From(checkCtx).Debug("resources are ready")
 		healthCheckResult = "passed"
 	} else {
-		l.Debug("readiness checks skipped", "reason", "waiting is disabled for this chart")
+		l.Debug("readiness checks skipped", logger.String("reason", "waiting is disabled for this chart"))
 	}
 
 	l.InfoContext(ctx, operation.Message, logger.Event(logger.Completed), logger.String("healthChecks", healthCheckResult), logger.Duration(time.Since(start)))
@@ -219,7 +219,7 @@ func InstallOrUpgradeChart(ctx context.Context, zarfChart api.Chart, chart *char
 	return postRender.connectStrings, zarfChart.ReleaseName, nil
 }
 
-func retryHelmChartOperation(ctx context.Context, chartName string, attempts int, operation func() error) error {
+func retryHelmChartOperation(ctx context.Context, attempts int, operation func() error) error {
 	if attempts <= 0 {
 		attempts = 1
 	}
@@ -241,11 +241,10 @@ func retryHelmChartOperation(ctx context.Context, chartName string, attempts int
 		retry.DelayType(func(n uint, err error, retryConfig *retry.Config) time.Duration {
 			delay := retry.BackOffDelay(n, err, retryConfig)
 			l.Warn("retrying Helm chart after admission webhook failure",
-				"chart", chartName,
-				"attempt", n+1,
-				"maxAttempts", attempts,
-				"nextDelay", delay,
-				"error", err,
+				logger.Any("attempt", n+1),
+				logger.Int("maxAttempts", attempts),
+				logger.Any("nextDelay", delay),
+				logger.Err(err),
 			)
 			return delay
 		}),

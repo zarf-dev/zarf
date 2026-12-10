@@ -22,7 +22,7 @@ func newHelmCommand() *cobra.Command {
 
 	cmd, err := helmcmd.NewRootCmd(os.Stdout, helmArgs, helmcmd.SetupLogging)
 	if err != nil {
-		logger.Default().Error("Helm command initialization", "error", err)
+		logger.Default().Error("Helm command initialization", logger.Err(err))
 	}
 
 	original := cmd.PersistentPreRun

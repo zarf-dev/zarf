@@ -127,7 +127,7 @@ func createActionConfig(ctx context.Context, namespace string) (*action.Configur
 	// Set the settings for the helm SDK
 	settings := cli.New()
 	settings.SetNamespace(namespace)
-	if l.Enabled(ctx, logger.Debug) {
+	if logger.Enabled(ctx, l, logger.Debug) {
 		settings.Debug = true
 	}
 	err := actionConfig.Init(settings.RESTClientGetter(), namespace, "")

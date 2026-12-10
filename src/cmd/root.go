@@ -303,7 +303,7 @@ func setupCommandLogger(cmd *cobra.Command) (*logger.Logger, error) {
 			return nil, err
 		}
 	}
-	l, err := logger.New(logger.WithLevel(level), logger.WithFormat(logger.Format(LogFormat)), logger.WithColor(!IsColorDisabled))
+	l, err := logger.NewWithOptions(logger.WithLevel(level), logger.WithFormat(logger.Format(LogFormat)), logger.WithColor(!IsColorDisabled))
 	if err != nil {
 		return nil, err
 	}

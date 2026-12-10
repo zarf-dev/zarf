@@ -61,7 +61,7 @@ type Cluster struct {
 // NewWithWait creates a new Cluster instance and waits for the given timeout for the cluster to be ready.
 func NewWithWait(ctx context.Context) (*Cluster, error) {
 	start := time.Now()
-	ctx = logger.With(ctx, "phase", "connection")
+	ctx = logger.With(ctx, logger.String("phase", "connection"))
 	l := logger.From(ctx)
 	l.Debug("waiting for cluster connection")
 
