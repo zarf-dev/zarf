@@ -39,6 +39,8 @@ type TrackedTarget struct {
 // DefaultReport creates a progress logger.
 //
 // Deprecated: Use [ociv2.DefaultReport].
+//
+// TODO: remove after v1.5.0
 func DefaultReport(l *slog.Logger, msg, name string) Report {
 	return Report(ociv2.DefaultReport(l, msg, name))
 }
@@ -46,6 +48,8 @@ func DefaultReport(l *slog.Logger, msg, name string) Report {
 // NewTrackedTarget wraps an OCI target with progress tracking.
 //
 // Deprecated: Use [ociv2.NewTrackedTarget].
+//
+// TODO: remove after v1.5.0
 func NewTrackedTarget(target oras.Target, totalBytes int64, reporter Report) *TrackedTarget {
 	tracked := ociv2.NewTrackedTarget(target, totalBytes, ociv2.Report(reporter))
 	return &TrackedTarget{Target: target, Tracker: (*Tracker)(tracked.Tracker)}
@@ -54,6 +58,8 @@ func NewTrackedTarget(target oras.Target, totalBytes int64, reporter Report) *Tr
 // CopyTarget returns a tracked target for ORAS v2 copy operations.
 //
 // Deprecated: Use [ociv2.TrackedTarget.CopyTarget].
+//
+// TODO: remove after v1.5.0
 func (tt *TrackedTarget) CopyTarget() oras.Target {
 	if _, ok := tt.Target.(registry.ReferencePusher); !ok {
 		return tt
