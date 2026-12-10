@@ -15,6 +15,8 @@ import (
 // PublishFromOCI copies a package between OCI registries.
 //
 // Deprecated: Use [CopyPackageToRegistry] with ref.Reference.
+//
+// TODO: remove after v1.5.0
 func PublishFromOCI(ctx context.Context, src, dst registry.Reference, opts PublishFromOCIOptions) error {
 	source, err := ocicompat.FromLegacy(src)
 	if err != nil {
@@ -30,6 +32,8 @@ func PublishFromOCI(ctx context.Context, src, dst registry.Reference, opts Publi
 // PublishPackage publishes a package to a registry namespace.
 //
 // Deprecated: Use [PublishPackageToRegistry] with ref.Namespace.
+//
+// TODO: remove after v1.5.0
 func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst registry.Reference, opts PublishPackageOptions) (registry.Reference, error) {
 	destination, err := ocicompat.NamespaceFromLegacy(dst)
 	if err != nil {

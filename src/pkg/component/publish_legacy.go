@@ -15,6 +15,8 @@ import (
 // Publish publishes a component to a registry namespace.
 //
 // Deprecated: Use [PublishToRegistry] with ref.Namespace.
+//
+// TODO: remove after v1.5.0
 func Publish(ctx context.Context, componentPath string, destination registry.Reference, opts PublishOptions) (registry.Reference, error) {
 	// Legacy component publishing used only the registry and repository fields.
 	namespace, err := ref.NewNamespace(destination.Registry, destination.Repository)
