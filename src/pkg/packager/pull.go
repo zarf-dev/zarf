@@ -28,11 +28,12 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 
+	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 )
 
 // PullOptions declares optional configuration for a Pull operation.
@@ -118,7 +119,7 @@ type pullOCIOptions struct {
 	OCIConcurrency    int
 	VerifyBlobOptions *signing.VerifyBlobOptions
 	Connected         bool
-	zoci.RemoteClientOptionsV2
+	zoci.RemoteClientOptions
 	layout.VerificationStrategy
 }
 
@@ -132,7 +133,7 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (_ *layout.PackageLayout,
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse OCI reference %q: %w", opts.Source, err)
 	}
-	remote, err := zoci.NewRemoteV2(ctx, ref, platform, opts.RemoteClientOptionsV2)
+	remote, err := zoci.NewRemote(ctx, ref, platform, opts.RemoteClientOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -166,7 +167,7 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (_ *layout.PackageLayout,
 			selection.RequestedComponents = []api.Component{}
 		}
 	}
-	layersToPull, err := zoci.AssemblePackageLayers(ctx, root, remote, selection)
+	layersToPull, err := zoci.AssembleLayers(ctx, root, remote, selection)
 	if err != nil {
 		return nil, err
 	}
@@ -320,7 +321,7 @@ func isSkeleton(platform *ocispec.Platform) bool {
 	if platform == nil {
 		return false
 	}
-	skeletonPlatform := zoci.PlatformForSkeleton()
+	skeletonPlatform := zoci.PlatformForArch(v1alpha1.SkeletonArch)
 	if platform.Architecture == skeletonPlatform.Architecture && platform.OS == skeletonPlatform.OS {
 		return true
 	}

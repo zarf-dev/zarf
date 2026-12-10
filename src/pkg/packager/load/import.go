@@ -28,7 +28,7 @@ import (
 
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 )
 
 func getComponentToImportName(component v1alpha1.ZarfComponent) string {
@@ -38,7 +38,7 @@ func getComponentToImportName(component v1alpha1.ZarfComponent) string {
 	return component.Name
 }
 
-func resolveImports(ctx context.Context, pkg v1alpha1.ZarfPackage, packagePath, arch, flavor string, importStack []string, skipVersionCheck bool, remoteOptions zoci.RemoteClientOptionsV2) (v1alpha1.ZarfPackage, []string, error) {
+func resolveImports(ctx context.Context, pkg v1alpha1.ZarfPackage, packagePath, arch, flavor string, importStack []string, skipVersionCheck bool, remoteOptions zoci.RemoteClientOptions) (v1alpha1.ZarfPackage, []string, error) {
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -122,7 +122,7 @@ func resolveImports(ctx context.Context, pkg v1alpha1.ZarfPackage, packagePath, 
 			if err != nil {
 				return v1alpha1.ZarfPackage{}, nil, fmt.Errorf("failed to parse OCI reference %q: %w", component.Import.URL, err)
 			}
-			remote, err := zoci.NewRemoteV2(ctx, ref, zoci.PlatformForSkeleton(), remoteOptions)
+			remote, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(v1alpha1.SkeletonArch), remoteOptions)
 			if err != nil {
 				return v1alpha1.ZarfPackage{}, nil, err
 			}
@@ -133,7 +133,7 @@ func resolveImports(ctx context.Context, pkg v1alpha1.ZarfPackage, packagePath, 
 				}
 				return v1alpha1.ZarfPackage{}, nil, err
 			}
-			fetchedPkg, err := remote.FetchZarfYAML(ctx)
+			fetchedPkg, err := remote.FetchPackageDefinition(ctx)
 			if err != nil {
 				return v1alpha1.ZarfPackage{}, nil, err
 			}
@@ -285,7 +285,7 @@ func compatibleComponent(c v1alpha1.ZarfComponent, arch, flavor string) bool {
 }
 
 // TODO (phillebaba): Refactor package structure so that pullOCI can be used instead.
-func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, packagePath string, remoteOptions zoci.RemoteClientOptionsV2) (string, error) {
+func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, packagePath string, remoteOptions zoci.RemoteClientOptions) (string, error) {
 	if component.Import.URL == "" {
 		return component.Import.Path, nil
 	}
@@ -306,7 +306,7 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 	if err != nil {
 		return "", fmt.Errorf("failed to parse OCI reference %q: %w", component.Import.URL, err)
 	}
-	remote, err := zoci.NewRemoteV2(ctx, ref, zoci.PlatformForSkeleton(), remoteOptions)
+	remote, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(v1alpha1.SkeletonArch), remoteOptions)
 	if err != nil {
 		return "", err
 	}

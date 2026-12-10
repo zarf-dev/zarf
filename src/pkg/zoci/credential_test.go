@@ -14,16 +14,16 @@ import (
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/stretchr/testify/require"
-	"github.com/zarf-dev/zarf/src/test/testutil"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // Exercise the legacy OCI types exposed by this package.
+	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
 func TestNewRemoteCredentialFunc(t *testing.T) {
 	t.Parallel()
 
-	credential := credentials.Credential{Username: "registry-user", Password: "registry-password"}
-	manifest := []byte(`{"schemaVersion":2,"mediaType":"application/vnd.ociv2.image.index.v1+json","manifests":[]}`)
+	credential := auth.Credential{Username: "registry-user", Password: "registry-password"}
+	manifest := []byte(`{"schemaVersion":2,"mediaType":"application/vnd.oci.image.index.v1+json","manifests":[]}`)
 	manifestDigest := digest.FromBytes(manifest)
 	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/v2/test/manifests/latest" {
@@ -50,8 +50,8 @@ func TestNewRemoteCredentialFunc(t *testing.T) {
 	transport, ok := server.Client().Transport.(*http.Transport)
 	require.True(t, ok)
 
-	remote, err := NewRemoteV2(context.Background(), testutil.OCIReference(t, host, "test", "latest", ""), PlatformForArch("amd64"), RemoteClientOptionsV2{
-		CredentialFunc: credentials.StaticCredentialFunc(host, credential),
+	remote, err := NewRemote(context.Background(), host+"/test:latest", oci.PlatformForArch("amd64"), RemoteClientOptions{
+		CredentialFunc: auth.StaticCredential(host, credential),
 		Transport:      transport,
 	})
 	require.NoError(t, err)

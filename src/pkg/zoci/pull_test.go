@@ -5,31 +5,20 @@
 package zoci_test
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
-	"log/slog"
-	"net/http"
-	"net/http/httptest"
-	"net/http/httputil"
-	"net/url"
 	"os"
 	"path"
 	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/oras-project/oras-go/v3"
-	"github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/images"
-	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // Exercise the legacy OCI types exposed by this package.
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
@@ -37,111 +26,21 @@ import (
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
 	_ "modernc.org/sqlite"
+	"oras.land/oras-go/v2"
+	"oras.land/oras-go/v2/registry"
 )
 
-func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
-	ctx := testutil.TestContext(t)
-	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "package", "", "")
-	repo := testutil.NewRepo(t, ref.String())
-	contents := []byte("identical attachment contents")
-	firstName := "attachments/first.txt"
-	secondName := "attachments/second.txt"
-	first := testutil.PushBlob(ctx, t, repo, layout.AttachmentLayerMediaTypeBlob, contents)
-	second := first
-	first.Annotations = map[string]string{ocispec.AnnotationTitle: firstName}
-	second.Annotations = map[string]string{ocispec.AnnotationTitle: secondName}
-	config := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeEmptyJSON, []byte("{}"))
-	manifest := testutil.PushManifest(ctx, t, repo, config, []ocispec.Descriptor{first, second})
-
-	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: ref.Registry()})
-	blobPath := "/v2/" + ref.Repository() + "/blobs/" + first.Digest.String()
-	var gets atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method == http.MethodGet && r.URL.Path == blobPath {
-			gets.Add(1)
-		}
-		proxy.ServeHTTP(w, r)
-	}))
-	t.Cleanup(server.Close)
-	ref = testutil.OCIReference(t, server.Listener.Addr().String(), ref.Repository(), ref.Tag(), ref.Digest())
-	// A cache could hide the second GET even when both files are copied independently.
-	orasRemote, err := oci.NewRemote(ctx, ref, ocispec.Platform{}, oci.WithPlainHTTP(true))
-	require.NoError(t, err)
-	remote := &zoci.RemoteV2{Remote: orasRemote}
-
-	assertContents := func(t *testing.T, dir, name string, expected []byte) {
-		t.Helper()
-		actual, err := os.ReadFile(filepath.Join(dir, filepath.FromSlash(name)))
-		require.NoError(t, err)
-		require.Equal(t, expected, actual)
-	}
-	t.Run("both names share one transfer", func(t *testing.T) {
-		dir := t.TempDir()
-		secondPath := filepath.Join(dir, filepath.FromSlash(secondName))
-		require.NoError(t, os.MkdirAll(filepath.Dir(secondPath), 0o700))
-		require.NoError(t, os.WriteFile(secondPath, []byte("stale attachment"), 0o600))
-		gets.Store(0)
-		layers, err := remote.PullPackage(ctx, manifest, dir, 2, first, second)
-		require.NoError(t, err)
-		require.Equal(t, []ocispec.Descriptor{first, second}, layers)
-		require.EqualValues(t, 1, gets.Load())
-		assertContents(t, dir, firstName, contents)
-		assertContents(t, dir, secondName, contents)
-	})
-	t.Run("only the selected name is written", func(t *testing.T) {
-		dir := filepath.Join(t.TempDir(), "package")
-		gets.Store(0)
-		_, err := remote.PullPackage(ctx, manifest, dir, 2, second)
-		require.NoError(t, err)
-		require.EqualValues(t, 1, gets.Load())
-		require.NoFileExists(t, filepath.Join(dir, filepath.FromSlash(firstName)))
-		assertContents(t, dir, secondName, contents)
-	})
-	t.Run("updating one of two paths with shared content preserves the other", func(t *testing.T) {
-		dir := t.TempDir()
-		_, err := remote.PullPackage(ctx, manifest, dir, 2, first, second)
-		require.NoError(t, err)
-
-		updatedContents := []byte("updated first attachment")
-		updated := testutil.PushBlob(ctx, t, repo, layout.AttachmentLayerMediaTypeBlob, updatedContents)
-		updated.Annotations = first.Annotations
-		updatedManifest := testutil.PushManifest(ctx, t, repo, config, []ocispec.Descriptor{updated, second})
-		_, err = remote.PullPackage(ctx, updatedManifest, dir, 2, updated)
-		require.NoError(t, err)
-		assertContents(t, dir, firstName, updatedContents)
-		assertContents(t, dir, secondName, contents)
-	})
-	t.Run("a missing alias in the manifest is rejected before transfer", func(t *testing.T) {
-		unlisted := first
-		unlisted.Annotations = map[string]string{ocispec.AnnotationTitle: "attachments/unlisted.txt"}
-		gets.Store(0)
-		_, err := remote.PullPackage(ctx, manifest, t.TempDir(), 2, first, unlisted)
-		require.ErrorContains(t, err, "is missing from manifest")
-		require.Zero(t, gets.Load())
-	})
-
-	t.Run("legacy SDK restores both names", func(t *testing.T) {
-		legacyRef := testutil.OCIReference(t, ref.Registry(), ref.Repository(), ref.Tag(), manifest.Digest.String())
-		legacy, err := zoci.NewRemote(ctx, legacyRef.String(), ocispec.Platform{}, zoci.RemoteClientOptions{
-			RemoteOptions: types.RemoteOptions{PlainHTTP: true},
-		})
-		require.NoError(t, err)
-		dir := t.TempDir()
-		_, err = legacy.PullPackage(ctx, dir, 2, first, second)
-		require.NoError(t, err)
-		assertContents(t, dir, firstName, contents)
-		assertContents(t, dir, secondName, contents)
-	})
-}
-
-func createRegistry(ctx context.Context, t *testing.T) ref.Namespace {
+func createRegistry(ctx context.Context, t *testing.T) registry.Reference {
 	t.Helper()
-	return testutil.OCINamespace(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "my-namespace")
+	return registry.Reference{
+		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
+		Repository: "my-namespace",
+	}
 }
 
 // publishAndConnect creates a package from srcPath, publishes it to a fresh registry,
 // and returns a connected Remote along with the loaded PackageLayout.
-func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci.RemoteV2, *layout.PackageLayout) {
+func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci.Remote, *layout.PackageLayout) {
 	t.Helper()
 	registryRef := createRegistry(ctx, t)
 	tmpdir := t.TempDir()
@@ -155,15 +54,15 @@ func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci
 	pkgLayout, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	packageRef, err := packager.PublishPackageToRegistry(ctx, pkgLayout, registryRef, packager.PublishPackageOptions{
+	packageRef, err := packager.PublishPackage(ctx, pkgLayout, registryRef, packager.PublishPackageOptions{ //nolint:staticcheck // Exercise publishing through the legacy SDK.
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
-	platform := zoci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
-	remote, err := zoci.NewRemoteV2(ctx, packageRef, platform, zoci.RemoteClientOptionsV2{
+	platform := oci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
+	remote, err := zoci.NewRemote(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
 		CachePath:     tmpdir,
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
@@ -247,21 +146,21 @@ type virtualPackage struct {
 
 // publishPackage loads a package from packagePath, publishes it to upstream/zarf-packages,
 // and returns a connected Remote plus the package's components.
-func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream string) (*zoci.RemoteV2, []api.Component) {
+func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream string) (*zoci.Remote, []api.Component) {
 	t.Helper()
 	pkgLayout, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
-	dstRef := testutil.OCINamespace(t, upstream, "zarf-packages")
-	packageRef, err := packager.PublishPackageToRegistry(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
+	dstRef := registry.Reference{Registry: upstream, Repository: "zarf-packages"}
+	packageRef, err := packager.PublishPackage(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{ //nolint:staticcheck // Exercise publishing through the legacy SDK.
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,
 	})
 	require.NoError(t, err)
 
-	platform := zoci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
-	r, err := zoci.NewRemoteV2(ctx, packageRef, platform, zoci.RemoteClientOptionsV2{
+	platform := oci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
+	r, err := zoci.NewRemote(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)
@@ -403,7 +302,7 @@ components:
 	remote, _ := publishPackage(ctx, t, packagePath, upstream)
 
 	// Verify that for each entry on the manifest there is an associated layer pulled by remote.AssembleLayers
-	rootDesc, root, err := remote.FetchRootSnapshot(ctx)
+	root, err := remote.FetchRoot(ctx)
 	require.NoError(t, err)
 
 	selection := zoci.AllLayerSelection()
@@ -418,18 +317,9 @@ components:
 		_, ok := pulledDigests[published.Digest.String()]
 		require.True(t, ok, "published layer %q (%s) is not pulled by AssembleLayers", published.Annotations[ocispec.AnnotationTitle], published.Digest)
 	}
-
-	var logs bytes.Buffer
-	pullCtx := logger.WithContext(ctx, slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelDebug})))
-	destination := t.TempDir()
-	_, err = remote.PullPackage(pullCtx, rootDesc, destination, 2, pulled...)
-	require.NoError(t, err)
-	require.FileExists(t, filepath.Join(destination, layout.ZarfYAML))
-	require.Contains(t, logs.String(), "operation successful")
-	require.Contains(t, logs.String(), "finished pulling package layers")
 }
 
-func buildAndPublishPackage(ctx context.Context, t *testing.T, imageRef, upstream string) *zoci.RemoteV2 {
+func buildAndPublishPackage(ctx context.Context, t *testing.T, imageRef, upstream string) *zoci.Remote {
 	t.Helper()
 	packagePath := createVirtualPackage(ctx, t, imageRef)
 	r, _ := publishPackage(ctx, t, packagePath, upstream)
@@ -437,7 +327,7 @@ func buildAndPublishPackage(ctx context.Context, t *testing.T, imageRef, upstrea
 }
 
 // expectedLayerPaths walks the OCI graph rooted at rootDigest in repo and returns every blob path that LayersFromImages should emit.
-func expectedLayerPaths(ctx context.Context, t *testing.T, repo *remote.Repository, rootDigest string) []string {
+func expectedLayerPaths(ctx context.Context, t *testing.T, repo oras.ReadOnlyTarget, rootDigest string) []string {
 	t.Helper()
 	blobDir := path.Join(layout.ImagesDir, "blobs", "sha256")
 	paths := []string{

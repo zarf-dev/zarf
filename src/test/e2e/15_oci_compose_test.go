@@ -24,7 +24,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
@@ -205,12 +205,12 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 	ctx := testutil.TestContext(t)
 	ctx = logger.WithContext(ctx, test.GetLogger(t))
 
-	src, err := zoci.NewRemoteV2(ctx, ref, zoci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptionsV2{
+	src, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)
 
-	dst, err := zoci.NewRemoteV2(ctx, dstRef, zoci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptionsV2{
+	dst, err := zoci.NewRemote(ctx, dstRef, zoci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)
@@ -234,7 +234,7 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 		Retries:        5,
 	}
 
-	err = zoci.CopyPackageV2(ctx, src, dst, publishOptions)
+	err = zoci.CopyPackage(ctx, src, dst, publishOptions)
 	suite.NoError(err)
 
 	srcRoot, err := src.FetchRoot(ctx)

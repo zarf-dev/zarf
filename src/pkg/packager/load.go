@@ -25,7 +25,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/types"
 )
 
@@ -98,7 +98,7 @@ func LoadPackage(ctx context.Context, source string, opts LoadOptions) (_ *layou
 			LayerSelection:       opts.LayerSelection,
 			OCIConcurrency:       opts.OCIConcurrency,
 			Connected:            opts.Connected,
-			RemoteClientOptionsV2: zoci.RemoteClientOptionsV2{
+			RemoteClientOptions: zoci.RemoteClientOptions{
 				CachePath:     opts.CachePath,
 				RemoteOptions: opts.RemoteOptions,
 				RegistryTLS:   opts.RegistryTLS,
