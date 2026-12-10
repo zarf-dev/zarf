@@ -5,6 +5,7 @@ package component
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
@@ -16,7 +17,10 @@ import (
 // Deprecated: Use [PublishToRegistry] with ref.Namespace.
 func Publish(ctx context.Context, componentPath string, destination registry.Reference, opts PublishOptions) (registry.Reference, error) {
 	// Legacy component publishing used only the registry and repository fields.
-	namespace := ref.Namespace{Registry: destination.Registry, Path: destination.Repository}
-	ref, err := PublishToRegistry(ctx, componentPath, namespace, opts)
-	return ocicompat.ToLegacy(ref), ocicompat.WithLegacyErrors(err)
+	namespace, err := ref.NewNamespace(destination.Registry, destination.Repository)
+	if err != nil {
+		return registry.Reference{}, ocicompat.WithLegacyErrors(fmt.Errorf("invalid publishing destination: %w", err))
+	}
+	published, err := PublishToRegistry(ctx, componentPath, namespace, opts)
+	return ocicompat.ToLegacy(published), ocicompat.WithLegacyErrors(err)
 }

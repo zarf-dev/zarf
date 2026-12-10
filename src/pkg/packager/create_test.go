@@ -101,8 +101,8 @@ func TestCreateDifferentialUsesRequestedArchitecture(t *testing.T) {
 	}
 	ctx := testutil.TestContext(t)
 	reg := createRegistry(ctx, t)
-	image := reg.Registry + "/images:1"
-	testutil.PushMultiArchIndex(ctx, t, reg.Registry+"/images", "1", []ocispec.Platform{
+	image := reg.Registry() + "/images:1"
+	testutil.PushMultiArchIndex(ctx, t, reg.Registry()+"/images", "1", []ocispec.Platform{
 		{OS: "linux", Architecture: "amd64"}, {OS: "linux", Architecture: "arm64"},
 	})
 	source := t.TempDir()

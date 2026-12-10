@@ -183,11 +183,10 @@ func NewOrasRemote(ctx context.Context, ref ref.Reference, platform ocispec.Plat
 	if err := ref.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid OCI reference %q: %w", ref, err)
 	}
-	repo, err := remote.NewRepository(ref.Registry + "/" + ref.Repository)
+	repo, err := remote.NewRepository(ref.Registry() + "/" + ref.Repository())
 	if err != nil {
 		return nil, err
 	}
-	ref.Registry = repo.Registry.Reference.Registry
 	defaultTransport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, fmt.Errorf("http.DefaultTransport is not an *http.Transport, something mutated global net/http variables")

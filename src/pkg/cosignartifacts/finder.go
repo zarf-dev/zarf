@@ -110,7 +110,7 @@ func (f *Finder) resolve(ctx context.Context, reference string, plainHTTP bool) 
 	if err != nil {
 		return ocispec.Descriptor{}, err
 	}
-	repo, err := remote.NewRepository(ref.Registry + "/" + ref.Repository)
+	repo, err := remote.NewRepository(ref.Registry() + "/" + ref.Repository())
 	if err != nil {
 		return ocispec.Descriptor{}, err
 	}

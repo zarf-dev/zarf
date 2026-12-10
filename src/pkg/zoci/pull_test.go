@@ -41,7 +41,7 @@ import (
 
 func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 	ctx := testutil.TestContext(t)
-	ref := ref.Reference{Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t), Repository: "package"}
+	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "package", "", "")
 	repo := testutil.NewRepo(t, ref.String())
 	contents := []byte("identical attachment contents")
 	firstName := "attachments/first.txt"
@@ -53,8 +53,8 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 	config := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeEmptyJSON, []byte("{}"))
 	manifest := testutil.PushManifest(ctx, t, repo, config, []ocispec.Descriptor{first, second})
 
-	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: ref.Registry})
-	blobPath := "/v2/" + ref.Repository + "/blobs/" + first.Digest.String()
+	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: ref.Registry()})
+	blobPath := "/v2/" + ref.Repository() + "/blobs/" + first.Digest.String()
 	var gets atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && r.URL.Path == blobPath {
@@ -63,7 +63,7 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 		proxy.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
-	ref.Registry = server.Listener.Addr().String()
+	ref = testutil.OCIReference(t, server.Listener.Addr().String(), ref.Repository(), ref.Tag(), ref.Digest())
 	// A cache could hide the second GET even when both files are copied independently.
 	orasRemote, err := ociv2.NewOrasRemote(ctx, ref, ocispec.Platform{}, ociv2.WithPlainHTTP(true))
 	require.NoError(t, err)
@@ -121,8 +121,7 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 	})
 
 	t.Run("legacy SDK restores both names", func(t *testing.T) {
-		legacyRef := ref
-		legacyRef.Digest = manifest.Digest.String()
+		legacyRef := testutil.OCIReference(t, ref.Registry(), ref.Repository(), ref.Tag(), manifest.Digest.String())
 		legacy, err := zoci.NewRemote(ctx, legacyRef.String(), ocispec.Platform{}, zoci.RemoteClientOptions{
 			RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 		})
@@ -137,10 +136,7 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 
 func createRegistry(ctx context.Context, t *testing.T) ref.Namespace {
 	t.Helper()
-	return ref.Namespace{
-		Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Path:     "my-namespace",
-	}
+	return testutil.OCINamespace(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "my-namespace")
 }
 
 // publishAndConnect creates a package from srcPath, publishes it to a fresh registry,
@@ -257,7 +253,7 @@ func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream str
 	require.NoError(t, err)
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
-	dstRef := ref.Namespace{Registry: upstream, Path: "zarf-packages"}
+	dstRef := testutil.OCINamespace(t, upstream, "zarf-packages")
 	packageRef, err := packager.PublishPackageToRegistry(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,

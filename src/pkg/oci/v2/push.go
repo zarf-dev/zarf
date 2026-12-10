@@ -26,7 +26,7 @@ func (o *OrasRemote) Tag(ctx context.Context, desc ocispec.Descriptor, tag strin
 	if err != nil {
 		return err
 	}
-	if o.ref.Digest == "" && ref.Digest == "" && ref.Tag == o.ref.Tag {
+	if o.ref.Digest() == "" && ref.Digest == "" && ref.Tag == o.ref.Tag() {
 		o.rootMu.Lock()
 		o.root = nil
 		o.rootMu.Unlock()

@@ -43,10 +43,7 @@ func localComponentResourceSet(componentPath string) *load.ResourceSet {
 
 func createRegistry(ctx context.Context, t *testing.T) ref.Namespace {
 	t.Helper()
-	return ref.Namespace{
-		Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Path:     "my-namespace",
-	}
+	return testutil.OCINamespace(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "my-namespace")
 }
 
 func TestPublishComponentAndAssembleRepeatedRemoteImportResources(t *testing.T) {
@@ -330,7 +327,7 @@ func TestPublishComponentDoesNotTagOnSigningFailure(t *testing.T) {
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
 	require.NoError(t, err)
-	_, err = remote.Repo().Resolve(ctx, componentRef.Tag)
+	_, err = remote.Repo().Resolve(ctx, componentRef.Tag())
 	require.ErrorIs(t, err, errdef.ErrNotFound)
 }
 
@@ -340,7 +337,7 @@ func TestPublishComponentFlavor(t *testing.T) {
 	ctx := context.Background()
 	published, err := PublishToRegistry(ctx, filepath.Join("testdata", "publish-component-v1beta1", "component-flavor.yaml"), createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
-	require.Equal(t, "0.0.1-test", published.Tag)
+	require.Equal(t, "0.0.1-test", published.Tag())
 
 	component, _ := getPublishedComponent(ctx, t, published)
 	require.Equal(t, "test", component.Variant.Flavor)
@@ -711,15 +708,15 @@ component:
 			RemoteOptions:       defaultTestRemoteOptions(),
 		})
 		require.NoError(t, err)
-		require.Equal(t, "0.0.1-hardened", published.Tag)
+		require.Equal(t, "0.0.1-hardened", published.Tag())
 	}
 
 	published, err := ref.Parse(fmt.Sprintf("%s/architecture-variant:0.0.1-%s", destination, flavor))
 	require.NoError(t, err)
-	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
+	repo, err := registryremote.NewRepository(published.Registry() + "/" + published.Repository())
 	require.NoError(t, err)
 	repo.Registry.PlainHTTP = true
-	rootDescriptor, err := repo.Resolve(ctx, published.Tag)
+	rootDescriptor, err := repo.Resolve(ctx, published.Tag())
 	require.NoError(t, err)
 	require.Equal(t, ocispec.MediaTypeImageIndex, rootDescriptor.MediaType)
 
@@ -912,13 +909,13 @@ func getPublishedComponent(ctx context.Context, t *testing.T, published ref.Refe
 func getPublishedComponentForArchitecture(ctx context.Context, t *testing.T, published ref.Reference, architecture string) (v1beta1.ComponentConfig, ocispec.Manifest) {
 	t.Helper()
 
-	repo, err := registryremote.NewRepository(published.Registry + "/" + published.Repository)
+	repo, err := registryremote.NewRepository(published.Registry() + "/" + published.Repository())
 	require.NoError(t, err)
 	repo.Registry.PlainHTTP = true
-	descriptor, err := repo.Resolve(ctx, published.Tag)
+	descriptor, err := repo.Resolve(ctx, published.Tag())
 	require.NoError(t, err)
 	if descriptor.MediaType == ocispec.MediaTypeImageIndex {
-		descriptor, err = oras.Resolve(ctx, repo, published.Tag, oras.ResolveOptions{TargetPlatform: &ocispec.Platform{Architecture: architecture}})
+		descriptor, err = oras.Resolve(ctx, repo, published.Tag(), oras.ResolveOptions{TargetPlatform: &ocispec.Platform{Architecture: architecture}})
 		require.NoError(t, err)
 	}
 	require.Equal(t, ocispec.MediaTypeImageManifest, descriptor.MediaType)

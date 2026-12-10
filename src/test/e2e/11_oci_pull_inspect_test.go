@@ -22,15 +22,12 @@ type PullInspectTestSuite struct {
 	Reference ref.Reference
 }
 
-var badPullInspectRef = ref.Reference{
-	Registry:   "localhost:5000",
-	Repository: "zarf-test",
-	Tag:        "bad-tag",
-}
+const badPullInspectRef = "localhost:5000/zarf-test:bad-tag"
 
 func (suite *PullInspectTestSuite) SetupSuite() {
 	suite.Assertions = require.New(suite.T())
-	suite.Reference.Registry = testutil.SetupInMemoryRegistry(testutil.TestContext(suite.T()), suite.T(), 31888)
+	address := testutil.SetupInMemoryRegistry(testutil.TestContext(suite.T()), suite.T(), 31888)
+	suite.Reference = testutil.OCIReference(suite.T(), address, "", "", "")
 }
 
 func (suite *PullInspectTestSuite) Test_0_Pull() {
@@ -77,7 +74,7 @@ func (suite *PullInspectTestSuite) Test_0_Pull() {
 	suite.NoError(err, stdOut, stdErr)
 	suite.FileExists(filepath.Join(docsDir, "simple-package-documentation", "test.txt"))
 
-	stdOut, stdErr, err = e2e.Zarf(suite.T(), "package", "pull", "oci://"+badPullInspectRef.String(), "--plain-http")
+	stdOut, stdErr, err = e2e.Zarf(suite.T(), "package", "pull", "oci://"+badPullInspectRef, "--plain-http")
 	suite.Error(err, stdOut, stdErr)
 
 	// Verify inspect digest returns the same value from the local tarball and the OCI registry.
@@ -110,7 +107,7 @@ func (suite *PullInspectTestSuite) Test_2_Remote_Inspect() {
 	suite.T().Log("E2E: Package Inspect oci://")
 
 	// Test inspect w/ bad ref.
-	_, stdErr, err := e2e.Zarf(suite.T(), "package", "inspect", "definition", "oci://"+badPullInspectRef.String(), "--plain-http")
+	_, stdErr, err := e2e.Zarf(suite.T(), "package", "inspect", "definition", "oci://"+badPullInspectRef, "--plain-http")
 	suite.Error(err, stdErr)
 
 	// Test inspect on a public package.

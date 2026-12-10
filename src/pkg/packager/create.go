@@ -143,7 +143,7 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 			return "", fmt.Errorf("invalid publishing destination: %w", err)
 		}
 		pkg := pkgLayout.Definition()
-		ref, err := zoci.PackageReferenceWithOptions(destination, pkg, zoci.ReferenceFromMetadataOptions{})
+		ref, err := zoci.PackageReference(destination, pkg, zoci.ReferenceFromMetadataOptions{})
 		if err != nil {
 			return "", err
 		}

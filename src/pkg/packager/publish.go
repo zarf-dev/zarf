@@ -68,10 +68,10 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 		return fmt.Errorf("failed to validate destination registry: %w", err)
 	}
 
-	srcParts := strings.Split(src.Repository, "/")
+	srcParts := strings.Split(src.Repository(), "/")
 	srcPackageName := srcParts[len(srcParts)-1]
 
-	dstParts := strings.Split(dst.Repository, "/")
+	dstParts := strings.Split(dst.Repository(), "/")
 	dstPackageName := dstParts[len(dstParts)-1]
 
 	if srcPackageName != dstPackageName {
@@ -155,7 +155,7 @@ func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayo
 		Tag: opts.Tag,
 	}
 	// Build Reference for remote from registry location and pkg
-	pkgRef, err := zoci.PackageReferenceWithOptions(dst, pkgLayout.Definition(), referenceOptions)
+	pkgRef, err := zoci.PackageReference(dst, pkgLayout.Definition(), referenceOptions)
 	if err != nil {
 		return ref.Reference{}, err
 	}
@@ -262,7 +262,7 @@ func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref
 		Tag: opts.Tag,
 	}
 	// Build Reference for remote from registry location and pkg
-	pkgRef, err := zoci.PackageReferenceWithOptions(destination, pkgLayout.Definition(), referenceOptions)
+	pkgRef, err := zoci.PackageReference(destination, pkgLayout.Definition(), referenceOptions)
 	if err != nil {
 		return ref.Reference{}, err
 	}

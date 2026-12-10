@@ -335,19 +335,19 @@ func (r *Remote) LayersFromImages(ctx context.Context, imageList map[string]bool
 
 // ReferenceFromMetadata builds a package reference from its metadata.
 //
-// Deprecated: Use [PackageReferenceWithOptions].
+// Deprecated: Use [PackageReference].
 func ReferenceFromMetadata(registryLocation string, pkg api.Package) (registry.Reference, error) {
 	return ReferenceFromMetadataWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
 }
 
 // ReferenceFromMetadataWithOptions builds a package reference with optional overrides.
 //
-// Deprecated: Use [PackageReferenceWithOptions].
+// Deprecated: Use [PackageReference].
 func ReferenceFromMetadataWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (registry.Reference, error) {
 	destination, err := ref.ParseNamespace(registryLocation)
 	if err != nil {
 		return registry.Reference{}, ocicompat.WithLegacyErrors(fmt.Errorf("invalid publishing destination: %w", err))
 	}
-	ref, err := PackageReferenceWithOptions(destination, pkg, opts)
+	ref, err := PackageReference(destination, pkg, opts)
 	return ocicompat.ToLegacy(ref), ocicompat.WithLegacyErrors(err)
 }

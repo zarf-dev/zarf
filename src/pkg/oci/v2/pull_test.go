@@ -21,7 +21,6 @@ import (
 	"github.com/oras-project/oras-go/v3/errdef"
 	orasremote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
-	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
@@ -29,11 +28,7 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
-	ref := ref.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "packages",
-		Tag:        "example",
-	}
+	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "packages", "example", "")
 	cache := memory.New()
 	remote, err := NewOrasRemote(ctx, ref, ocispec.Platform{}, WithPlainHTTP(true),
 		WithCache(cache), WithRetryPolicy(testRetryPolicy(1)))
@@ -52,8 +47,8 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 		ConfigDescriptor: &config,
 	})
 	require.NoError(t, err)
-	require.NoError(t, source.Tag(ctx, manifest, ref.Tag))
-	_, err = oras.Copy(ctx, source, ref.Tag, remote.Repo(), ref.Tag, remote.GetDefaultCopyOpts())
+	require.NoError(t, source.Tag(ctx, manifest, ref.Tag()))
+	_, err = oras.Copy(ctx, source, ref.Tag(), remote.Repo(), ref.Tag(), remote.GetDefaultCopyOpts())
 	require.NoError(t, err)
 	root, _, err := remote.FetchRootSnapshot(ctx)
 	require.NoError(t, err)
@@ -120,12 +115,12 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	})
 
 	t.Run("mounts only requested layers with progress enabled", func(t *testing.T) {
-		destination, err := orasremote.NewRepository(ref.Registry + "/destination")
+		destination, err := orasremote.NewRepository(ref.Registry() + "/destination")
 		require.NoError(t, err)
 		destination.Registry.PlainHTTP = true
 		opts := remote.GetDefaultCopyOpts().CopyGraphOptions
 		opts.MountFrom = func(context.Context, ocispec.Descriptor) ([]string, error) {
-			return []string{ref.Repository}, nil
+			return []string{ref.Repository()}, nil
 		}
 		mounted := make(chan ocispec.Descriptor, 4)
 		opts.OnMounted = func(_ context.Context, desc ocispec.Descriptor) error {
@@ -165,7 +160,7 @@ func TestCopyLayersReportsProgress(t *testing.T) {
 		body, err := content.FetchAll(ctx, source, manifest)
 		require.NoError(t, err)
 
-		remote, err := NewOrasRemote(ctx, ref.Reference{Registry: "example.com", Repository: "packages", Tag: "latest"},
+		remote, err := NewOrasRemote(ctx, testutil.OCIReference(t, "example.com", "packages", "latest", ""),
 			ocispec.Platform{}, WithCache(source))
 		require.NoError(t, err)
 		remote.Repo().Registry.Client = staticResponseClient{body: body, desc: manifest}
@@ -212,7 +207,7 @@ func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
 	layer := []byte("package layer")
 	layerDesc := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeImageLayer, layer)
 	manifest := testutil.PushSinglePlatformImageWithLayer(ctx, t, repo, "amd64", layerDesc)
-	ref := ref.Reference{Registry: address, Repository: "packages", Tag: "untagged", Digest: manifest.Digest.String()}
+	ref := testutil.OCIReference(t, address, "packages", "untagged", manifest.Digest.String())
 
 	cacheDir := t.TempDir()
 	remote, err := NewOrasRemote(ctx, ref, PlatformForArch("amd64"), WithCacheDir(cacheDir), WithPlainHTTP(true))

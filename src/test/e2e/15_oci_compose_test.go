@@ -52,7 +52,8 @@ func (suite *PublishCopySkeletonSuite) SetupSuite() {
 	suite.Assertions = require.New(suite.T())
 
 	// This port must match the registry URL in 15-import-everything/zarf.yaml
-	suite.Reference.Registry = testutil.SetupInMemoryRegistry(testutil.TestContext(suite.T()), suite.T(), 31888)
+	address := testutil.SetupInMemoryRegistry(testutil.TestContext(suite.T()), suite.T(), 31888)
+	suite.Reference = testutil.OCIReference(suite.T(), address, "", "", "")
 	suite.PackagesDir = suite.T().TempDir()
 	// Setup the package paths after e2e has been initialized
 	importEverythingPath = filepath.Join(suite.PackagesDir, fmt.Sprintf("zarf-package-import-everything-%s-0.0.1.tar.zst", e2e.Arch))
@@ -194,16 +195,14 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 	stdOut, stdErr, err := e2e.Zarf(t, "package", "create", helmCharts, "-o", tmpdir, "--skip-sbom")
 	suite.NoError(err, stdOut, stdErr)
 	example := filepath.Join(tmpdir, fmt.Sprintf("zarf-package-helm-charts-%s-0.0.1.tar.zst", e2e.Arch))
-	stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", example, "oci://"+suite.Reference.Registry, "--plain-http")
+	stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", example, "oci://"+suite.Reference.Registry(), "--plain-http")
 	suite.NoError(err, stdOut, stdErr)
 
-	suite.Reference.Repository = "helm-charts"
-	suite.Reference.Tag = "0.0.1"
+	suite.Reference = testutil.OCIReference(t, suite.Reference.Registry(), "helm-charts", "0.0.1", "")
 	ref := suite.Reference
 
 	dstRegistry := testutil.SetupInMemoryRegistry(testutil.TestContext(t), t, 31890)
-	dstRef := ref
-	dstRef.Registry = dstRegistry
+	dstRef := testutil.OCIReference(t, dstRegistry, ref.Repository(), ref.Tag(), "")
 	ctx := testutil.TestContext(t)
 	ctx = logger.WithContext(ctx, test.GetLogger(t))
 
@@ -217,7 +216,7 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 	})
 	suite.NoError(err)
 
-	reg, err := remote.NewRegistry(dstRef.Registry)
+	reg, err := remote.NewRegistry(dstRef.Registry())
 	suite.NoError(err)
 	reg.PlainHTTP = true
 	attempt := 0

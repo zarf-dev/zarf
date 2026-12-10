@@ -84,8 +84,7 @@ components:
 			t.Run("copy", func(t *testing.T) {
 				src, err := ref.Parse(sourceRef)
 				require.NoError(t, err)
-				dst := src
-				dst.Tag = "copy-" + tt.want
+				dst := testutil.OCIReference(t, src.Registry(), src.Repository(), "copy-"+tt.want, "")
 				require.NoError(t, CopyPackageToRegistry(ctx, src, dst, PublishFromOCIOptions{Architecture: tt.option, RemoteOptions: defaultTestRemoteOptions()}))
 				copied, err := LoadPackage(ctx, "oci://"+dst.String(), LoadOptions{Architecture: tt.want, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
 				require.NoError(t, err)

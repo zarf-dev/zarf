@@ -105,7 +105,7 @@ func TestPushRequiresClusterForZarfManagedMTLS(t *testing.T) {
 func verifyImageExists(ctx context.Context, t *testing.T, image string) {
 	artifact, err := ref.Parse(image)
 	require.NoError(t, err)
-	repo := testutil.NewRepo(t, artifact.Registry+"/"+artifact.Repository)
+	repo := testutil.NewRepo(t, artifact.Registry()+"/"+artifact.Repository())
 	_, err = oras.Resolve(ctx, repo, artifact.GetReference(), oras.DefaultResolveOptions)
 	require.NoError(t, err)
 }

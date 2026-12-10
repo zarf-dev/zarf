@@ -55,11 +55,7 @@ func TestRemoteComponentConfigRejectsPlatformVariantMismatch(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
-	ref := ref.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "components",
-		Tag:        "mismatch",
-	}
+	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "components", "mismatch", "")
 	component := v1beta1.ComponentConfig{
 		APIVersion:  v1beta1.APIVersion,
 		Kind:        v1beta1.ZarfComponentConfig,
@@ -81,7 +77,7 @@ func TestRemoteComponentConfigRejectsPlatformVariantMismatch(t *testing.T) {
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)
-	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), ref.Tag, remote.GetDefaultCopyOpts())
+	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), ref.Tag(), remote.GetDefaultCopyOpts())
 	require.NoError(t, err)
 
 	_, err = (remoteReferenceCache{}).load(ctx, "oci://"+ref.String(), "arm64", zoci.RemoteClientOptionsV2{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
@@ -92,11 +88,7 @@ func TestRemoteComponentConfigRejectsOnCreateActions(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
-	ref := ref.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "components",
-		Tag:        "on-create",
-	}
+	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "components", "on-create", "")
 	component := v1beta1.ComponentConfig{
 		APIVersion: v1beta1.APIVersion,
 		Kind:       v1beta1.ZarfComponentConfig,
@@ -115,7 +107,7 @@ func TestRemoteComponentConfigRejectsOnCreateActions(t *testing.T) {
 	require.NoError(t, store.Tag(ctx, manifest, manifest.Digest.String()))
 	remote, err := zoci.NewRemoteV2(ctx, ref, ocispec.Platform{}, zoci.RemoteClientOptionsV2{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
 	require.NoError(t, err)
-	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), ref.Tag, remote.GetDefaultCopyOpts())
+	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), ref.Tag(), remote.GetDefaultCopyOpts())
 	require.NoError(t, err)
 
 	_, err = (remoteReferenceCache{}).load(ctx, "oci://"+ref.String(), "amd64", zoci.RemoteClientOptionsV2{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
@@ -142,11 +134,7 @@ func loadV1Beta1Package(t *testing.T, dir string) v1beta1.Package {
 func publishRemoteComponent(ctx context.Context, t *testing.T, reference string, resourcePaths ...string) ref.Reference {
 	t.Helper()
 
-	ref := ref.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "components",
-		Tag:        reference,
-	}
+	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "components", reference, "")
 	return publishComponentToRegistry(ctx, t, ref, resourcePaths...)
 }
 
@@ -156,7 +144,7 @@ func publishComponentToRegistry(ctx context.Context, t *testing.T, ref ref.Refer
 	component := v1beta1.ComponentConfig{
 		APIVersion: v1beta1.APIVersion,
 		Kind:       v1beta1.ZarfComponentConfig,
-		Metadata:   v1beta1.ComponentMetadata{Name: ref.Tag},
+		Metadata:   v1beta1.ComponentMetadata{Name: ref.Tag()},
 		Component: v1beta1.ComponentSpec{
 			Actions: v1beta1.ComponentActions{OnDeploy: v1beta1.ComponentActionSet{Before: []v1beta1.ComponentAction{{Cmd: "echo remote"}}}},
 		},
@@ -194,7 +182,7 @@ func publishRemoteComponentConfig(ctx context.Context, t *testing.T, ref ref.Ref
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)
-	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), ref.Tag, remote.GetDefaultCopyOpts())
+	_, err = oras.Copy(ctx, store, manifest.Digest.String(), remote.Repo(), ref.Tag(), remote.GetDefaultCopyOpts())
 	require.NoError(t, err)
 	return ref
 }
@@ -205,11 +193,7 @@ func TestPackageDefinitionEnforcesRemoteComponentVersionRequirements(t *testing.
 	config.CLIVersion = "v0.88.0"
 
 	ctx := testutil.TestContext(t)
-	ref := ref.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "components",
-		Tag:        "requires-newer-cli",
-	}
+	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "components", "requires-newer-cli", "")
 	publishRemoteComponentConfig(ctx, t, ref, v1beta1.ComponentConfig{
 		APIVersion: v1beta1.APIVersion,
 		Kind:       v1beta1.ZarfComponentConfig,
@@ -304,11 +288,7 @@ func TestRemoteImportRejectsUnbundledLocalResources(t *testing.T) {
 				Metadata:   v1beta1.ComponentMetadata{Name: "untrusted"},
 			}
 			tt.set(&component, secret)
-			ref := ref.Reference{
-				Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-				Repository: "components",
-				Tag:        "untrusted",
-			}
+			ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "components", "untrusted", "")
 			publishRemoteComponentConfig(ctx, t, ref, component)
 			manifest := []byte(`apiVersion: zarf.dev/v1beta1
 kind: ZarfPackageConfig
@@ -334,11 +314,7 @@ components:
 func TestRemoteImportRejectsAllowAnyDirectory(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.TestContext(t)
-	ref := ref.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "components",
-		Tag:        "unrestricted-kustomize",
-	}
+	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "components", "unrestricted-kustomize", "")
 	component := v1beta1.ComponentConfig{
 		APIVersion: v1beta1.APIVersion,
 		Kind:       v1beta1.ZarfComponentConfig,
@@ -406,11 +382,7 @@ func TestRemoteImportResolutionPinsReferencesForOneInvocation(t *testing.T) {
 	t.Parallel()
 
 	ctx := testutil.TestContext(t)
-	ref := ref.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "components",
-		Tag:        "mutable",
-	}
+	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "components", "mutable", "")
 	publishComponentToRegistry(ctx, t, ref, "resources/0/first.txt")
 	imports := v1beta1.ComponentImport{Remote: []v1beta1.ComponentImportRemote{{URL: "oci://" + ref.String()}}}
 	cache := remoteReferenceCache{}

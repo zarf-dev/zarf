@@ -140,7 +140,7 @@ func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureS
 		return registryConnection{}, fmt.Errorf("parsing repo %q: %w", conn.ref, err)
 	}
 
-	client.CredentialFunc = credentials.StaticCredentialFunc(ref.Registry, credentials.Credential{
+	client.CredentialFunc = credentials.StaticCredentialFunc(ref.Registry(), credentials.Credential{
 		Username: s.RegistryInfo.PushUsername,
 		Password: s.RegistryInfo.PushPassword,
 	})
@@ -169,7 +169,7 @@ func listRegistryTags(ctx context.Context, out io.Writer, conn registryConnectio
 		return fmt.Errorf("parsing repo %q: %w", conn.ref, err)
 	}
 
-	repo, err := orasRemote.NewRepository(ref.Registry + "/" + ref.Repository)
+	repo, err := orasRemote.NewRepository(ref.Registry() + "/" + ref.Repository())
 	if err != nil {
 		return err
 	}
@@ -199,7 +199,7 @@ func listRegistryTags(ctx context.Context, out io.Writer, conn registryConnectio
 			continue
 		}
 		if fullRef {
-			fmt.Fprintf(out, "%s/%s:%s\n", ref.Registry, ref.Repository, tag)
+			fmt.Fprintf(out, "%s/%s:%s\n", ref.Registry(), ref.Repository(), tag)
 		} else {
 			fmt.Fprintln(out, tag)
 		}
