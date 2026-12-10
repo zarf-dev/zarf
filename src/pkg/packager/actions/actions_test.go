@@ -12,6 +12,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	texttemplate "text/template"
 	"time"
 
 	"github.com/stretchr/testify/require"
@@ -86,6 +87,20 @@ func TestRunActionPreservesFailureCause(t *testing.T) {
 			require.ErrorContains(t, err, "failed after 1 retries")
 		})
 	}
+}
+
+func TestRunActionRedactsTemplateError(t *testing.T) {
+	action := api.Action{
+		Cmd:              "{{ .UnknownField }}",
+		Description:      "Render command",
+		EnableTemplating: true,
+	}
+	err := Run(t.Context(), t.TempDir(), []api.Action{action}, RunOptions{
+		VariableConfig: &variables.VariableConfig{},
+	})
+	require.EqualError(t, err, "could not template cmd Render command")
+	var cause texttemplate.ExecError
+	require.ErrorAs(t, err, &cause)
 }
 
 func TestRunActionLogsRetryError(t *testing.T) {

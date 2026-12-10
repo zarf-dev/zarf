@@ -100,7 +100,7 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 	if action.EnableTemplating {
 		cmd, err = template.Apply(ctx, cmd, tmplObjs)
 		if err != nil {
-			return fmt.Errorf("could not template cmd %s: %w", cmdEscaped, err)
+			return logger.RedactError(err, fmt.Sprintf("could not template cmd %s", cmdEscaped))
 		}
 	}
 
