@@ -28,6 +28,7 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/images"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The deprecated SDK signatures expose the original OCI types.
 )
 
 const (
@@ -327,6 +328,19 @@ func (p *PackageLayout) OCIManifest() (*ocispec.Manifest, error) {
 		return nil, fmt.Errorf("parsing computed manifest: %w", err)
 	}
 	return &m, nil
+}
+
+// Manifest returns the package's computed OCI manifest.
+//
+// Deprecated: Use [PackageLayout.OCIManifest].
+//
+// TODO: remove after v1.5.0
+func (p *PackageLayout) Manifest() (*oci.Manifest, error) {
+	manifest, err := p.OCIManifest()
+	if err != nil {
+		return nil, err
+	}
+	return &oci.Manifest{Manifest: *manifest}, nil
 }
 
 // Exists implements oras.ReadOnlyTarget.
