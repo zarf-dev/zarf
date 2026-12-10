@@ -12,7 +12,6 @@ import (
 	"path/filepath"
 	"strconv"
 
-	"github.com/anchore/stereoscope/pkg/file"
 	"github.com/anchore/stereoscope/pkg/image"
 	"github.com/anchore/syft/syft"
 	"github.com/anchore/syft/syft/artifact"
@@ -160,7 +159,7 @@ func createImageSBOMResource(ctx context.Context, cachePath, outputPath string, 
 	return createImageSBOMAtPath(ctx, cachePath, filepath.Join(outputPath, resourcePath), img, imageReference)
 }
 
-func createImageSBOMAtPath(ctx context.Context, cachePath, sbomPath string, img v1.Image, identifier string) error {
+func createImageSBOMAtPath(ctx context.Context, cachePath, sbomPath string, img v1.Image, identifier string) (err error) {
 	imageCachePath := filepath.Join(cachePath, layout.ImagesDir)
 
 	// This is a write cache
@@ -168,9 +167,13 @@ func createImageSBOMAtPath(ctx context.Context, cachePath, sbomPath string, img 
 		return fmt.Errorf("failed to create image cache directory %s: %w", imageCachePath, err)
 	}
 
-	syftImage := image.New(img, file.NewTempDirGenerator("zarf"), imageCachePath, image.WithTags(identifier))
-	err := syftImage.Read(ctx)
-	if err != nil {
+	// Zarf owns the shared cache; a nil generator keeps image cleanup from deleting it.
+	syftImage := image.New(img, nil, imageCachePath, image.WithTags(identifier))
+	defer func() {
+		err = errors.Join(err, syftImage.Cleanup())
+	}()
+
+	if err = syftImage.Read(ctx); err != nil {
 		return err
 	}
 	cfg := getDefaultSyftConfig()
