@@ -68,14 +68,9 @@ func TestOperationErrorPropagation(t *testing.T) {
 	} {
 		t.Run(cause.Error(), func(t *testing.T) {
 			cleanupErr := errors.New("cleanup failed")
-			run := func() (err error) {
-				ctx, root := Start(context.Background(), rootOperation, "root", "demo")
-				defer root.End(&err)
-				_, child := Start(ctx, childOperation, "child", "example")
-				defer child.End(&err)
-				return errors.Join(fmt.Errorf("apply resources: %w", cause), cleanupErr)
-			}
-			err := run()
+			root := NewScope(t.Context(), rootOperation, "root", "demo")
+			child := NewScope(root.Context(), childOperation, "child", "example")
+			err := root.WrapErr(child.WrapErr(errors.Join(fmt.Errorf("apply resources: %w", cause), cleanupErr)))
 			require.ErrorIs(t, err, cause)
 			require.ErrorIs(t, err, cleanupErr)
 			var original *os.PathError

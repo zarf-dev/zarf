@@ -37,10 +37,7 @@ const (
 // Scope binds an operation and its attributes to diagnostic logs and errors.
 type Scope struct {
 	*slog.Logger
-	ctx       context.Context
-	operation Operation
-	started   time.Time
-	finished  bool
+	ctx context.Context
 }
 
 // NewScope binds operation context without emitting a lifecycle event.
@@ -55,15 +52,7 @@ func NewScope(ctx context.Context, operation Operation, attrs ...any) *Scope {
 	}
 	started := time.Now()
 	l := slog.New(&scopeHandler{Handler: handler, operation: operation, attrs: inherited, started: started})
-	return &Scope{Logger: l, ctx: WithContext(ctx, l), operation: operation, started: started}
-}
-
-// Start binds an operation and reports its start. Defer End(&err) in functions
-// with a named error result to report success or return contextual failure.
-func Start(ctx context.Context, operation Operation, attrs ...any) (context.Context, *Scope) {
-	s := NewScope(ctx, operation, attrs...)
-	s.InfoContext(ctx, s.operation.label(), Event(Started))
-	return s.Context(), s
+	return &Scope{Logger: l, ctx: WithContext(ctx, l)}
 }
 
 // With adds identity or phase attributes without creating another operation.
@@ -73,28 +62,6 @@ func With(ctx context.Context, attrs ...any) context.Context {
 
 // Context propagates this scope and its attributes to nested operations.
 func (s *Scope) Context() context.Context { return s.ctx }
-
-// InfoComplete reports successful completion, including elapsed milliseconds.
-func (s *Scope) InfoComplete(attrs ...any) {
-	s.finished = true
-	args := append([]any{Event(Completed), Duration(time.Since(s.started))}, attrs...)
-	s.InfoContext(s.ctx, s.operation.label(), args...)
-}
-
-// End reports successful completion or annotates the returned error without
-// logging it. The execution boundary owns the terminal error report.
-func (s *Scope) End(err *error) {
-	if p := recover(); p != nil {
-		panic(p)
-	}
-	if *err != nil {
-		*err = s.WrapErr(*err)
-		return
-	}
-	if !s.finished {
-		s.InfoComplete()
-	}
-}
 
 // WrapErr preserves this operation's context without reporting the error.
 func (s *Scope) WrapErr(err error) error { return WrapErr(s.ctx, err) }
