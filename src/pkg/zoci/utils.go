@@ -35,9 +35,9 @@ type ReferenceFromMetadataOptions struct {
 	Tag string
 }
 
-// PackageReferenceWithOptions builds an artifact reference from a registry or
+// PackageReference builds an artifact reference from a registry or
 // namespace and package metadata, with an optional tag override.
-func PackageReferenceWithOptions(destination ref.Namespace, pkg api.Package, opts ReferenceFromMetadataOptions) (ref.Reference, error) {
+func PackageReference(destination ref.Namespace, pkg api.Package, opts ReferenceFromMetadataOptions) (ref.Reference, error) {
 	// Explicit requirement for version in order to publish
 	if len(pkg.Metadata.Version) == 0 {
 		return ref.Reference{}, errors.New("version is required for publishing")
@@ -57,11 +57,13 @@ func PackageReferenceWithOptions(destination ref.Namespace, pkg api.Package, opt
 		}
 	}
 
-	raw := fmt.Sprintf("%s/%s:%s", destination.String(), pkg.Metadata.Name, tag)
-
-	reference, err := ref.Parse(raw)
+	repository := pkg.Metadata.Name
+	if destination.Path() != "" {
+		repository = destination.Path() + "/" + repository
+	}
+	reference, err := ref.NewReference(destination.Registry(), repository, tag, "")
 	if err != nil {
-		return ref.Reference{}, fmt.Errorf("failed to parse %s: %w", raw, err)
+		return ref.Reference{}, fmt.Errorf("failed to parse %s/%s:%s: %w", destination.Registry(), repository, tag, err)
 	}
 	return reference, nil
 }

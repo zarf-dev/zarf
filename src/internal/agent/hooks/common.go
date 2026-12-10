@@ -111,7 +111,7 @@ func getManifestConfigMediaType(ctx context.Context, zarfState *state.State, tra
 			Transport: transport,
 		},
 		Cache: auth.NewCache(),
-		CredentialFunc: credentials.StaticCredentialFunc(ref.Registry, credentials.Credential{
+		CredentialFunc: credentials.StaticCredentialFunc(ref.Registry(), credentials.Credential{
 			Username: zarfState.RegistryInfo.PullUsername,
 			Password: zarfState.RegistryInfo.PullPassword,
 		}),
@@ -125,7 +125,7 @@ func getManifestConfigMediaType(ctx context.Context, zarfState *state.State, tra
 		// retry wrapper: probing must stay fast, not retry with backoff on every
 		// connection failure.
 		probeTransport := unwrapRetryTransport(transport)
-		plainHTTP, err = ocischeme.New(ocischeme.Options{}).UsePlainHTTP(ctx, ref.Registry, ocischeme.ProbeOptions{Transport: probeTransport})
+		plainHTTP, err = ocischeme.New(ocischeme.Options{}).UsePlainHTTP(ctx, ref.Registry(), ocischeme.ProbeOptions{Transport: probeTransport})
 		if err != nil {
 			return "", err
 		}
@@ -156,7 +156,7 @@ func unwrapRetryTransport(rt http.RoundTripper) http.RoundTripper {
 }
 
 func fetchManifestBytes(ctx context.Context, ref ref.Reference, client *auth.Client, plainHTTP bool) ([]byte, error) {
-	repo, err := orasRemote.NewRepository(ref.Registry + "/" + ref.Repository)
+	repo, err := orasRemote.NewRepository(ref.Registry() + "/" + ref.Repository())
 	if err != nil {
 		return nil, err
 	}

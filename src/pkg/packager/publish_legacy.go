@@ -5,6 +5,7 @@ package packager
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -15,7 +16,15 @@ import (
 //
 // Deprecated: Use [CopyPackageToRegistry] with ref.Reference.
 func PublishFromOCI(ctx context.Context, src, dst registry.Reference, opts PublishFromOCIOptions) error {
-	return ocicompat.WithLegacyErrors(CopyPackageToRegistry(ctx, ocicompat.FromLegacy(src), ocicompat.FromLegacy(dst), opts))
+	source, err := ocicompat.FromLegacy(src)
+	if err != nil {
+		return ocicompat.WithLegacyErrors(fmt.Errorf("failed to validate source registry: %w", err))
+	}
+	destination, err := ocicompat.FromLegacy(dst)
+	if err != nil {
+		return ocicompat.WithLegacyErrors(fmt.Errorf("failed to validate destination registry: %w", err))
+	}
+	return ocicompat.WithLegacyErrors(CopyPackageToRegistry(ctx, source, destination, opts))
 }
 
 // PublishPackage publishes a package to a registry namespace.

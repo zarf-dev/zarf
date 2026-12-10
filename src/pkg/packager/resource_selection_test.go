@@ -14,7 +14,6 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
-	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/test/testutil"
@@ -83,10 +82,7 @@ components:
 	})
 	require.NoError(t, err)
 
-	registryRef := ref.Namespace{
-		Registry: testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Path:     "granular-resources",
-	}
+	registryRef := testutil.OCINamespace(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "granular-resources")
 	packageRef, err := PublishPackageToRegistry(ctx, sourceLayout, registryRef, PublishPackageOptions{
 		OCIConcurrency: 3,
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},

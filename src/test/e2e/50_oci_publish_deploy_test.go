@@ -26,16 +26,13 @@ type PublishDeploySuiteTestSuite struct {
 	PackagesDir string
 }
 
-var badDeployRef = ref.Reference{
-	Registry:   "localhost:5000",
-	Repository: "zarf-test",
-	Tag:        "bad-tag",
-}
+const badDeployRef = "localhost:5000/zarf-test:bad-tag"
 
 func (suite *PublishDeploySuiteTestSuite) SetupSuite() {
 	suite.Assertions = require.New(suite.T())
 	suite.PackagesDir = suite.T().TempDir()
-	suite.Reference.Registry = testutil.SetupInMemoryRegistry(testutil.TestContext(suite.T()), suite.T(), 31889)
+	address := testutil.SetupInMemoryRegistry(testutil.TestContext(suite.T()), suite.T(), 31889)
+	suite.Reference = testutil.OCIReference(suite.T(), address, "", "", "")
 }
 
 func (suite *PublishDeploySuiteTestSuite) TearDownSuite() {
@@ -116,9 +113,9 @@ func TestPublishPackageMTLS(t *testing.T) {
 	require.NoError(t, err)
 	remote, err := ociv2.NewOrasRemote(ctx, ref, ociv2.PlatformForArch("amd64"), ociv2.WithRegistryTLS(&sourceTLS))
 	require.NoError(t, err)
-	index, err := remote.Repo().Resolve(ctx, ref.Tag)
+	index, err := remote.Repo().Resolve(ctx, ref.Tag())
 	require.NoError(t, err)
-	ref.Digest = index.Digest.String()
+	ref = testutil.OCIReference(t, ref.Registry(), ref.Repository(), ref.Tag(), index.Digest.String())
 
 	stdout, stderr, err := e2e.Zarf(t, "package", "publish", "oci://"+ref.String(), destinationNamespace+"/",
 		"--architecture", "amd64", "--cache", cache, "--plain-http",
@@ -155,8 +152,7 @@ func (suite *PublishDeploySuiteTestSuite) Test_1_Deploy() {
 	suite.T().Log("E2E: Package Deploy oci://")
 
 	// Build the fully qualified reference.
-	suite.Reference.Repository = "helm-charts"
-	suite.Reference.Tag = "0.0.1"
+	suite.Reference = testutil.OCIReference(suite.T(), suite.Reference.Registry(), "helm-charts", "0.0.1", "")
 	ref := suite.Reference.String()
 
 	// Deploy the package via OCI.
@@ -168,7 +164,7 @@ func (suite *PublishDeploySuiteTestSuite) Test_1_Deploy() {
 	suite.NoError(err, stdOut, stdErr)
 
 	// Test deploy w/ bad ref.
-	_, stdErr, err = e2e.Zarf(suite.T(), "package", "deploy", "oci://"+badDeployRef.String(), "--plain-http", "--confirm")
+	_, stdErr, err = e2e.Zarf(suite.T(), "package", "deploy", "oci://"+badDeployRef, "--plain-http", "--confirm")
 	suite.Error(err, stdErr)
 }
 

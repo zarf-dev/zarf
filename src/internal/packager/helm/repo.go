@@ -53,7 +53,7 @@ func negotiateChartPlainHTTP(ctx context.Context, ociURL string, remoteOptions t
 	if err != nil {
 		return false, fmt.Errorf("unable to parse chart url %q: %w", ociURL, err)
 	}
-	plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, ref.Registry, ocischeme.ProbeOptions{InsecureSkipTLSVerify: remoteOptions.InsecureSkipTLSVerify})
+	plainHTTP, err := ocischeme.From(ctx).UsePlainHTTP(ctx, ref.Registry(), ocischeme.ProbeOptions{InsecureSkipTLSVerify: remoteOptions.InsecureSkipTLSVerify})
 	if err != nil {
 		return false, fmt.Errorf("unable to reach chart registry for %q: %w", ociURL, err)
 	}

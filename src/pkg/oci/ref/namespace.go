@@ -13,9 +13,19 @@ import (
 
 // Namespace is the registry and optional path under which an artifact is published.
 type Namespace struct {
-	Registry string
-	// Path is empty for the root namespace.
-	Path string
+	registry string
+	path     string
+}
+
+// NewNamespace constructs a namespace from a registry and optional path.
+// It lowercases the registry and removes a single trailing slash from the path.
+func NewNamespace(registry, path string) (Namespace, error) {
+	namespace := Namespace{registry: strings.ToLower(registry), path: path}
+	if err := namespace.Validate(); err != nil {
+		return Namespace{}, err
+	}
+	namespace.path = strings.TrimSuffix(namespace.path, "/")
+	return namespace, nil
 }
 
 // ParseNamespace parses a registry with an optional namespace path and scheme.
@@ -25,25 +35,30 @@ func ParseNamespace(value string) (Namespace, error) {
 		value = strings.TrimPrefix(value, prefix)
 	}
 	registry, path, _ := strings.Cut(value, "/")
-	namespace := Namespace{Registry: strings.ToLower(registry), Path: path}
-	if err := namespace.Validate(); err != nil {
-		return Namespace{}, err
-	}
-	namespace.Path = strings.TrimSuffix(namespace.Path, "/")
-	return namespace, nil
+	return NewNamespace(registry, path)
+}
+
+// Registry returns the registry name, including any port.
+func (n Namespace) Registry() string {
+	return n.registry
+}
+
+// Path returns the namespace path. It is empty for the root namespace.
+func (n Namespace) Path() string {
+	return n.path
 }
 
 // Validate checks the registry and optional path. It allows a single trailing
 // slash in the path and rejects a tag or digest.
 func (n Namespace) Validate() error {
-	ref := properties.Reference{Registry: n.Registry, Repository: strings.TrimSuffix(n.Path, "/")}
+	ref := properties.Reference{Registry: n.registry, Repository: strings.TrimSuffix(n.path, "/")}
 	if err := ref.ValidateRegistry(); err != nil {
 		return err
 	}
-	if strings.ContainsAny(n.Path, ":@") {
+	if strings.ContainsAny(n.path, ":@") {
 		return fmt.Errorf("%w: namespace must not include a tag or digest", errdef.ErrInvalidReference)
 	}
-	if n.Path == "" {
+	if n.path == "" {
 		return nil
 	}
 	return ref.ValidateRepository()
@@ -51,8 +66,8 @@ func (n Namespace) Validate() error {
 
 // String formats the namespace without a scheme or trailing slash.
 func (n Namespace) String() string {
-	if n.Path == "" {
-		return n.Registry
+	if n.path == "" {
+		return n.registry
 	}
-	return n.Registry + "/" + strings.TrimSuffix(n.Path, "/")
+	return n.registry + "/" + n.path
 }

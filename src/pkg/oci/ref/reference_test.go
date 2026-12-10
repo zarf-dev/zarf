@@ -20,12 +20,32 @@ func TestParseReferencePreservesTagAndDigest(t *testing.T) {
 	ref, err := ref.Parse("oci://" + address)
 
 	require.NoError(t, err)
-	require.Equal(t, "registry.example.com", ref.Registry)
-	require.Equal(t, "team/package", ref.Repository)
-	require.Equal(t, "release", ref.Tag)
-	require.Equal(t, pinned, ref.Digest)
+	require.Equal(t, "registry.example.com", ref.Registry())
+	require.Equal(t, "team/package", ref.Repository())
+	require.Equal(t, "release", ref.Tag())
+	require.Equal(t, pinned, ref.Digest())
 	require.Equal(t, pinned, ref.GetReference())
 	require.Equal(t, address, ref.String())
+}
+
+func TestNewReferenceRejectsInvalidComponents(t *testing.T) {
+	t.Parallel()
+
+	digest := digest.FromString("manifest").String()
+	for _, tc := range []struct {
+		name, registry, repository, tag, digest string
+	}{
+		{name: "registry with a path", registry: "registry.example.com/team", repository: "package"},
+		{name: "repository with a tag", registry: "registry.example.com", repository: "package:release"},
+		{name: "invalid tag with a valid digest", registry: "registry.example.com", repository: "package", tag: "invalid/tag", digest: digest},
+		{name: "invalid digest with a valid tag", registry: "registry.example.com", repository: "package", tag: "release", digest: "sha256:123"},
+		{name: "tag without a repository", registry: "registry.example.com", tag: "release"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ref.NewReference(tc.registry, tc.repository, tc.tag, tc.digest)
+			require.ErrorIs(t, err, errdef.ErrInvalidReference)
+		})
+	}
 }
 
 func TestParseRegistryHost(t *testing.T) {
@@ -42,7 +62,7 @@ func TestParseRegistryHost(t *testing.T) {
 		t.Run(tc.input, func(t *testing.T) {
 			ref, err := ref.Parse(tc.input)
 			require.NoError(t, err)
-			require.Equal(t, tc.registry, ref.Registry)
+			require.Equal(t, tc.registry, ref.Registry())
 			require.Equal(t, tc.host, ref.Host())
 		})
 	}
@@ -68,10 +88,12 @@ func TestParseRejectsInvalidReference(t *testing.T) {
 func TestRegistryOnlyReference(t *testing.T) {
 	t.Parallel()
 
-	registry := ref.Reference{Registry: "localhost:5000"}
+	registry, err := ref.NewReference("LOCALHOST:5000", "", "", "")
+	require.NoError(t, err)
 	namespace, err := ref.ParseNamespace("oci://LOCALHOST:5000/")
 	require.NoError(t, err)
-	require.Equal(t, ref.Namespace{Registry: registry.Registry}, namespace)
+	require.Equal(t, registry.Registry(), namespace.Registry())
+	require.Empty(t, namespace.Path())
 	require.ErrorIs(t, registry.Validate(), errdef.ErrInvalidReference)
 	require.Equal(t, "localhost:5000", registry.String())
 }
@@ -81,7 +103,8 @@ func TestParseNamespaceNestedPath(t *testing.T) {
 
 	namespace, err := ref.ParseNamespace("https://Example.com/team/project/")
 	require.NoError(t, err)
-	require.Equal(t, ref.Namespace{Registry: "example.com", Path: "team/project"}, namespace)
+	require.Equal(t, "example.com", namespace.Registry())
+	require.Equal(t, "team/project", namespace.Path())
 	require.Equal(t, "example.com/team/project", namespace.String())
 }
 
