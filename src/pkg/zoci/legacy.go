@@ -62,6 +62,8 @@ type Remote struct {
 // cache, credential, and transport options.
 //
 // Deprecated: Use [NewRemoteV2] with a [ref.Reference].
+//
+// TODO: remove after v1.5.0
 func NewRemote(ctx context.Context, url string, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
 	modifiers := []oci.Modifier{
 		oci.WithLogger(logger.From(ctx)),
@@ -110,6 +112,8 @@ func NewRemote(ctx context.Context, url string, platform ocispec.Platform, optio
 // GetOCICacheModifier takes in a Zarf cachePath and uses it to return an oci.WithCache modifier
 //
 // Deprecated: Use ociv2.WithCacheDir.
+//
+// TODO: remove after v1.5.0
 func GetOCICacheModifier(cachePath string) (oci.Modifier, error) {
 	ociCache, err := ociDirectory.NewStorage(filepath.Join(cachePath, ImageCacheDirectory))
 	if err != nil {
@@ -121,6 +125,8 @@ func GetOCICacheModifier(cachePath string) (oci.Modifier, error) {
 // PushPackage publishes the zarf package to the remote repository.
 //
 // Deprecated: Use [RemoteV2.PushPackage].
+//
+// TODO: remove after v1.5.0
 func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (_ ocispec.Descriptor, err error) {
 	l := logger.From(ctx)
 
@@ -173,6 +179,8 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 // CopyPackage copies a zarf package from one OCI registry to another using ORAS with retry.
 //
 // Deprecated: Use [CopyPackageV2].
+//
+// TODO: remove after v1.5.0
 func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOptions) (err error) {
 	if opts.OCIConcurrency <= 0 {
 		opts.OCIConcurrency = DefaultConcurrency
@@ -229,6 +237,8 @@ func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOpti
 // PullPackage pulls the selected layers into destinationDir.
 //
 // Deprecated: Use [RemoteV2.PullPackage].
+//
+// TODO: remove after v1.5.0
 func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	ref := r.Repo().Reference.String()
 	l := r.Log()
@@ -249,6 +259,8 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 // FetchZarfYAML reads the package definition from root.
 //
 // Deprecated: Use [FetchPackageDefinition].
+//
+// TODO: remove after v1.5.0
 func FetchZarfYAML(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher) (api.Package, error) {
 	pkg, err := FetchPackageDefinition(ctx, (*ociv2.Manifest)(root), fetcher)
 	return pkg, ocicompat.WithLegacyErrors(err)
@@ -257,6 +269,8 @@ func FetchZarfYAML(ctx context.Context, root *oci.Manifest, fetcher content.Fetc
 // FetchZarfYAML reads the package definition from the remote.
 //
 // Deprecated: Use [RemoteV2.FetchZarfYAML].
+//
+// TODO: remove after v1.5.0
 func (r *Remote) FetchZarfYAML(ctx context.Context) (api.Package, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
@@ -268,6 +282,8 @@ func (r *Remote) FetchZarfYAML(ctx context.Context) (api.Package, error) {
 // FetchImagesIndex reads the package's image index.
 //
 // Deprecated: Use [RemoteV2.FetchImagesIndex].
+//
+// TODO: remove after v1.5.0
 func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
@@ -279,6 +295,8 @@ func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 // AssembleLayers returns the descriptors for the requested resources.
 //
 // Deprecated: Use [AssemblePackageLayers].
+//
+// TODO: remove after v1.5.0
 func AssembleLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, selection LayerSelection) ([]ocispec.Descriptor, error) {
 	layers, err := AssemblePackageLayers(ctx, (*ociv2.Manifest)(root), fetcher, selection)
 	return layers, ocicompat.WithLegacyErrors(err)
@@ -287,6 +305,8 @@ func AssembleLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fet
 // LayersFromComponents returns descriptors and image references for the requested components.
 //
 // Deprecated: Use [PackageLayersFromComponents].
+//
+// TODO: remove after v1.5.0
 func LayersFromComponents(root *oci.Manifest, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
 	layers, images, err := PackageLayersFromComponents((*ociv2.Manifest)(root), pkg, requestedComponents)
 	return layers, images, ocicompat.WithLegacyErrors(err)
@@ -295,6 +315,8 @@ func LayersFromComponents(root *oci.Manifest, pkg api.Package, requestedComponen
 // LayersFromImages returns the descriptors for the selected images.
 //
 // Deprecated: Use [PackageLayersFromImages].
+//
+// TODO: remove after v1.5.0
 func LayersFromImages(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, imageList map[string]bool) ([]ocispec.Descriptor, error) {
 	layers, err := PackageLayersFromImages(ctx, (*ociv2.Manifest)(root), fetcher, imageList)
 	return layers, ocicompat.WithLegacyErrors(err)
@@ -303,6 +325,8 @@ func LayersFromImages(ctx context.Context, root *oci.Manifest, fetcher content.F
 // AssembleLayers lists the layers for the requested package resources.
 //
 // Deprecated: Use [RemoteV2.AssembleLayers].
+//
+// TODO: remove after v1.5.0
 func (r *Remote) AssembleLayers(ctx context.Context, selection LayerSelection) ([]ocispec.Descriptor, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
@@ -314,6 +338,8 @@ func (r *Remote) AssembleLayers(ctx context.Context, selection LayerSelection) (
 // LayersFromComponents lists the layers and image references of selected components.
 //
 // Deprecated: Use [RemoteV2.LayersFromComponents].
+//
+// TODO: remove after v1.5.0
 func (r *Remote) LayersFromComponents(ctx context.Context, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
@@ -325,6 +351,8 @@ func (r *Remote) LayersFromComponents(ctx context.Context, pkg api.Package, requ
 // LayersFromImages lists the layers for selected images.
 //
 // Deprecated: Use [RemoteV2.LayersFromImages].
+//
+// TODO: remove after v1.5.0
 func (r *Remote) LayersFromImages(ctx context.Context, imageList map[string]bool) ([]ocispec.Descriptor, error) {
 	root, err := r.FetchRoot(ctx)
 	if err != nil {
@@ -336,6 +364,8 @@ func (r *Remote) LayersFromImages(ctx context.Context, imageList map[string]bool
 // ReferenceFromMetadata builds a package reference from its metadata.
 //
 // Deprecated: Use [PackageReference].
+//
+// TODO: remove after v1.5.0
 func ReferenceFromMetadata(registryLocation string, pkg api.Package) (registry.Reference, error) {
 	return ReferenceFromMetadataWithOptions(registryLocation, pkg, ReferenceFromMetadataOptions{})
 }
@@ -343,6 +373,8 @@ func ReferenceFromMetadata(registryLocation string, pkg api.Package) (registry.R
 // ReferenceFromMetadataWithOptions builds a package reference with optional overrides.
 //
 // Deprecated: Use [PackageReference].
+//
+// TODO: remove after v1.5.0
 func ReferenceFromMetadataWithOptions(registryLocation string, pkg api.Package, opts ReferenceFromMetadataOptions) (registry.Reference, error) {
 	destination, err := ref.ParseNamespace(registryLocation)
 	if err != nil {
