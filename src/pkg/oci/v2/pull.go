@@ -13,6 +13,7 @@ import (
 	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/oras-project/oras-go/v3/errdef"
+	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
 	"golang.org/x/sync/errgroup"
 )
 
@@ -55,7 +56,7 @@ func (o *Remote) CopyLayers(ctx context.Context, root ocispec.Descriptor, layers
 	}
 
 	source := o.src()
-	err = WithCopyProgress(ctx, target, SumDescsSize(blobs), report, func(dst oras.Target) error {
+	err = WithCopyProgress(ctx, target, spec.SumDescsSize(blobs), report, func(dst oras.Target) error {
 		group, copyCtx := errgroup.WithContext(ctx)
 		group.SetLimit(opts.Concurrency)
 		for _, layer := range blobs {
@@ -100,7 +101,7 @@ func keyForLayer(desc ocispec.Descriptor) layerKey {
 	return layerKey{desc.Digest, desc.Size, desc.MediaType, desc.Annotations[ocispec.AnnotationTitle]}
 }
 
-func selectLayerBlobs(root ocispec.Descriptor, manifest *Manifest, layers []ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+func selectLayerBlobs(root ocispec.Descriptor, manifest *ocispec.Manifest, layers []ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	available := make(map[layerKey]int, len(manifest.Layers))
 	for i, layer := range manifest.Layers {
 		available[keyForLayer(layer)] = i
@@ -110,7 +111,7 @@ func selectLayerBlobs(root ocispec.Descriptor, manifest *Manifest, layers []ocis
 	byDigest := make(map[digest.Digest]int, len(layers))
 	for _, layer := range layers {
 		key := keyForLayer(layer)
-		if err := validateDescriptor(layer); err != nil {
+		if err := spec.ValidateDescriptor(layer); err != nil {
 			return nil, fmt.Errorf("invalid layer %q for manifest %s: %w", key.title, root.Digest, err)
 		}
 		manifestIndex, found := available[key]
@@ -120,7 +121,7 @@ func selectLayerBlobs(root ocispec.Descriptor, manifest *Manifest, layers []ocis
 		blobIndex, found := byDigest[key.digest]
 		if !found {
 			byDigest[key.digest] = len(blobs)
-			blobs = append(blobs, cloneDescriptor(manifest.Layers[manifestIndex]))
+			blobs = append(blobs, spec.CloneDescriptor(manifest.Layers[manifestIndex]))
 			continue
 		}
 		prior := blobs[blobIndex]
@@ -128,7 +129,7 @@ func selectLayerBlobs(root ocispec.Descriptor, manifest *Manifest, layers []ocis
 			return nil, fmt.Errorf("layers with digest %s have different sizes: %d and %d", key.digest, prior.Size, key.size)
 		}
 		if prior.Annotations[ocispec.AnnotationTitle] == "" && key.title != "" {
-			blobs[blobIndex] = cloneDescriptor(manifest.Layers[manifestIndex])
+			blobs[blobIndex] = spec.CloneDescriptor(manifest.Layers[manifestIndex])
 		}
 	}
 	return blobs, nil

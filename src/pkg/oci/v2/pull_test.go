@@ -21,6 +21,7 @@ import (
 	"github.com/oras-project/oras-go/v3/errdef"
 	orasremote "github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
@@ -109,7 +110,7 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 
 		fresh, err := remote.FetchRoot(ctx)
 		require.NoError(t, err)
-		require.Equal(t, requested, fresh.Locate("requested.tar"))
+		require.Equal(t, requested, spec.LocateLayer(fresh, "requested.tar"))
 		_, err = remote.CopyLayers(ctx, root, []ocispec.Descriptor{requested}, memory.New(), oras.DefaultCopyGraphOptions, nil)
 		require.NoError(t, err)
 	})

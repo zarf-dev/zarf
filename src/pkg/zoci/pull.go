@@ -27,6 +27,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
 	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
@@ -76,7 +77,7 @@ func pullPackage(ctx context.Context, completionLogger *slog.Logger, ref, destin
 		return nil, err
 	}
 
-	layerSize := oci.SumDescsSize(layersToPull)
+	layerSize := spec.SumDescsSize(layersToPull)
 	logger.From(ctx).Info("pulling package", "name", ref, "size", utils.ByteFormat(float64(layerSize), 2))
 
 	dst, err := file.New(destinationDir)
@@ -242,11 +243,11 @@ func linkLayerFile(dir *os.Root, source, destination string) (err error) {
 
 // AssemblePackageLayers returns the OCI layer descriptors for the requested package resources.
 // Metadata layers are always included.
-func AssemblePackageLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, selection LayerSelection) ([]ocispec.Descriptor, error) {
+func AssemblePackageLayers(ctx context.Context, root *ocispec.Manifest, fetcher content.Fetcher, selection LayerSelection) ([]ocispec.Descriptor, error) {
 	layers := make([]ocispec.Descriptor, 0)
 	for _, path := range PackageAlwaysPull {
-		desc := root.Locate(path)
-		if !oci.IsEmptyDescriptor(desc) {
+		desc := spec.LocateLayer(root, path)
+		if !spec.IsEmptyDescriptor(desc) {
 			layers = append(layers, desc)
 		}
 	}
@@ -287,7 +288,7 @@ func AssemblePackageLayers(ctx context.Context, root *oci.Manifest, fetcher cont
 				return nil, err
 			}
 			layers = append(layers, sbomLayers...)
-		} else if desc := root.Locate(layout.SBOMTar); !oci.IsEmptyDescriptor(desc) {
+		} else if desc := spec.LocateLayer(root, layout.SBOMTar); !spec.IsEmptyDescriptor(desc) {
 			layers = append(layers, desc)
 		}
 	}
@@ -300,7 +301,7 @@ func AssemblePackageLayers(ctx context.Context, root *oci.Manifest, fetcher cont
 			}
 			layers = append(layers, attachmentLayers...)
 		} else if len(pkg.Attachments) > 0 {
-			if desc := root.Locate(layout.DocumentationTar); !oci.IsEmptyDescriptor(desc) {
+			if desc := spec.LocateLayer(root, layout.DocumentationTar); !spec.IsEmptyDescriptor(desc) {
 				layers = append(layers, desc)
 			}
 		}
@@ -309,7 +310,7 @@ func AssemblePackageLayers(ctx context.Context, root *oci.Manifest, fetcher cont
 }
 
 // attachmentResourceLayers validates every declared attachment resource before selecting the requested descriptors.
-func attachmentResourceLayers(root *oci.Manifest, attachments map[string]string, keys []string) ([]ocispec.Descriptor, error) {
+func attachmentResourceLayers(root *ocispec.Manifest, attachments map[string]string, keys []string) ([]ocispec.Descriptor, error) {
 	allFileNames, err := layout.GetAttachmentFileNames(attachments, nil)
 	if err != nil {
 		return nil, err
@@ -362,9 +363,9 @@ func attachmentResourceLayers(root *oci.Manifest, attachments map[string]string,
 }
 
 // checksumVerifiedSBOMLayers validates every checksum-listed SBOM resource before selecting requested resources.
-func checksumVerifiedSBOMLayers(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, pkg api.Package, keys []string) ([]ocispec.Descriptor, error) {
-	checksumDesc := root.Locate(layout.Checksums)
-	if oci.IsEmptyDescriptor(checksumDesc) {
+func checksumVerifiedSBOMLayers(ctx context.Context, root *ocispec.Manifest, fetcher content.Fetcher, pkg api.Package, keys []string) ([]ocispec.Descriptor, error) {
+	checksumDesc := spec.LocateLayer(root, layout.Checksums)
+	if spec.IsEmptyDescriptor(checksumDesc) {
 		return nil, fmt.Errorf("checksums descriptor not found in OCI manifest")
 	}
 	checksums, err := content.FetchAll(ctx, fetcher, checksumDesc)
@@ -455,7 +456,7 @@ func checksumVerifiedSBOMLayers(ctx context.Context, root *oci.Manifest, fetcher
 
 // PackageLayersFromComponents returns the layers for the requested components and
 // the set of images those components reference, selecting from root.
-func PackageLayersFromComponents(root *oci.Manifest, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
+func PackageLayersFromComponents(root *ocispec.Manifest, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
 	layers := make([]ocispec.Descriptor, 0)
 
 	images := map[string]bool{}
@@ -471,8 +472,8 @@ func PackageLayersFromComponents(root *oci.Manifest, pkg api.Package, requestedC
 		for _, image := range component.GetImages() {
 			images[image] = true
 		}
-		desc := root.Locate(filepath.Join(layout.ComponentsDir, fmt.Sprintf(tarballFormat, component.Name)))
-		if !oci.IsEmptyDescriptor(desc) {
+		desc := spec.LocateLayer(root, filepath.Join(layout.ComponentsDir, fmt.Sprintf(tarballFormat, component.Name)))
+		if !spec.IsEmptyDescriptor(desc) {
 			layers = append(layers, desc)
 		}
 	}
@@ -481,7 +482,7 @@ func PackageLayersFromComponents(root *oci.Manifest, pkg api.Package, requestedC
 
 // PackageLayersFromImages returns the image blob layers referenced by imageList, selecting
 // from root. fetcher reads image manifests/indexes to walk multi-arch children.
-func PackageLayersFromImages(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, imageList map[string]bool) ([]ocispec.Descriptor, error) {
+func PackageLayersFromImages(ctx context.Context, root *ocispec.Manifest, fetcher content.Fetcher, imageList map[string]bool) ([]ocispec.Descriptor, error) {
 	index, err := oci.FetchJSONFile[*ocispec.Index](ctx, fetcher, root, layout.IndexPath)
 	if err != nil {
 		return nil, err
@@ -489,7 +490,7 @@ func PackageLayersFromImages(ctx context.Context, root *oci.Manifest, fetcher co
 
 	layers := make([]ocispec.Descriptor, 0)
 
-	layers = append(layers, root.Locate(layout.IndexPath), root.Locate(layout.OCILayoutPath))
+	layers = append(layers, spec.LocateLayer(root, layout.IndexPath), spec.LocateLayer(root, layout.OCILayoutPath))
 
 	for image := range imageList {
 		// use docker's transform lib to parse the image ref
@@ -507,7 +508,7 @@ func PackageLayersFromImages(ctx context.Context, root *oci.Manifest, fetcher co
 		}
 		entry := index.Manifests[entryIndex]
 
-		layers = append(layers, root.Locate(filepath.Join(layout.ImagesBlobsDir, entry.Digest.Encoded())))
+		layers = append(layers, spec.LocateLayer(root, filepath.Join(layout.ImagesBlobsDir, entry.Digest.Encoded())))
 
 		switch {
 		case images.IsIndex(entry.MediaType):
@@ -527,32 +528,32 @@ func PackageLayersFromImages(ctx context.Context, root *oci.Manifest, fetcher co
 		}
 	}
 	// Remove duplicate descriptors in case of shared base layers
-	return oci.RemoveDuplicateDescriptors(layers), nil
+	return spec.RemoveDuplicateDescriptors(layers), nil
 }
 
-func layersFromManifestChildren(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, manifestDesc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+func layersFromManifestChildren(ctx context.Context, root *ocispec.Manifest, fetcher content.Fetcher, manifestDesc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	manifest, err := oci.FetchJSONFile[*ocispec.Manifest](ctx, fetcher, root, filepath.Join(layout.ImagesBlobsDir, manifestDesc.Digest.Encoded()))
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch manifest %s: %w", manifestDesc.Digest, err)
 	}
 	layers := make([]ocispec.Descriptor, 0, len(manifest.Layers)+1)
 	if manifest.Config.Digest != "" {
-		layers = append(layers, root.Locate(filepath.Join(layout.ImagesBlobsDir, manifest.Config.Digest.Encoded())))
+		layers = append(layers, spec.LocateLayer(root, filepath.Join(layout.ImagesBlobsDir, manifest.Config.Digest.Encoded())))
 	}
 	for _, layer := range manifest.Layers {
-		layers = append(layers, root.Locate(filepath.Join(layout.ImagesBlobsDir, layer.Digest.Encoded())))
+		layers = append(layers, spec.LocateLayer(root, filepath.Join(layout.ImagesBlobsDir, layer.Digest.Encoded())))
 	}
 	return layers, nil
 }
 
-func layersFromIndexChildren(ctx context.Context, root *oci.Manifest, fetcher content.Fetcher, indexDesc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+func layersFromIndexChildren(ctx context.Context, root *ocispec.Manifest, fetcher content.Fetcher, indexDesc ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	idx, err := oci.FetchJSONFile[*ocispec.Index](ctx, fetcher, root, filepath.Join(layout.ImagesBlobsDir, indexDesc.Digest.Encoded()))
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch child index %s: %w", indexDesc.Digest, err)
 	}
 	layers := make([]ocispec.Descriptor, 0, len(idx.Manifests))
 	for _, child := range idx.Manifests {
-		layers = append(layers, root.Locate(filepath.Join(layout.ImagesBlobsDir, child.Digest.Encoded())))
+		layers = append(layers, spec.LocateLayer(root, filepath.Join(layout.ImagesBlobsDir, child.Digest.Encoded())))
 		switch {
 		case images.IsIndex(child.MediaType):
 			nestedLayers, err := layersFromIndexChildren(ctx, root, fetcher, child)
