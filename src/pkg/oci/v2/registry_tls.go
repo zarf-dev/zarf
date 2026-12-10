@@ -14,7 +14,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 )
 
-func (o *OrasRemote) configureRegistryTLS(material pki.GeneratedPKI) error {
+func (o *Remote) configureRegistryTLS(material pki.GeneratedPKI) error {
 	base, ok := o.progTransport.Base.(*http.Transport)
 	if !ok {
 		return fmt.Errorf("registry TLS settings require an HTTP transport")

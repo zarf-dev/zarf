@@ -19,8 +19,8 @@ import (
 // StageIndex merges manifest into the index currently referenced by tag,
 // replacing any manifest for the remote's target architecture. It writes the
 // new index by digest and returns a descriptor with inline index content.
-// Pass that descriptor to [OrasRemote.Tag] to publish the index under a tag.
-func (o *OrasRemote) StageIndex(ctx context.Context, tag string, manifest ocispec.Descriptor) (ocispec.Descriptor, error) {
+// Pass that descriptor to [Remote.Tag] to publish the index under a tag.
+func (o *Remote) StageIndex(ctx context.Context, tag string, manifest ocispec.Descriptor) (ocispec.Descriptor, error) {
 	index, err := o.fetchIndex(ctx, tag)
 	if err != nil {
 		if !errors.Is(err, errdef.ErrNotFound) {
@@ -61,7 +61,7 @@ func (o *OrasRemote) StageIndex(ctx context.Context, tag string, manifest ocispe
 	return indexDescriptor, nil
 }
 
-func (o *OrasRemote) fetchIndex(ctx context.Context, tag string) (index ocispec.Index, err error) {
+func (o *Remote) fetchIndex(ctx context.Context, tag string) (index ocispec.Index, err error) {
 	descriptor, reader, err := o.repo.FetchReference(ctx, tag)
 	if err != nil {
 		return ocispec.Index{}, err

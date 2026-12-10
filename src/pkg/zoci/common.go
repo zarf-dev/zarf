@@ -70,6 +70,8 @@ const (
 	DefaultRetries = 1
 	// ImageCacheDirectory is the directory within the Zarf cache containing OCI blobs.
 	ImageCacheDirectory = "images"
+	// MultiOS is the OCI platform OS value used for Zarf packages.
+	MultiOS = "multi"
 )
 
 const (
@@ -105,7 +107,7 @@ type RemoteClientOptionsV2 struct {
 
 // RemoteV2 provides Zarf package operations on an ORAS v3 remote.
 type RemoteV2 struct {
-	*ociv2.OrasRemote
+	*ociv2.Remote
 }
 
 // NewRemoteV2 returns an ORAS remote repository configured with Zarf's
@@ -166,12 +168,17 @@ func transportForProbe(transport *http.Transport, insecureSkipTLSVerify bool) *h
 	return probeTransport
 }
 
+// PlatformForArch returns the OCI platform for a Zarf package architecture.
+func PlatformForArch(arch string) ocispec.Platform {
+	return ocispec.Platform{
+		OS:           MultiOS,
+		Architecture: arch,
+	}
+}
+
 // PlatformForSkeleton sets the target architecture for the remote to skeleton
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 func PlatformForSkeleton() ocispec.Platform {
-	return ocispec.Platform{
-		OS:           ociv2.MultiOS,
-		Architecture: v1alpha1.SkeletonArch,
-	}
+	return PlatformForArch(v1alpha1.SkeletonArch)
 }

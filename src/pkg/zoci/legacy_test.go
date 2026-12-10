@@ -11,7 +11,6 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
@@ -39,7 +38,7 @@ func TestLegacySDKPublishesAndPullsPackage(t *testing.T) {
 	require.Equal(t, pkg.Definition().Metadata.Name, ref.Repository)
 	require.Equal(t, pkg.Definition().Metadata.Version, ref.Reference)
 
-	platform := ociv2.PlatformForArch("amd64")
+	platform := zoci.PlatformForArch("amd64")
 	source, err := zoci.NewRemote(ctx, ref.String(), platform, zoci.RemoteClientOptions{RemoteOptions: remoteOpts})
 	require.NoError(t, err)
 	snapshot, err := source.FetchRoot(ctx)

@@ -21,7 +21,7 @@ type rootSnapshot struct {
 }
 
 // ResolveRoot returns the root descriptor for the remote repository
-func (o *OrasRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error) {
+func (o *Remote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error) {
 	reference := o.ref.GetReference()
 	desc, err := o.repo.Resolve(ctx, reference)
 	if err == nil {
@@ -39,7 +39,7 @@ func (o *OrasRemote) ResolveRoot(ctx context.Context) (ocispec.Descriptor, error
 }
 
 // FetchRoot returns a copy of the remote's root manifest.
-func (o *OrasRemote) FetchRoot(ctx context.Context) (*Manifest, error) {
+func (o *Remote) FetchRoot(ctx context.Context) (*Manifest, error) {
 	root, err := o.fetchRoot(ctx)
 	if err != nil {
 		return nil, err
@@ -48,9 +48,9 @@ func (o *OrasRemote) FetchRoot(ctx context.Context) (*Manifest, error) {
 }
 
 // FetchRootSnapshot returns the resolved root descriptor and its manifest.
-// Both are caller-owned copies. Pass the descriptor to [OrasRemote.CopyLayers]
+// Both are caller-owned copies. Pass the descriptor to [Remote.CopyLayers]
 // to copy layers from this revision even if the tag has moved.
-func (o *OrasRemote) FetchRootSnapshot(ctx context.Context) (ocispec.Descriptor, *Manifest, error) {
+func (o *Remote) FetchRootSnapshot(ctx context.Context) (ocispec.Descriptor, *Manifest, error) {
 	root, err := o.fetchRoot(ctx)
 	if err != nil {
 		return ocispec.Descriptor{}, nil, err
@@ -58,7 +58,7 @@ func (o *OrasRemote) FetchRootSnapshot(ctx context.Context) (ocispec.Descriptor,
 	return cloneDescriptor(root.descriptor), root.manifest.clone(), nil
 }
 
-func (o *OrasRemote) fetchRoot(ctx context.Context) (*rootSnapshot, error) {
+func (o *Remote) fetchRoot(ctx context.Context) (*rootSnapshot, error) {
 	o.rootMu.Lock()
 	defer o.rootMu.Unlock()
 
@@ -79,7 +79,7 @@ func (o *OrasRemote) fetchRoot(ctx context.Context) (*rootSnapshot, error) {
 }
 
 // FetchManifest fetches and validates the manifest identified by desc.
-func (o *OrasRemote) FetchManifest(ctx context.Context, desc ocispec.Descriptor) (*Manifest, error) {
+func (o *Remote) FetchManifest(ctx context.Context, desc ocispec.Descriptor) (*Manifest, error) {
 	if err := validateDescriptor(desc); err != nil {
 		return nil, fmt.Errorf("invalid manifest descriptor: %w", err)
 	}
@@ -95,7 +95,7 @@ func (o *OrasRemote) FetchManifest(ctx context.Context, desc ocispec.Descriptor)
 
 // src returns the read target for layer fetches, wrapping the repository with the
 // layer cache when one is configured.
-func (o *OrasRemote) src() oras.ReadOnlyTarget {
+func (o *Remote) src() oras.ReadOnlyTarget {
 	var source oras.ReadOnlyTarget = o.repo
 	if o.retryPolicy != nil {
 		source = &retrySource{Repository: o.repo, policy: o.retryPolicy}
@@ -109,12 +109,12 @@ func (o *OrasRemote) src() oras.ReadOnlyTarget {
 // Fetch fetches the content for the given descriptor, honoring the layer cache
 // when configured. This satisfies oras content.Fetcher, so an OrasRemote can be
 // passed directly to oras helpers such as content.FetchAll and FetchJSONFile.
-func (o *OrasRemote) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
+func (o *Remote) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.ReadCloser, error) {
 	return o.src().Fetch(ctx, desc)
 }
 
 // FetchLayer fetches (and digest-verifies) the layer with the given descriptor.
-func (o *OrasRemote) FetchLayer(ctx context.Context, desc ocispec.Descriptor) (bytes []byte, err error) {
+func (o *Remote) FetchLayer(ctx context.Context, desc ocispec.Descriptor) (bytes []byte, err error) {
 	return content.FetchAll(ctx, o, desc)
 }
 

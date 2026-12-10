@@ -21,7 +21,7 @@ import (
 // layers so callers can restore other filenames from the materialized files.
 // Copy options apply to each blob. Non-positive concurrency uses [DefaultConcurrency],
 // and a nil report disables progress. Use [oras.Copy] to copy and tag an artifact graph.
-func (o *OrasRemote) CopyLayers(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor, target oras.Target, opts oras.CopyGraphOptions, report Report) ([]ocispec.Descriptor, error) {
+func (o *Remote) CopyLayers(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor, target oras.Target, opts oras.CopyGraphOptions, report Report) ([]ocispec.Descriptor, error) {
 	blobs, err := o.selectLayerBlobs(ctx, root, layers)
 	if err != nil {
 		return nil, err
@@ -74,7 +74,7 @@ func (o *OrasRemote) CopyLayers(ctx context.Context, root ocispec.Descriptor, la
 	return blobs, nil
 }
 
-func (o *OrasRemote) selectLayerBlobs(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor) ([]ocispec.Descriptor, error) {
+func (o *Remote) selectLayerBlobs(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	o.rootMu.Lock()
 	snapshot := o.root
 	o.rootMu.Unlock()

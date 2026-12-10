@@ -210,7 +210,7 @@ func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
 	ref := testutil.OCIReference(t, address, "packages", "untagged", manifest.Digest.String())
 
 	cacheDir := t.TempDir()
-	remote, err := NewOrasRemote(ctx, ref, PlatformForArch("amd64"), WithCacheDir(cacheDir), WithPlainHTTP(true))
+	remote, err := NewOrasRemote(ctx, ref, ocispec.Platform{}, WithCacheDir(cacheDir), WithPlainHTTP(true))
 	require.NoError(t, err)
 	root, err := remote.ResolveRoot(ctx)
 	require.NoError(t, err)
@@ -220,7 +220,7 @@ func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
 	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
 		return nil, errors.New("registry unavailable")
 	}}
-	offline, err := NewOrasRemote(ctx, ref, PlatformForArch("amd64"),
+	offline, err := NewOrasRemote(ctx, ref, ocispec.Platform{},
 		WithCacheDir(cacheDir), WithPlainHTTP(true), WithTransport(transport))
 	require.NoError(t, err)
 

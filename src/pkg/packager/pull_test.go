@@ -69,7 +69,7 @@ func TestLoadPackagePinsManifestWhenTagMoves(t *testing.T) {
 	ref := testutil.OCIReference(t, address, "package", "stable", "")
 	repo := testutil.NewRepo(t, address+"/"+ref.Repository())
 	remoteOptions := defaultTestRemoteOptions()
-	platform := ociv2.PlatformForArch("amd64")
+	platform := zoci.PlatformForArch("amd64")
 	publish := func(tag, archive string) (ocispec.Descriptor, ocispec.Descriptor, string) {
 		t.Helper()
 		pkg, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", archive), layout.PackageLayoutOptions{})
@@ -283,7 +283,7 @@ func TestSupportsFiltering(t *testing.T) {
 		},
 		{
 			name:     "skeleton platform",
-			platform: &ocispec.Platform{OS: ociv2.MultiOS, Architecture: v1alpha1.SkeletonArch},
+			platform: &ocispec.Platform{OS: zoci.MultiOS, Architecture: v1alpha1.SkeletonArch},
 			expected: false,
 		},
 		{

@@ -23,7 +23,6 @@ import (
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -333,7 +332,7 @@ func TestPublishPackageDeterministic(t *testing.T) {
 			require.NoError(t, err)
 
 			// Attempt to get the digest
-			platform := ociv2.PlatformForArch(layoutExpected.Definition().Build.Architecture)
+			platform := zoci.PlatformForArch(layoutExpected.Definition().Build.Architecture)
 			remote, err := zoci.NewRemoteV2(ctx, packageRef, platform, zoci.RemoteClientOptionsV2{
 				RemoteOptions: tc.opts.RemoteOptions,
 			})
@@ -586,7 +585,7 @@ func TestCopyPackageV2DestinationPrecedence(t *testing.T) {
 	require.NoError(t, err)
 	// The source tag is intentionally absent from the registry to exercise the digest pin.
 	sourceRef = testutil.OCIReference(t, sourceRef.Registry(), sourceRef.Repository(), "source-tag", index.Digest.String())
-	platform := ociv2.PlatformForArch(pkg.Definition().Build.Architecture)
+	platform := zoci.PlatformForArch(pkg.Definition().Build.Architecture)
 	options := zoci.RemoteClientOptionsV2{RemoteOptions: remoteOptions}
 	source, err := zoci.NewRemoteV2(ctx, sourceRef, platform, options)
 	require.NoError(t, err)
@@ -632,7 +631,7 @@ func TestCopyPackageToRegistryByDigest(t *testing.T) {
 	repo := testutil.NewRepo(t, source.Registry()+"/"+source.Repository())
 	index, err := repo.Resolve(ctx, source.Tag())
 	require.NoError(t, err)
-	platform := ociv2.PlatformForArch("amd64")
+	platform := zoci.PlatformForArch("amd64")
 	manifest, err := oras.Resolve(ctx, repo, source.Tag(), oras.ResolveOptions{TargetPlatform: &platform})
 	require.NoError(t, err)
 	opts := PublishFromOCIOptions{Architecture: platform.Architecture, RemoteOptions: remoteOptions, Retries: 1}

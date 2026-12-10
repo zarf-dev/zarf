@@ -13,7 +13,7 @@ import (
 // Tag publishes an existing manifest or index under tag in the remote's
 // repository. It uses inline content when present and fetches by digest
 // otherwise.
-func (o *OrasRemote) Tag(ctx context.Context, desc ocispec.Descriptor, tag string) error {
+func (o *Remote) Tag(ctx context.Context, desc ocispec.Descriptor, tag string) error {
 	ref, err := o.repo.ParseReference(tag)
 	if err != nil {
 		return err

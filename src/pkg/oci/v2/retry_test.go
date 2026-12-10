@@ -166,7 +166,7 @@ func TestRetryIndependentReaders(t *testing.T) {
 	})
 	remote, err := NewOrasRemote(t.Context(), testutil.OCIReference(t, "registry.example.com", "source", "", ""), ocispec.Platform{},
 		WithCredentialFunc(credentials.StaticCredentialFunc("", credentials.EmptyCredential)), WithRetryPolicy(testRetryPolicy(1)),
-		func(_ context.Context, o *OrasRemote) error {
+		func(_ context.Context, o *Remote) error {
 			o.progTransport.Base = transport
 			return nil
 		})
@@ -201,7 +201,7 @@ func TestRetryNativeHTTPPolicy(t *testing.T) {
 		policy.Backoff, policy.MaxWait = retry.DefaultBackoff, time.Minute
 		remote, err := NewOrasRemote(t.Context(), testutil.OCIReference(t, "registry.example.com", "source", "", ""), ocispec.Platform{},
 			WithCredentialFunc(credentials.StaticCredentialFunc("", credentials.EmptyCredential)), WithRetryPolicy(policy),
-			func(_ context.Context, o *OrasRemote) error {
+			func(_ context.Context, o *Remote) error {
 				o.progTransport.Base = transport
 				return nil
 			})

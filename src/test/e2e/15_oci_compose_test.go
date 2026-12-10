@@ -21,7 +21,6 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
@@ -206,12 +205,12 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 	ctx := testutil.TestContext(t)
 	ctx = logger.WithContext(ctx, test.GetLogger(t))
 
-	src, err := zoci.NewRemoteV2(ctx, ref, ociv2.PlatformForArch(e2e.Arch), zoci.RemoteClientOptionsV2{
+	src, err := zoci.NewRemoteV2(ctx, ref, zoci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptionsV2{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)
 
-	dst, err := zoci.NewRemoteV2(ctx, dstRef, ociv2.PlatformForArch(e2e.Arch), zoci.RemoteClientOptionsV2{
+	dst, err := zoci.NewRemoteV2(ctx, dstRef, zoci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptionsV2{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)

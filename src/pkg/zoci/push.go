@@ -30,7 +30,7 @@ func (r *RemoteV2) PushPackage(ctx context.Context, pkgLayout *layout.PackageLay
 		return ocispec.Descriptor{}, fmt.Errorf("package layout is not pushable; manifest cache must be computed before publishing")
 	}
 
-	copyOpts := r.OrasRemote.GetDefaultCopyOpts()
+	copyOpts := r.Remote.GetDefaultCopyOpts()
 	copyOpts.Concurrency = opts.OCIConcurrency
 	// log the manifest descriptor size to monitor for any reported errors >4mb
 	manifestDesc, err := pkgLayout.Resolve(ctx, pkgLayout.Digest())

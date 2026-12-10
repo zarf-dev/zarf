@@ -35,7 +35,7 @@ func TestPushPackage(t *testing.T) {
 	require.NoError(t, err)
 
 	pkgDefinition := pkgLayout.Definition()
-	platform := ociv2.PlatformForArch(pkgDefinition.Build.Architecture)
+	platform := zoci.PlatformForArch(pkgDefinition.Build.Architecture)
 	remote, err := zoci.NewRemoteV2(ctx, testutil.OCIReference(t, pkg.registryAddr, pkgDefinition.Metadata.Name, pkgDefinition.Metadata.Version, ""), platform, zoci.RemoteClientOptionsV2{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
@@ -102,7 +102,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
 		expected[arch] = pkgLayout.Digest()
 
-		remote, err := zoci.NewRemoteV2(ctx, destination, ociv2.PlatformForArch(arch), zoci.RemoteClientOptionsV2{
+		remote, err := zoci.NewRemoteV2(ctx, destination, zoci.PlatformForArch(arch), zoci.RemoteClientOptionsV2{
 			RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 		})
 		require.NoError(t, err)
