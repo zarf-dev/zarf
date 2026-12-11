@@ -75,6 +75,10 @@ func pullPackage(ctx context.Context, completionLogger *slog.Logger, ref, destin
 	if err != nil {
 		return nil, err
 	}
+	chunkedFiles, err := layout.ChunkedFiles(layersToPull)
+	if err != nil {
+		return nil, err
+	}
 
 	layerSize := spec.SumDescsSize(layersToPull)
 	logger.From(ctx).Info("pulling package", "name", ref, "size", utils.ByteFormat(float64(layerSize), 2))
@@ -99,6 +103,7 @@ func pullPackage(ctx context.Context, completionLogger *slog.Logger, ref, destin
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, dir.Close()) }()
+	defer func() { err = errors.Join(err, removeChunkLayers(dir, chunkedFiles)) }()
 
 	copied, err := copyLayers(dst, dir)
 	if err != nil {
@@ -107,9 +112,56 @@ func pullPackage(ctx context.Context, completionLogger *slog.Logger, ref, destin
 	if err := restoreDuplicateLayers(dir, pathsByDigest, copied); err != nil {
 		return nil, err
 	}
+	for _, file := range chunkedFiles {
+		if err := assembleChunkedFile(dir, file); err != nil {
+			return nil, err
+		}
+	}
 
 	completionLogger.Info("finished pulling package layers", "duration", time.Since(start).Round(time.Millisecond*100))
 	return layersToPull, nil
+}
+
+// assembleChunkedFile writes a package file from its pulled chunk layers.
+func assembleChunkedFile(dir *os.Root, file layout.PackageFile) (err error) {
+	name := filepath.FromSlash(file.Path)
+	partial := name + ".partial"
+	if err := dir.MkdirAll(filepath.Dir(name), helpers.ReadWriteExecuteUser); err != nil {
+		return err
+	}
+	if err := removeLayerFile(dir, partial); err != nil {
+		return err
+	}
+	output, err := dir.OpenFile(partial, os.O_WRONLY|os.O_CREATE|os.O_EXCL, helpers.ReadWriteUser)
+	if err != nil {
+		return err
+	}
+	defer func() {
+		if err != nil {
+			err = errors.Join(err, removeLayerFile(dir, partial))
+		}
+	}()
+	err = layout.AssembleChunks(output, file, func(chunk ocispec.Descriptor) (io.ReadCloser, error) {
+		return dir.Open(filepath.FromSlash(chunk.Annotations[ocispec.AnnotationTitle]))
+	})
+	if err = errors.Join(err, output.Close()); err != nil {
+		return err
+	}
+	if err := removeLayerFile(dir, name); err != nil {
+		return err
+	}
+	return dir.Rename(partial, name)
+}
+
+// removeChunkLayers removes the pulled chunk layers of files.
+func removeChunkLayers(dir *os.Root, files []layout.PackageFile) error {
+	var errs []error
+	for _, file := range files {
+		for _, chunk := range file.Layers {
+			errs = append(errs, removeLayerFile(dir, filepath.FromSlash(chunk.Annotations[ocispec.AnnotationTitle])))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func packageLayerPaths(layers []ocispec.Descriptor) (map[digest.Digest][]string, error) {
@@ -456,6 +508,10 @@ func checksumVerifiedSBOMLayers(ctx context.Context, root *ocispec.Manifest, fet
 // LayersFromComponents returns the layers for the requested components and
 // the set of images those components reference, selecting from root.
 func LayersFromComponents(root *ocispec.Manifest, pkg api.Package, requestedComponents []api.Component) ([]ocispec.Descriptor, map[string]bool, error) {
+	files, err := layout.IndexPackageFiles(root)
+	if err != nil {
+		return nil, nil, err
+	}
 	layers := make([]ocispec.Descriptor, 0)
 
 	images := map[string]bool{}
@@ -471,9 +527,8 @@ func LayersFromComponents(root *ocispec.Manifest, pkg api.Package, requestedComp
 		for _, image := range component.GetImages() {
 			images[image] = true
 		}
-		desc := spec.LocateLayer(root, filepath.Join(layout.ComponentsDir, fmt.Sprintf(tarballFormat, component.Name)))
-		if !spec.IsEmptyDescriptor(desc) {
-			layers = append(layers, desc)
+		if file, found := files.Find(path.Join(layout.ComponentsDir, fmt.Sprintf(tarballFormat, component.Name))); found {
+			layers = append(layers, file.Layers...)
 		}
 	}
 	return layers, images, nil

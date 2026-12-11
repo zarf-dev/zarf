@@ -36,6 +36,9 @@ type PublishFromOCIOptions struct {
 	Architecture string
 	// Retries is the number of times to retry a failed push
 	Retries int
+	// MaxChunkSizeMB uploads blobs larger than this many MiB to the destination in chunks of at most
+	// this size. Zero uploads each blob in a single request. Stored blobs and digests are unchanged.
+	MaxChunkSizeMB int
 	// RemoteOptions configures transport policy for both registries.
 	types.RemoteOptions
 	// SourceRegistryTLS configures TLS for the source registry.
@@ -93,6 +96,7 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 	dstRemote, err := zoci.NewRemote(ctx, dst, p, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
+		MaxChunkSize:  maxChunkSizeBytes(opts.MaxChunkSizeMB),
 	})
 	if err != nil {
 		return fmt.Errorf("could not instantiate destination remote: %w", err)
@@ -136,6 +140,12 @@ type PublishPackageOptions struct {
 	OCIConcurrency int
 	// Retries specifies the number of retries to use
 	Retries int
+	// MaxChunkSizeMB uploads blobs larger than this many MiB to the destination in chunks of at most
+	// this size. Zero uploads each blob in a single request. Stored blobs and digests are unchanged.
+	MaxChunkSizeMB int
+	// MaxLayerSizeMB stores component archives larger than this many MiB as chunk layers of at most
+	// this size. Zero stores each file as one layer. Zarf v1.1.0 and earlier cannot pull packages with chunk layers.
+	MaxLayerSizeMB int
 	types.RemoteOptions
 	// RegistryTLS configures TLS for the destination registry.
 	RegistryTLS *pki.GeneratedPKI
@@ -178,9 +188,14 @@ func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayo
 		return ref.Reference{}, err
 	}
 
-	if err := pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
+	if err := pushPackageToRegistry(ctx, pkgLayout, pkgRef, zoci.PublishOptions{
+		OCIConcurrency: opts.OCIConcurrency,
+		Retries:        opts.Retries,
+		MaxLayerSizeMB: opts.MaxLayerSizeMB,
+	}, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.RegistryTLS,
+		MaxChunkSize:  maxChunkSizeBytes(opts.MaxChunkSizeMB),
 	}); err != nil {
 		return ref.Reference{}, err
 	}
@@ -214,6 +229,12 @@ type PublishSkeletonOptions struct {
 	Flavor string
 	// Retries specifies the number of retries to use
 	Retries int
+	// MaxChunkSizeMB uploads blobs larger than this many MiB to the destination in chunks of at most
+	// this size. Zero uploads each blob in a single request. Stored blobs and digests are unchanged.
+	MaxChunkSizeMB int
+	// MaxLayerSizeMB stores component archives larger than this many MiB as chunk layers of at most
+	// this size. Zero stores each file as one layer. Zarf v1.1.0 and earlier cannot pull packages with chunk layers.
+	MaxLayerSizeMB int
 	// SkipVersionCheck skips version requirement validation
 	SkipVersionCheck bool
 	// WithBuildMachineInfo controls whether to include build machine information (hostname and username) in the package metadata
@@ -298,9 +319,14 @@ func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref
 	if err != nil {
 		return ref.Reference{}, err
 	}
-	err = pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
+	err = pushPackageToRegistry(ctx, pkgLayout, pkgRef, zoci.PublishOptions{
+		OCIConcurrency: opts.OCIConcurrency,
+		Retries:        opts.Retries,
+		MaxLayerSizeMB: opts.MaxLayerSizeMB,
+	}, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.DestinationRegistryTLS,
+		MaxChunkSize:  maxChunkSizeBytes(opts.MaxChunkSizeMB),
 	})
 	if err != nil {
 		return ref.Reference{}, err
@@ -323,7 +349,12 @@ func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, o
 	return ocicompat.ToLegacy(published), ocicompat.WithLegacyErrors(err)
 }
 
-func pushPackageToRegistry(ctx context.Context, layout *layout.PackageLayout, ref ref.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptions) error {
+// maxChunkSizeBytes converts a chunk size in MiB to bytes. The OCI client rejects negative sizes.
+func maxChunkSizeBytes(maxChunkSizeMB int) int64 {
+	return int64(maxChunkSizeMB) * 1024 * 1024
+}
+
+func pushPackageToRegistry(ctx context.Context, layout *layout.PackageLayout, ref ref.Reference, publishOpts zoci.PublishOptions, remoteOpts zoci.RemoteClientOptions) error {
 	arch := layout.Definition().Metadata.Architecture
 	// Set platform
 	platform := zoci.PlatformForArch(arch)
@@ -333,12 +364,7 @@ func pushPackageToRegistry(ctx context.Context, layout *layout.PackageLayout, re
 		return fmt.Errorf("could not instantiate remote: %w", err)
 	}
 
-	publishOptions := zoci.PublishOptions{
-		OCIConcurrency: concurrency,
-		Retries:        retries,
-	}
-
-	_, err = remote.PushPackage(ctx, layout, publishOptions)
+	_, err = remote.PushPackage(ctx, layout, publishOpts)
 	if err != nil {
 		return fmt.Errorf("could not push package: %w", err)
 	}

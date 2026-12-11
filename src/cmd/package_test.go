@@ -767,6 +767,77 @@ func newTestViper() *viper.Viper {
 	return v
 }
 
+func TestPackagePublishMaxChunkSize(t *testing.T) {
+	v := newTestViper()
+	flag := newPackagePublishCommand(v, &architectureOptions{}).Flags().Lookup("max-chunk-size")
+	require.NotNil(t, flag)
+	require.Equal(t, "0", flag.DefValue)
+
+	v.Set(VPkgPublishMaxChunkSize, 50)
+	require.Equal(t, "50", newPackagePublishCommand(v, &architectureOptions{}).Flags().Lookup("max-chunk-size").DefValue)
+
+	cmd := newPackagePublishCommand(newTestViper(), &architectureOptions{})
+	cmd.SilenceErrors = true
+	cmd.SilenceUsage = true
+	cmd.SetArgs([]string{filepath.Join(t.TempDir(), "package.tar.zst"), "oci://example.com/packages", "--max-chunk-size=-1"})
+	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), "--max-chunk-size cannot be negative")
+}
+
+func TestPackagePublishMaxLayerSize(t *testing.T) {
+	v := newTestViper()
+	flag := newPackagePublishCommand(v, &architectureOptions{}).Flags().Lookup("max-layer-size")
+	require.NotNil(t, flag)
+	require.Equal(t, "0", flag.DefValue)
+
+	v.Set(VPkgPublishMaxLayerSize, 1024)
+	require.Equal(t, "1024", newPackagePublishCommand(v, &architectureOptions{}).Flags().Lookup("max-layer-size").DefValue)
+
+	for _, tc := range []struct {
+		name    string
+		source  string
+		value   string
+		wantErr string
+	}{
+		{name: "negative", source: filepath.Join(t.TempDir(), "package.tar.zst"), value: "-1", wantErr: "--max-layer-size cannot be negative"},
+		{name: "OCI source", source: "oci://example.com/packages/demo:1.0.0", value: "1", wantErr: "--max-layer-size cannot be used when publishing from an OCI source"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newPackagePublishCommand(newTestViper(), &architectureOptions{})
+			cmd.SilenceErrors = true
+			cmd.SilenceUsage = true
+			cmd.SetArgs([]string{tc.source, "oci://example.org/packages", "--max-layer-size=" + tc.value})
+			require.ErrorContains(t, cmd.ExecuteContext(t.Context()), tc.wantErr)
+		})
+	}
+}
+
+func TestPackageCreateMaxChunkSize(t *testing.T) {
+	v := newTestViper()
+	flag := newPackageCreateCommand(v, &architectureOptions{}).Flags().Lookup("max-chunk-size")
+	require.NotNil(t, flag)
+	require.Equal(t, "0", flag.DefValue)
+
+	v.Set(VPkgCreateMaxChunkSize, 50)
+	require.Equal(t, "50", newPackageCreateCommand(v, &architectureOptions{}).Flags().Lookup("max-chunk-size").DefValue)
+
+	for _, tc := range []struct {
+		name    string
+		args    []string
+		wantErr string
+	}{
+		{name: "negative", args: []string{"--output=oci://example.com/packages", "--max-chunk-size=-1"}, wantErr: "--max-chunk-size cannot be negative"},
+		{name: "local output", args: []string{"--output=" + t.TempDir(), "--max-chunk-size=1"}, wantErr: "--max-chunk-size requires an oci:// output"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := newPackageCreateCommand(newTestViper(), &architectureOptions{})
+			cmd.SilenceErrors = true
+			cmd.SilenceUsage = true
+			cmd.SetArgs(append([]string{t.TempDir()}, tc.args...))
+			require.ErrorContains(t, cmd.ExecuteContext(t.Context()), tc.wantErr)
+		})
+	}
+}
+
 func TestSignConfirmNotViperBound(t *testing.T) {
 	t.Parallel()
 	v := newTestViper()

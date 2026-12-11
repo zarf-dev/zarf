@@ -4,14 +4,17 @@
 package packager
 
 import (
+	"archive/tar"
 	"context"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	goyaml "github.com/goccy/go-yaml"
@@ -677,4 +680,134 @@ func TestCopyPackageToRegistryByDigest(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, exists)
 	})
+}
+
+// writeLargeComponentPackage writes a package definition whose component archive exceeds 1 MiB.
+func writeLargeComponentPackage(t *testing.T) (string, []byte) {
+	t.Helper()
+	dir := t.TempDir()
+	data := testutil.RandomBytes(t, 2*1024*1024)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "data.bin"), data, 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, layout.ZarfYAML), []byte(`kind: ZarfPackageConfig
+metadata:
+  name: large-component
+  version: 0.0.1
+components:
+  - name: data
+    required: true
+    files:
+      - source: data.bin
+        target: data.bin
+`), 0o600))
+	return dir, data
+}
+
+// requireTarContains requires the tar archive at tarPath to contain a file ending in name with contents data.
+func requireTarContains(t *testing.T, tarPath, name string, data []byte) {
+	t.Helper()
+	archive, err := os.Open(tarPath)
+	require.NoError(t, err)
+	defer func() { require.NoError(t, archive.Close()) }()
+	reader := tar.NewReader(archive)
+	for {
+		header, err := reader.Next()
+		require.NoError(t, err, "%s not found in %s", name, tarPath)
+		if strings.HasSuffix(header.Name, name) {
+			contents, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			require.Equal(t, data, contents)
+			return
+		}
+	}
+}
+
+// requireChunkedComponent requires the published package at reference to store the component as chunk layers.
+func requireChunkedComponent(ctx context.Context, t *testing.T, reference ref.Reference, platform string, component string) {
+	t.Helper()
+	remote, err := zoci.NewRemote(ctx, reference, zoci.PlatformForArch(platform), zoci.RemoteClientOptions{RemoteOptions: defaultTestRemoteOptions()})
+	require.NoError(t, err)
+	root, err := remote.FetchRoot(ctx)
+	require.NoError(t, err)
+	files, err := layout.IndexPackageFiles(root)
+	require.NoError(t, err)
+	file, found := files.Find(layout.ComponentsDir + "/" + component + ".tar")
+	require.True(t, found)
+	require.True(t, file.Chunked())
+	require.Len(t, file.Layers, 3, "a component archive just over 2 MiB splits into three 1 MiB layers")
+}
+
+func TestPublishPackageToRegistry_MaxLayerSize(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	packageDir, data := writeLargeComponentPackage(t)
+	packagePath, err := Create(ctx, packageDir, t.TempDir(), CreateOptions{CachePath: t.TempDir(), SkipSBOM: true})
+	require.NoError(t, err)
+	pkgLayout, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
+
+	packageRef, err := PublishPackageToRegistry(ctx, pkgLayout, createRegistry(ctx, t), PublishPackageOptions{
+		RemoteOptions:  defaultTestRemoteOptions(),
+		MaxLayerSizeMB: 1,
+	})
+	require.NoError(t, err)
+	architecture := pkgLayout.Definition().Build.Architecture
+	requireChunkedComponent(ctx, t, packageRef, architecture, "data")
+
+	// Pulling reassembles the component archive, verifies it against checksums.txt, and leaves no chunk files.
+	pulled := pullFromRemote(ctx, t, packageRef.String(), architecture, "", t.TempDir(), defaultTestRemoteOptions())
+	t.Cleanup(func() { require.NoError(t, pulled.Cleanup()) })
+	componentArchive := filepath.Join(pulled.DirPath(), layout.ComponentsDir, "data.tar")
+	requireTarContains(t, componentArchive, "data.bin", data)
+	expected, err := os.ReadFile(filepath.Join(pkgLayout.DirPath(), layout.ComponentsDir, "data.tar"))
+	require.NoError(t, err)
+	actual, err := os.ReadFile(componentArchive)
+	require.NoError(t, err)
+	require.Equal(t, expected, actual)
+	chunkFiles, err := filepath.Glob(componentArchive + ".chunk-*")
+	require.NoError(t, err)
+	require.Empty(t, chunkFiles)
+}
+
+func TestPublishSkeletonToRegistry_MaxLayerSize(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	skeletonDir, data := writeLargeComponentPackage(t)
+	skeletonRef, err := PublishSkeletonToRegistry(ctx, skeletonDir, createRegistry(ctx, t), PublishSkeletonOptions{
+		RemoteOptions:  defaultTestRemoteOptions(),
+		MaxLayerSizeMB: 1,
+	})
+	require.NoError(t, err)
+	requireChunkedComponent(ctx, t, skeletonRef, v1alpha1.SkeletonArch, "data")
+
+	// Importing a component reassembles its archive from the skeleton's chunk layers.
+	importDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(importDir, layout.ZarfYAML), []byte(fmt.Sprintf(`kind: ZarfPackageConfig
+metadata:
+  name: imports-large-component
+  version: 0.0.1
+components:
+  - name: data
+    required: true
+    import:
+      url: oci://%s
+`, skeletonRef)), 0o600))
+	packagePath, err := Create(ctx, importDir, t.TempDir(), CreateOptions{
+		CachePath:     t.TempDir(),
+		SkipSBOM:      true,
+		RemoteOptions: defaultTestRemoteOptions(),
+	})
+	require.NoError(t, err)
+	pkgLayout, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
+	requireTarContains(t, filepath.Join(pkgLayout.DirPath(), layout.ComponentsDir, "data.tar"), "data.bin", data)
+}
+
+func TestCreateRejectsTransferOptionsForLocalOutput(t *testing.T) {
+	t.Parallel()
+	for _, opts := range []CreateOptions{{MaxLayerSizeMB: 1}, {MaxChunkSizeMB: 1}} {
+		_, err := Create(t.Context(), t.TempDir(), t.TempDir(), opts)
+		require.ErrorContains(t, err, "apply only to OCI output")
+	}
 }

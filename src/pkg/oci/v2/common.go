@@ -103,6 +103,20 @@ func WithRegistryTLS(opts *pki.GeneratedPKI) Modifier {
 	}
 }
 
+// WithMaxChunkSize uploads blobs larger than size bytes in chunks of at most size bytes
+// instead of a single request. Zero keeps monolithic uploads. Each chunk is buffered in memory,
+// and registries that do not support chunked uploads receive monolithic uploads.
+// Chunking changes only how blobs are transferred, not the stored blobs or their digests.
+func WithMaxChunkSize(size int64) Modifier {
+	return func(_ context.Context, o *Remote) error {
+		if size < 0 {
+			return fmt.Errorf("max chunk size cannot be negative")
+		}
+		o.repo.MaxChunkSize = size
+		return nil
+	}
+}
+
 // WithUserAgent sets the user agent for the remote
 func WithUserAgent(userAgent string) Modifier {
 	return func(ctx context.Context, o *Remote) error {
