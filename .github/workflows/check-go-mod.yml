@@ -23,3 +23,6 @@ jobs:
           go mod tidy
           go mod vendor
           git diff --exit-code go.mod go.sum vendor/
+
+      - name: Verify CLI dependency deny-list
+        run: bash hack/verify-cli-dependencies.sh
