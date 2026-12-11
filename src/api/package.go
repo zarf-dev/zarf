@@ -416,9 +416,17 @@ func (s ImageSource) GetSource() ImageSource {
 
 // Image represents an OCI image in the package.
 type Image struct {
-	ID     string
-	Name   string
-	Source ImageSource
+	ID        string
+	Name      string
+	Source    ImageSource
+	Manifests []ImageManifest
+}
+
+// ImageManifest declares a platform-specific image manifest and an optional digest pin.
+// Platform holds the declared "os/architecture[/variant]" string as authored.
+type ImageManifest struct {
+	Platform string
+	Digest   string
 }
 
 // ImageArchive defines a tar archive of images to include in the package.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"reflect"
 	"slices"
 
 	"github.com/goccy/go-yaml"
@@ -149,7 +150,7 @@ func updateBetaImages(manifestPath string, contents []byte, kind string, results
 			newImages = append(newImages, images...)
 		}
 		// An empty scan does not replace authored images.
-		imagesUpToDate := len(foundImages) == 0 || maps.EqualFunc(existing, newByRef, slices.Equal)
+		imagesUpToDate := len(foundImages) == 0 || maps.EqualFunc(existing, newByRef, func(a, b []v1beta1.Image) bool { return reflect.DeepEqual(a, b) })
 		// Import resolution appends archives authored here after inherited archives.
 		if len(result.ImageArchives) < len(component.ImageArchives) {
 			return fmt.Errorf("component %q has fewer scanned archives than authored archives", component.Name)

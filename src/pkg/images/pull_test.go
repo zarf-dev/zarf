@@ -354,6 +354,221 @@ func TestPull_RejectsConflictingSources(t *testing.T) {
 	}
 }
 
+func TestPull_ManifestDigestPin(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	upstream := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+
+	// The index lists two linux/amd64 manifests; platform resolution selects the first.
+	repo := testutil.NewRepo(t, upstream+"/fixtures/app")
+	var children []ocispec.Descriptor
+	for _, arch := range []string{"amd64", "amd64", "arm64"} {
+		desc := testutil.PushSinglePlatformImage(ctx, t, repo, arch)
+		desc.Platform = &ocispec.Platform{OS: "linux", Architecture: arch}
+		children = append(children, desc)
+	}
+	first, second := children[0], children[1]
+	index := testutil.PushIndex(ctx, t, repo, children)
+	require.NoError(t, repo.Tag(ctx, index, "1.0"))
+
+	ref, err := transform.ParseImageRef(upstream + "/fixtures/app:1.0")
+	require.NoError(t, err)
+	pull := func(requests ...ImageRequest) (string, error) {
+		dst := t.TempDir()
+		_, err := Pull(ctx, requests, dst, PullOptions{Arch: "amd64", CacheDirectory: t.TempDir()})
+		return dst, err
+	}
+
+	t.Run("pinned request selects manifest instead of platform default", func(t *testing.T) {
+		t.Parallel()
+		dst, err := pull(ImageRequest{Image: ref}, ImageRequest{Image: ref, ManifestDigest: second.Digest.String()})
+		require.NoError(t, err)
+		b, err := os.ReadFile(filepath.Join(dst, "index.json"))
+		require.NoError(t, err)
+		var idx ocispec.Index
+		require.NoError(t, json.Unmarshal(b, &idx))
+		var roots []string
+		for _, desc := range idx.Manifests {
+			if desc.Annotations[ocispec.AnnotationRefName] == ref.Reference {
+				roots = append(roots, desc.Digest.String())
+			}
+		}
+		require.Equal(t, []string{second.Digest.String()}, roots)
+	})
+	t.Run("index digest is rejected", func(t *testing.T) {
+		t.Parallel()
+		_, err := pull(ImageRequest{Image: ref, ManifestDigest: index.Digest.String()})
+		require.ErrorContains(t, err, "does not identify an image manifest")
+	})
+	t.Run("conflicting pins are rejected", func(t *testing.T) {
+		t.Parallel()
+		_, err := pull(
+			ImageRequest{Image: ref, ManifestDigest: first.Digest.String()},
+			ImageRequest{Image: ref, ManifestDigest: second.Digest.String()},
+		)
+		require.ErrorContains(t, err, "conflicting manifest digests")
+	})
+}
+
+func TestPull_ManifestDigestPinMustBeReferencedByTag(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	upstream := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+
+	repo := testutil.NewRepo(t, upstream+"/fixtures/drift")
+	child := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+	child.Platform = &ocispec.Platform{OS: "linux", Architecture: "amd64"}
+	index := testutil.PushIndex(ctx, t, repo, []ocispec.Descriptor{child})
+	require.NoError(t, repo.Tag(ctx, index, "index"))
+	nestedChild := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+	nestedChild.Platform = &ocispec.Platform{OS: "linux", Architecture: "amd64"}
+	nested := testutil.PushIndex(ctx, t, repo, []ocispec.Descriptor{testutil.PushIndex(ctx, t, repo, []ocispec.Descriptor{nestedChild})})
+	require.NoError(t, repo.Tag(ctx, nested, "nested"))
+	direct := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+	require.NoError(t, repo.Tag(ctx, direct, "direct"))
+	untagged := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+
+	for _, tc := range []struct {
+		name    string
+		tag     string
+		pin     ocispec.Descriptor
+		wantErr string
+	}{
+		{name: "pin listed in tag index", tag: "index", pin: child},
+		{name: "pin listed in nested index", tag: "nested", pin: nestedChild},
+		{name: "tag resolves to pin", tag: "direct", pin: direct},
+		{name: "tag index does not list pin", tag: "index", pin: untagged, wantErr: "does not reference pinned manifest " + untagged.Digest.String() + " (it resolves to " + index.Digest.String() + ")"},
+		{name: "tag resolves to another manifest", tag: "direct", pin: untagged, wantErr: "(it resolves to " + direct.Digest.String() + ")"},
+		{name: "tag does not exist", tag: "missing", pin: untagged, wantErr: "unable to resolve"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			ref, err := transform.ParseImageRef(fmt.Sprintf("%s/fixtures/drift:%s", upstream, tc.tag))
+			require.NoError(t, err)
+			_, err = Pull(ctx, []ImageRequest{{Image: ref, ManifestDigest: tc.pin.Digest.String()}}, t.TempDir(), PullOptions{
+				Arch:           "amd64",
+				CacheDirectory: t.TempDir(),
+			})
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
+
+func TestPull_ManifestPlatformSelection(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	upstream := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+
+	push := func(repo *remote.Repository, platform ocispec.Platform) ocispec.Descriptor {
+		t.Helper()
+		desc := testutil.PushSinglePlatformImage(ctx, t, repo, platform.Architecture)
+		desc.Platform = &platform
+		return desc
+	}
+	// Platform resolution would select arm/v7 because it is listed first.
+	armRepo := testutil.NewRepo(t, upstream+"/fixtures/arm")
+	armV7 := push(armRepo, ocispec.Platform{OS: "linux", Architecture: "arm", Variant: "v7"})
+	armV6 := push(armRepo, ocispec.Platform{OS: "linux", Architecture: "arm", Variant: "v6"})
+	amd64 := push(armRepo, ocispec.Platform{OS: "linux", Architecture: "amd64"})
+	require.NoError(t, armRepo.Tag(ctx, testutil.PushIndex(ctx, t, armRepo, []ocispec.Descriptor{armV7, armV6, amd64}), "1.0"))
+	// Platform resolution cannot see manifests below a nested index.
+	nestedRepo := testutil.NewRepo(t, upstream+"/fixtures/nested")
+	nestedAMD64 := push(nestedRepo, ocispec.Platform{OS: "linux", Architecture: "amd64"})
+	nestedARM64 := push(nestedRepo, ocispec.Platform{OS: "linux", Architecture: "arm64"})
+	inner := testutil.PushIndex(ctx, t, nestedRepo, []ocispec.Descriptor{nestedAMD64, nestedARM64})
+	require.NoError(t, nestedRepo.Tag(ctx, testutil.PushIndex(ctx, t, nestedRepo, []ocispec.Descriptor{inner}), "1.0"))
+
+	armRef, err := transform.ParseImageRef(upstream + "/fixtures/arm:1.0")
+	require.NoError(t, err)
+	nestedRef, err := transform.ParseImageRef(upstream + "/fixtures/nested:1.0")
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name     string
+		arch     string
+		requests []ImageRequest
+		want     ocispec.Descriptor
+		wantErr  string
+	}{
+		{
+			name:     "declared variant selects a later index entry",
+			arch:     "arm",
+			requests: []ImageRequest{{Image: armRef, ManifestPlatform: "linux/arm/v6"}},
+			want:     armV6,
+		},
+		{
+			name:     "manifest below a nested index",
+			arch:     "arm64",
+			requests: []ImageRequest{{Image: nestedRef, ManifestPlatform: "linux/arm64"}},
+			want:     nestedARM64,
+		},
+		{
+			name:     "equivalent platform spellings do not conflict",
+			arch:     "amd64",
+			requests: []ImageRequest{{Image: armRef, ManifestPlatform: "linux/x86_64"}, {Image: armRef, ManifestPlatform: "linux/amd64"}},
+			want:     amd64,
+		},
+		{
+			name:     "manifest digest takes precedence over platform",
+			arch:     "arm",
+			requests: []ImageRequest{{Image: armRef, ManifestDigest: armV6.Digest.String(), ManifestPlatform: "linux/arm"}},
+			want:     armV6,
+		},
+		{
+			name:     "ambiguous platform",
+			arch:     "arm",
+			requests: []ImageRequest{{Image: armRef, ManifestPlatform: "linux/arm"}},
+			wantErr:  "2 manifests in index",
+		},
+		{
+			name:     "no matching manifest",
+			arch:     "arm",
+			requests: []ImageRequest{{Image: armRef, ManifestPlatform: "linux/arm/v5"}},
+			wantErr:  "no manifest in index",
+		},
+		{
+			name:     "conflicting platforms",
+			arch:     "arm",
+			requests: []ImageRequest{{Image: armRef, ManifestPlatform: "linux/arm/v6"}, {Image: armRef, ManifestPlatform: "linux/arm/v7"}},
+			wantErr:  "conflicting manifest platforms",
+		},
+		{
+			name:     "invalid platform",
+			arch:     "amd64",
+			requests: []ImageRequest{{Image: armRef, ManifestPlatform: "linux"}},
+			wantErr:  "invalid manifest platform",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dst := t.TempDir()
+			_, err := Pull(ctx, tc.requests, dst, PullOptions{Arch: tc.arch, CacheDirectory: t.TempDir()})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			b, err := os.ReadFile(filepath.Join(dst, "index.json"))
+			require.NoError(t, err)
+			var idx ocispec.Index
+			require.NoError(t, json.Unmarshal(b, &idx))
+			ref := tc.requests[0].Image.Reference
+			var roots []string
+			for _, desc := range idx.Manifests {
+				if desc.Annotations[ocispec.AnnotationRefName] == ref {
+					roots = append(roots, desc.Digest.String())
+				}
+			}
+			require.Equal(t, []string{tc.want.Digest.String()}, roots)
+			requireManifestBlobs(t, dst, tc.want.Digest.String())
+		})
+	}
+}
+
 func TestPullInvalidCache(t *testing.T) {
 	// pulling an image with an invalid layer in the cache should still pull the image
 	t.Parallel()

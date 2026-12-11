@@ -312,6 +312,17 @@ type Image struct {
 	ID string `json:"id,omitempty"`
 	// The source to pull the image from. Defaults to "registry".
 	Source ImageSource `json:"source,omitempty" jsonschema:"enum=registry,enum=daemon,default=registry"`
+	// Platform-specific manifest declarations. Each entry requires a platform and may pin an immutable image manifest digest.
+	Manifests []ImageManifest `json:"manifests,omitempty"`
+}
+
+// ImageManifest declares a platform-specific image manifest.
+type ImageManifest struct {
+	// The platform of the image manifest in "os/architecture[/variant]" form, such as linux/amd64 or linux/arm64/v8.
+	// An omitted variant matches any variant.
+	Platform string `json:"platform" jsonschema:"pattern=^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)?$"`
+	// Optional digest of the image manifest (not an image index) for this platform.
+	Digest string `json:"digest,omitempty"`
 }
 
 // ImageArchive defines a tar archive of images to include in the package.

@@ -66,6 +66,34 @@ func VersionRequirementsToGeneric(requirements []v1beta1.VersionRequirement) []a
 	return converted
 }
 
+func imageManifestsToGeneric(manifests []v1beta1.ImageManifest) []api.ImageManifest {
+	if len(manifests) == 0 {
+		return nil
+	}
+	converted := make([]api.ImageManifest, 0, len(manifests))
+	for _, m := range manifests {
+		converted = append(converted, api.ImageManifest{
+			Platform: m.Platform,
+			Digest:   m.Digest,
+		})
+	}
+	return converted
+}
+
+func imageManifestsFromGeneric(manifests []api.ImageManifest) []v1beta1.ImageManifest {
+	if len(manifests) == 0 {
+		return nil
+	}
+	converted := make([]v1beta1.ImageManifest, 0, len(manifests))
+	for _, m := range manifests {
+		converted = append(converted, v1beta1.ImageManifest{
+			Platform: m.Platform,
+			Digest:   m.Digest,
+		})
+	}
+	return converted
+}
+
 func metadataToGeneric(m v1beta1.PackageMetadata) api.PackageMetadata {
 	return api.PackageMetadata{
 		Name:                     m.Name,
@@ -119,9 +147,10 @@ func componentToGeneric(c v1beta1.Component) api.Component {
 
 	for _, img := range c.Images {
 		gc.Images = append(gc.Images, api.Image{
-			ID:     img.ID,
-			Name:   img.Name,
-			Source: api.ImageSource(img.Source),
+			ID:        img.ID,
+			Name:      img.Name,
+			Source:    api.ImageSource(img.Source),
+			Manifests: imageManifestsToGeneric(img.Manifests),
 		})
 	}
 
@@ -439,9 +468,10 @@ func componentFromGeneric(c api.Component) v1beta1.Component {
 			source = api.ImageSourceRegistry
 		}
 		bc.Images = append(bc.Images, v1beta1.Image{
-			ID:     img.ID,
-			Name:   img.Name,
-			Source: v1beta1.ImageSource(source),
+			ID:        img.ID,
+			Name:      img.Name,
+			Source:    v1beta1.ImageSource(source),
+			Manifests: imageManifestsFromGeneric(img.Manifests),
 		})
 	}
 

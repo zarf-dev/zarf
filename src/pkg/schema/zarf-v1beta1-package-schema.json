@@ -832,6 +832,13 @@
           "description": "Optional ID, unique within the component; matching IDs let importing components replace regular images.",
           "type": "string"
         },
+        "manifests": {
+          "description": "Platform-specific manifest declarations. Each entry requires a platform and may pin an immutable image manifest digest.",
+          "items": {
+            "$ref": "#/$defs/ImageManifest"
+          },
+          "type": "array"
+        },
         "name": {
           "description": "The image reference.",
           "type": "string"
@@ -873,6 +880,28 @@
       "required": [
         "path",
         "images"
+      ],
+      "type": "object"
+    },
+    "ImageManifest": {
+      "additionalProperties": false,
+      "description": "ImageManifest declares a platform-specific image manifest.",
+      "patternProperties": {
+        "^x-": {}
+      },
+      "properties": {
+        "digest": {
+          "description": "Optional digest of the image manifest (not an image index) for this platform.",
+          "type": "string"
+        },
+        "platform": {
+          "description": "The platform of the image manifest in \"os/architecture[/variant]\" form, such as linux/amd64 or linux/arm64/v8.\nAn omitted variant matches any variant.",
+          "pattern": "^[A-Za-z0-9_-]+/[A-Za-z0-9_-]+(/[A-Za-z0-9_.-]+)?$",
+          "type": "string"
+        }
+      },
+      "required": [
+        "platform"
       ],
       "type": "object"
     },
