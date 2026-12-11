@@ -18,7 +18,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
@@ -26,7 +26,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/types"
 )
 
@@ -137,12 +137,16 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 
 	var packageLocation string
 	if helpers.IsOCIURL(output) {
+		destination, err := ref.ParseNamespace(output)
+		if err != nil {
+			return "", fmt.Errorf("invalid publishing destination: %w", err)
+		}
 		pkg := pkgLayout.Definition()
-		ref, err := zoci.ReferenceFromMetadata(output, pkg)
+		ref, err := zoci.ReferenceFromMetadata(destination, pkg, zoci.ReferenceFromMetadataOptions{})
 		if err != nil {
 			return "", err
 		}
-		remote, err := zoci.NewRemote(ctx, ref.String(), oci.PlatformForArch(pkg.Build.Architecture), zoci.RemoteClientOptions{
+		remote, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(pkg.Build.Architecture), zoci.RemoteClientOptions{
 			RemoteOptions: opts.RemoteOptions,
 			RegistryTLS:   opts.DestinationRegistryTLS,
 		})

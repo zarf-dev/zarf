@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-// Package utils provides generic utility functions.
 package utils
 
 import (
@@ -22,6 +21,10 @@ import (
 )
 
 // GetCosignArtifacts returns signatures and attestations for the given image.
+//
+// Deprecated: Use [github.com/zarf-dev/zarf/src/pkg/cosignartifacts.NewFinder].
+//
+// TODO: Delete on or after v1.16.0.
 func GetCosignArtifacts(ctx context.Context, image string, client *auth.Client, remoteOptions types.RemoteOptions) ([]string, error) {
 	l := logger.From(ctx)
 

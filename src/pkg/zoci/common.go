@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-// Package zoci contains functions for interacting with Zarf packages stored in OCI registries.
 package zoci
 
 import (
@@ -13,46 +12,26 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
-	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The legacy SDK retains this type in its public API.
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
+	zociv2 "github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/types"
 	ociDirectory "oras.land/oras-go/v2/content/oci"
 	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
 // LayerSelection controls optional OCI package layers to retrieve.
-// Metadata layers are always retrieved; a zero-value selection retrieves metadata only.
-type LayerSelection struct {
-	// RequestedComponents scopes component and image layers.
-	// A nil slice selects every package component; a non-nil empty slice selects none.
-	RequestedComponents []api.Component
-	// IncludeComponents retrieves component archive layers in the requested scope.
-	IncludeComponents bool
-	// IncludeImages retrieves image layers referenced by components in the requested scope.
-	IncludeImages bool
-	// SBOMs selects SBOM resources; nil skips SBOM layers.
-	SBOMs *SBOMSelection
-	// Attachments selects attachment resources; nil skips attachment layers.
-	Attachments *AttachmentSelection
-}
+type LayerSelection = zociv2.LayerSelection
 
 // SBOMSelection specifies which checksum-declared SBOM resources to retrieve.
-// Keys are exact component names or image references. A key selects every matching resource.
-// An empty key set selects every declared SBOM.
-type SBOMSelection struct {
-	Keys []string
-}
+type SBOMSelection = zociv2.SBOMSelection
 
 // AttachmentSelection specifies which declared attachment resources to retrieve.
-// An empty key set selects every declared attachment.
-type AttachmentSelection struct {
-	Keys []string
-}
+type AttachmentSelection = zociv2.AttachmentSelection
 
 // AllLayerSelection returns a selection for every package resource.
 func AllLayerSelection() LayerSelection {

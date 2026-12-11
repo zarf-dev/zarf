@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"oras.land/oras-go/v2/registry"
 	"sigs.k8s.io/yaml"
 
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
@@ -81,10 +80,7 @@ func TestPublishFlavor(t *testing.T) {
 	t.Log("E2E: Publish skeleton flavor package")
 	t.Parallel()
 
-	var reg registry.Reference
-	reg.Registry = testutil.SetupInMemoryRegistry(testutil.TestContext(t), t, 31888)
-
-	ref := reg.String()
+	ref := testutil.SetupInMemoryRegistry(testutil.TestContext(t), t, 31888)
 	expectedIDs := []string{"combined", "via-import"}
 
 	flavorTest := filepath.Join("src", "test", "packages", "10-package-flavors")

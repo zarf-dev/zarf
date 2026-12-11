@@ -15,10 +15,9 @@ import (
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
-	"oras.land/oras-go/v2/registry"
 )
 
 type nilComponentFilter struct{}
@@ -83,11 +82,8 @@ components:
 	})
 	require.NoError(t, err)
 
-	registryRef := registry.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "granular-resources",
-	}
-	packageRef, err := PublishPackage(ctx, sourceLayout, registryRef, PublishPackageOptions{
+	registryRef := testutil.OCINamespace(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "granular-resources")
+	packageRef, err := PublishPackageToRegistry(ctx, sourceLayout, registryRef, PublishPackageOptions{
 		OCIConcurrency: 3,
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 	})

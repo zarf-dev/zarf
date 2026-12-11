@@ -20,24 +20,26 @@ import (
 
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/content"
+	ocistore "github.com/oras-project/oras-go/v3/content/oci"
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/pkg/feature"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	zarfoci "github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/types"
-	"oras.land/oras-go/v2"
-	"oras.land/oras-go/v2/content"
-	ocistore "oras.land/oras-go/v2/content/oci"
-	"oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
 )
 
@@ -57,36 +59,38 @@ type PublishOptions struct {
 	types.RemoteOptions
 }
 
-// Publish validates a v1beta1 ZarfComponentConfig and publishes it as an OCI artifact.
+// PublishToRegistry validates a v1beta1 ZarfComponentConfig and publishes it as an OCI artifact.
+// The destination is a registry or namespace. The component metadata determines
+// the repository name and tag.
 // The component config is stored as the artifact's config blob; later remote-import support can
 // retrieve it without treating it as a Zarf package.
-func Publish(ctx context.Context, componentPath string, destination registry.Reference, opts PublishOptions) (registry.Reference, error) {
+func PublishToRegistry(ctx context.Context, componentPath string, destination ref.Namespace, opts PublishOptions) (ref.Reference, error) {
 	if !feature.IsEnabled(feature.V1Beta1) {
-		return registry.Reference{}, fmt.Errorf("publishing a %s component requires the %q feature. Run again with --features=%s=true",
+		return ref.Reference{}, fmt.Errorf("publishing a %s component requires the %q feature. Run again with --features=%s=true",
 			v1beta1.APIVersion, feature.V1Beta1, feature.V1Beta1)
 	}
-	if err := destination.ValidateRegistry(); err != nil {
-		return registry.Reference{}, fmt.Errorf("invalid registry: %w", err)
+	if err := destination.Validate(); err != nil {
+		return ref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
 
 	component, err := load.ComponentConfig(componentPath)
 	if err != nil {
-		return registry.Reference{}, err
+		return ref.Reference{}, err
 	}
 	if component.Metadata.Version == "" {
-		return registry.Reference{}, errors.New("version is required for publishing")
+		return ref.Reference{}, errors.New("version is required for publishing")
 	}
 	resolved, err := load.ResolveComponentConfigImports(ctx, component, componentPath, opts.RemoteOptions, opts.CachePath)
 	if err != nil {
-		return registry.Reference{}, fmt.Errorf("unable to resolve component imports: %w", err)
+		return ref.Reference{}, fmt.Errorf("unable to resolve component imports: %w", err)
 	}
 	component = resolved.Component
 	if err := load.ValidateRemoteKustomizeRestrictions(component.Component); err != nil {
-		return registry.Reference{}, err
+		return ref.Reference{}, err
 	}
 	resourceSet, err := resolved.MaterializeResources(ctx, componentPath)
 	if err != nil {
-		return registry.Reference{}, fmt.Errorf("unable to materialize imported component resources: %w", err)
+		return ref.Reference{}, fmt.Errorf("unable to materialize imported component resources: %w", err)
 	}
 	defer func() {
 		if err := resourceSet.Close(); err != nil {
@@ -96,21 +100,21 @@ func Publish(ctx context.Context, componentPath string, destination registry.Ref
 
 	componentRef, err := componentReference(destination, component)
 	if err != nil {
-		return registry.Reference{}, err
+		return ref.Reference{}, err
 	}
 	component.PublishData.ZarfVersion = config.CLIVersion
 	component, resources, err := normalizeComponentResources(component, resolved.ImportedSchemas, resourceSet)
 	if err != nil {
-		return registry.Reference{}, err
+		return ref.Reference{}, err
 	}
 	componentJSON, err := json.Marshal(component)
 	if err != nil {
-		return registry.Reference{}, fmt.Errorf("unable to marshal component config: %w", err)
+		return ref.Reference{}, fmt.Errorf("unable to marshal component config: %w", err)
 	}
 
 	stagingDir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
 	if err != nil {
-		return registry.Reference{}, fmt.Errorf("unable to create component staging directory: %w", err)
+		return ref.Reference{}, fmt.Errorf("unable to create component staging directory: %w", err)
 	}
 	defer func() {
 		if err := os.RemoveAll(stagingDir); err != nil {
@@ -120,15 +124,15 @@ func Publish(ctx context.Context, componentPath string, destination registry.Ref
 
 	store, err := ocistore.NewWithContext(ctx, stagingDir)
 	if err != nil {
-		return registry.Reference{}, fmt.Errorf("unable to create component staging store: %w", err)
+		return ref.Reference{}, fmt.Errorf("unable to create component staging store: %w", err)
 	}
 	configDescriptor := content.NewDescriptorFromBytes(layout.ZarfComponentConfigMediaType, componentJSON)
 	if err := store.Push(ctx, configDescriptor, bytes.NewReader(componentJSON)); err != nil {
-		return registry.Reference{}, fmt.Errorf("unable to stage component config: %w", err)
+		return ref.Reference{}, fmt.Errorf("unable to stage component config: %w", err)
 	}
 	layers, err := stageComponentResources(ctx, store, resources)
 	if err != nil {
-		return registry.Reference{}, err
+		return ref.Reference{}, err
 	}
 	manifest, err := oras.PackManifest(ctx, store, oras.PackManifestVersion1_1, "", oras.PackManifestOptions{
 		ConfigDescriptor: &configDescriptor,
@@ -140,16 +144,16 @@ func Publish(ctx context.Context, componentPath string, destination registry.Ref
 		},
 	})
 	if err != nil {
-		return registry.Reference{}, fmt.Errorf("unable to create component artifact: %w", err)
+		return ref.Reference{}, fmt.Errorf("unable to create component artifact: %w", err)
 	}
 	if err := store.Tag(ctx, manifest, manifest.Digest.String()); err != nil {
-		return registry.Reference{}, fmt.Errorf("unable to stage component artifact: %w", err)
+		return ref.Reference{}, fmt.Errorf("unable to stage component artifact: %w", err)
 	}
-	remote, err := zoci.NewRemote(ctx, componentRef.String(), ocispec.Platform{Architecture: component.Variant.Architecture}, zoci.RemoteClientOptions{
+	remote, err := zoci.NewRemote(ctx, componentRef, ocispec.Platform{Architecture: component.Variant.Architecture}, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 	})
 	if err != nil {
-		return registry.Reference{}, fmt.Errorf("unable to connect to component registry: %w", err)
+		return ref.Reference{}, fmt.Errorf("unable to connect to component registry: %w", err)
 	}
 
 	totalSize := configDescriptor.Size + manifest.Size
@@ -158,22 +162,37 @@ func Publish(ctx context.Context, componentPath string, destination registry.Ref
 	}
 	published, err := pushComponentArtifact(ctx, store, manifest.Digest.String(), remote, componentRef, component.Variant.Architecture, totalSize, opts)
 	if err != nil {
-		return registry.Reference{}, err
+		return ref.Reference{}, err
 	}
 	if opts.SignManifestOptions != nil {
-		immutableRef := fmt.Sprintf("%s/%s@%s", componentRef.Registry, componentRef.Repository, published.Digest)
+		immutableRef := fmt.Sprintf("%s/%s@%s", componentRef.Registry(), componentRef.Repository(), published.Digest)
 		if err := signing.SignManifest(ctx, immutableRef, *opts.SignManifestOptions, opts.RemoteOptions); err != nil {
-			return registry.Reference{}, fmt.Errorf("failed to sign published component: %w", err)
+			return ref.Reference{}, fmt.Errorf("failed to sign published component: %w", err)
 		}
 	}
-	if err := remote.Repo().Tag(ctx, published, componentRef.Reference); err != nil {
-		return registry.Reference{}, fmt.Errorf("tag published component: %w", err)
+	if err := remote.Tag(ctx, published, componentRef.Tag()); err != nil {
+		return ref.Reference{}, fmt.Errorf("tag published component: %w", err)
 	}
 	logger.From(ctx).Info("published component", "destination", helpers.OCIURLPrefix+componentRef.String())
 	return componentRef, nil
 }
 
-func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourceRef string, remote *zoci.Remote, componentRef registry.Reference, architecture string, totalSize int64, opts PublishOptions) (_ ocispec.Descriptor, err error) {
+// Publish publishes a component to a registry namespace.
+//
+// Deprecated: Use [PublishToRegistry] with ref.Namespace.
+//
+// TODO: Delete on or after v1.16.0.
+func Publish(ctx context.Context, componentPath string, destination registry.Reference, opts PublishOptions) (registry.Reference, error) {
+	// Legacy component publishing used only the registry and repository fields.
+	namespace, err := ref.NewNamespace(destination.Registry, destination.Repository)
+	if err != nil {
+		return registry.Reference{}, ocicompat.WithLegacyErrors(fmt.Errorf("invalid publishing destination: %w", err))
+	}
+	published, err := PublishToRegistry(ctx, componentPath, namespace, opts)
+	return ocicompat.ToLegacy(published), ocicompat.WithLegacyErrors(err)
+}
+
+func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourceRef string, remote *zoci.Remote, componentRef ref.Reference, architecture string, totalSize int64, opts PublishOptions) (_ ocispec.Descriptor, err error) {
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -182,11 +201,12 @@ func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourc
 	}
 	copyOpts := remote.GetDefaultCopyOpts()
 	copyOpts.Concurrency = opts.OCIConcurrency
+	report := oci.DefaultReport(l, "component publish in progress", componentRef.String())
 
 	var published ocispec.Descriptor
 	err = zoci.Retry(ctx, opts.Retries,
 		func() error {
-			existing, err := remote.Repo().Resolve(ctx, componentRef.Reference)
+			existing, err := remote.Repo().Resolve(ctx, componentRef.Tag())
 			if err != nil && !errors.Is(err, errdef.ErrNotFound) {
 				return err
 			}
@@ -197,27 +217,15 @@ func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourc
 				return fmt.Errorf("cannot publish architecture-specific component: %s already contains an architecture-generic artifact", componentRef.String())
 			}
 			l.Info("pushing component to registry", "destination", componentRef.String(), "size", utils.ByteFormat(float64(totalSize), 2))
-			trackedRemote := images.NewTrackedTarget(
-				remote.Repo(),
-				totalSize,
-				images.DefaultReport(l, "component publish in progress", componentRef.String()),
-			)
-			trackedRemote.StartReporting(ctx)
-			defer trackedRemote.StopReporting()
-
-			var copyErr error
-			published, copyErr = oras.Copy(ctx, store, sourceRef, trackedRemote.CopyTarget(), "", copyOpts)
-			if copyErr != nil {
-				return copyErr
+			if err := oci.WithCopyProgress(ctx, remote.Repo(), totalSize, report, func(target oras.Target) error {
+				var err error
+				published, err = oras.Copy(ctx, store, sourceRef, target, "", copyOpts)
+				return err
+			}); err != nil {
+				return err
 			}
 			if architecture != "" {
-				indexDescriptor, err := zarfoci.UpdateIndexWithDescriptor(
-					ctx,
-					remote.Repo(),
-					componentRef.Reference,
-					ocispec.Platform{Architecture: architecture},
-					published,
-				)
+				indexDescriptor, err := remote.StageIndex(ctx, componentRef.Tag(), published)
 				if err != nil {
 					return err
 				}
@@ -368,10 +376,10 @@ func addComponentImageLayout(ctx context.Context, archives []v1beta1.ImageArchiv
 	return cleanup, nil
 }
 
-func componentReference(destination registry.Reference, component v1beta1.ComponentConfig) (registry.Reference, error) {
+func componentReference(destination ref.Namespace, component v1beta1.ComponentConfig) (ref.Reference, error) {
 	tag := component.Metadata.Version
 	if component.Variant.Flavor != "" {
 		tag += "-" + component.Variant.Flavor
 	}
-	return registry.ParseReference(fmt.Sprintf("%s/%s:%s", destination.Registry, path.Join(destination.Repository, component.Metadata.Name), tag))
+	return ref.NewReference(destination.Registry(), path.Join(destination.Path(), component.Metadata.Name), tag, "")
 }

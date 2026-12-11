@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-// Package zoci contains functions for interacting with Zarf packages stored in OCI registries.
 package zoci
 
 import (
@@ -45,10 +44,10 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
 	err = Retry(ctx, opts.Retries, func() error {
-		trackedRemote := images.NewTrackedTarget(
+		trackedRemote := images.NewTrackedTarget( //nolint:staticcheck // The legacy SDK publishes through an ORAS Go v2 target.
 			r.Repo(),
 			totalSize,
-			images.DefaultReport(r.Log(), "package publish in progress", r.Repo().Reference.String()),
+			images.DefaultReport(r.Log(), "package publish in progress", r.Repo().Reference.String()), //nolint:staticcheck // Use the legacy progress callback type.
 		)
 		trackedRemote.StartReporting(ctx)
 		defer trackedRemote.StopReporting()

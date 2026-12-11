@@ -9,27 +9,29 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"testing"
 
 	goyaml "github.com/goccy/go-yaml"
+	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/errdef"
+	"github.com/oras-project/oras-go/v3/registry/remote/errcode"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
-	"oras.land/oras-go/v2"
-	"oras.land/oras-go/v2/errdef"
+	legacyerrdef "oras.land/oras-go/v2/errdef"
 	"oras.land/oras-go/v2/registry"
-	"oras.land/oras-go/v2/registry/remote"
 )
 
 func defaultTestRemoteOptions() types.RemoteOptions {
@@ -61,26 +63,20 @@ func pullFromRemote(ctx context.Context, t *testing.T, packageRef string, archit
 	return pkgLayout
 }
 
-func createRegistry(ctx context.Context, t *testing.T) registry.Reference {
-	return registry.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "my-namespace",
-	}
+func createRegistry(ctx context.Context, t *testing.T) ref.Namespace {
+	return testutil.OCINamespace(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "my-namespace")
 }
 
 func TestPublishError(t *testing.T) {
 	ctx := context.Background()
 
 	registryURL := testutil.SetupInMemoryRegistryDynamic(ctx, t)
-	defaultRef := registry.Reference{
-		Registry:   registryURL,
-		Repository: "my-namespace",
-	}
+	defaultRef := testutil.OCINamespace(t, registryURL, "my-namespace")
 
 	tt := []struct {
 		name          string
 		packageLayout *layout.PackageLayout
-		ref           registry.Reference
+		ref           ref.Namespace
 		opts          PublishPackageOptions
 		expectErr     error
 	}{
@@ -100,67 +96,44 @@ func TestPublishError(t *testing.T) {
 
 	for _, tc := range tt {
 		t.Run(tc.name, func(t *testing.T) {
-			_, err := PublishPackage(context.Background(), tc.packageLayout, tc.ref, tc.opts)
+			_, err := PublishPackageToRegistry(context.Background(), tc.packageLayout, tc.ref, tc.opts)
 			require.ErrorContains(t, err, tc.expectErr.Error())
 		})
 	}
 }
 
-func TestPublishFromOCIValidation(t *testing.T) {
-	ctx := context.Background()
+func TestLegacyPublishRejectsArtifactDestination(t *testing.T) {
+	destination := registry.Reference{Registry: "registry.example.com", Repository: "team", Reference: "release"}
+	_, err := PublishPackage(t.Context(), nil, destination, PublishPackageOptions{})
+	require.ErrorIs(t, err, legacyerrdef.ErrInvalidReference)
 
-	tt := []struct {
-		name      string
-		src       registry.Reference
-		dst       registry.Reference
-		opts      PublishFromOCIOptions
-		expectErr error
+	_, err = PublishSkeleton(t.Context(), "", destination, PublishSkeletonOptions{})
+	require.ErrorIs(t, err, legacyerrdef.ErrInvalidReference)
+}
+
+func TestCopyPackageToRegistryValidation(t *testing.T) {
+	valid := testutil.OCIReference(t, "example.com", "package", "", "")
+	for _, tc := range []struct {
+		name string
+		src  ref.Reference
+		dst  ref.Reference
+		want string
 	}{
-		{
-			name: "errors if src is not a valid ref",
-			src: registry.Reference{
-				Registry:   "example.com",
-				Repository: "my-namespace",
-			},
-			dst:       registry.Reference{},
-			opts:      PublishFromOCIOptions{},
-			expectErr: errdef.ErrInvalidReference,
-		},
-		{
-			name: "errors if dst is not a valid ref",
-			src: registry.Reference{
-				Registry:   "example.com",
-				Repository: "my-namespace",
-			},
-			dst:       registry.Reference{},
-			opts:      PublishFromOCIOptions{},
-			expectErr: errdef.ErrInvalidReference,
-		},
-		{
-			name: "errors if src's repo name is not the same as dst's",
-			src: registry.Reference{
-				Registry:   "example.com",
-				Repository: "my-namespace",
-			},
-			dst: registry.Reference{
-				Registry:   "example.com",
-				Repository: "my-other-namespace",
-			},
-			opts:      PublishFromOCIOptions{},
-			expectErr: errors.New("source and destination repositories must have the same name"),
-		},
-	}
-
-	for _, tc := range tt {
+		{name: "invalid source", dst: valid, want: "failed to validate source registry"},
+		{name: "invalid destination", src: valid, want: "failed to validate destination registry"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := PublishFromOCI(ctx, tc.src, tc.dst, tc.opts)
-			if tc.expectErr != nil {
-				require.ErrorContains(t, err, tc.expectErr.Error())
-				return
-			}
-			require.NoError(t, err)
+			err := CopyPackageToRegistry(t.Context(), tc.src, tc.dst, PublishFromOCIOptions{})
+			require.ErrorIs(t, err, errdef.ErrInvalidReference)
+			require.ErrorContains(t, err, tc.want)
 		})
 	}
+
+	t.Run("mismatched repository names", func(t *testing.T) {
+		dst := testutil.OCIReference(t, "example.com", "other-package", "", "")
+		err := CopyPackageToRegistry(t.Context(), valid, dst, PublishFromOCIOptions{})
+		require.ErrorContains(t, err, "source and destination repositories must have the same name")
+	})
 }
 
 func TestPublishSkeleton(t *testing.T) {
@@ -195,9 +168,9 @@ func TestPublishSkeleton(t *testing.T) {
 			registryRef := createRegistry(ctx, t)
 
 			// Publish test package
-			ref, err := PublishSkeleton(ctx, tc.path, registryRef, tc.opts)
+			ref, err := PublishSkeletonToRegistry(ctx, tc.path, registryRef, tc.opts)
 			require.NoError(t, err)
-			require.Equal(t, tc.expectedTag, ref.Reference)
+			require.Equal(t, tc.expectedTag, ref.Tag())
 
 			// Read and unmarshall expected
 			data, err := os.ReadFile(filepath.Join(tc.path, layout.ZarfYAML))
@@ -206,16 +179,14 @@ func TestPublishSkeleton(t *testing.T) {
 			err = goyaml.Unmarshal(data, &expectedPkg)
 			require.NoError(t, err)
 			expectedPkg = convert.PackageToV1alpha1(convert.PackageFromV1alpha1(expectedPkg))
-			// This verifies that publish deletes the manifest that is auto created by oras
-			require.NoFileExists(t, expectedPkg.Metadata.Name)
 
-			rmt, err := zoci.NewRemote(ctx, ref.String(), zoci.PlatformForSkeleton(), zoci.RemoteClientOptions{
+			rmt, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(v1alpha1.SkeletonArch), zoci.RemoteClientOptions{
 				RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 			})
 			require.NoError(t, err)
 
 			// Fetch from remote and compare
-			pkg, err := rmt.FetchZarfYAML(ctx)
+			pkg, err := rmt.FetchPackageDefinition(ctx)
 			require.NoError(t, err)
 
 			// HACK(mkcp): Match necessary fields to establish equality
@@ -230,6 +201,32 @@ func TestPublishSkeleton(t *testing.T) {
 			require.Equal(t, expected, pkg)
 		})
 	}
+}
+
+func TestPublishSkeletonLegacyReference(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+
+	published, err := PublishSkeleton(ctx, "testdata/skeleton", registry.Reference{
+		Registry:  address,
+		Reference: "ignored",
+	}, PublishSkeletonOptions{
+		RemoteOptions: defaultTestRemoteOptions(),
+		Tag:           "legacy",
+	})
+	require.NoError(t, err)
+
+	ref, err := ref.Parse(published.String())
+	require.NoError(t, err)
+	require.Equal(t, "simple-package", ref.Repository())
+	require.Equal(t, "legacy", ref.Tag())
+	remote, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(v1alpha1.SkeletonArch), zoci.RemoteClientOptions{
+		RemoteOptions: defaultTestRemoteOptions(),
+	})
+	require.NoError(t, err)
+	pkg, err := remote.FetchPackageDefinition(ctx)
+	require.NoError(t, err)
+	require.Equal(t, v1alpha1.SkeletonArch, pkg.Metadata.Architecture)
 }
 
 func TestPublishPackage(t *testing.T) {
@@ -268,9 +265,9 @@ func TestPublishPackage(t *testing.T) {
 			require.NoError(t, err)
 
 			// Publish test package
-			packageRef, err := PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
+			packageRef, err := PublishPackageToRegistry(ctx, layoutExpected, registryRef, tc.opts)
 			require.NoError(t, err)
-			require.Equal(t, tc.expectedTag, packageRef.Reference)
+			require.Equal(t, tc.expectedTag, packageRef.Tag())
 
 			expectedPkg := layoutExpected.Definition()
 			expectedPkg.Build = api.BuildData{}
@@ -284,63 +281,26 @@ func TestPublishPackage(t *testing.T) {
 }
 
 func TestPublishPackageDirectoryNameCollision(t *testing.T) {
-	tt := []struct {
-		name string
-		path string
-		opts PublishPackageOptions
-	}{
-		{
-			name: "Publish package from directory with subdir matching package name",
-			path: filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"),
-			opts: PublishPackageOptions{
-				RemoteOptions: defaultTestRemoteOptions(),
-			},
-		},
-	}
+	ctx := testutil.TestContext(t)
+	pkgPath := filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst")
+	pkg, err := layout.LoadFromTar(ctx, pkgPath, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
 
-	for _, tc := range tt {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := testutil.TestContext(t)
-			registryRef := createRegistry(ctx, t)
+	// The publish must preserve a working-directory entry named after the package.
+	t.Chdir(t.TempDir())
+	collisionDir := pkg.Definition().Metadata.Name
+	require.NoError(t, os.Mkdir(collisionDir, 0o755))
+	sentinel := filepath.Join(collisionDir, "keep.txt")
+	require.NoError(t, os.WriteFile(sentinel, []byte("keep"), 0o600))
 
-			// We want to pull the package and sure the content is the same as the local package
-			layoutExpected, err := layout.LoadFromTar(ctx, tc.path, layout.PackageLayoutOptions{Filter: filters.Empty()})
-			require.NoError(t, err)
-
-			// Create a temporary directory to use as working directory and
-			// create a subdir with same name as the package to test name collision
-			// https://github.com/zarf-dev/zarf/issues/4148
-			tmpDir := t.TempDir()
-			collisionDir := filepath.Join(tmpDir, "test")
-			err = os.Mkdir(collisionDir, 0o755)
-			require.NoError(t, err)
-
-			// Save original working directory to restore after test
-			origDir, err := os.Getwd()
-			require.NoError(t, err)
-
-			// Change to temp directory
-			err = os.Chdir(tmpDir)
-			require.NoError(t, err)
-
-			// Ensure we restore the original directory
-			t.Cleanup(func() {
-				require.NoError(t, os.Chdir(origDir))
-			})
-
-			// Publish test package
-			packageRef, err := PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
-			require.NoError(t, err)
-
-			expectedPkg := layoutExpected.Definition()
-			expectedPkg.Build = api.BuildData{}
-
-			layoutActual := pullFromRemote(ctx, t, packageRef.String(), "amd64", "", t.TempDir(), defaultTestRemoteOptions())
-			actualPkg := layoutActual.Definition()
-			actualPkg.Build = api.BuildData{}
-			require.Equal(t, expectedPkg, actualPkg, "Uploaded package is not identical to downloaded package")
-		})
-	}
+	_, err = PublishPackageToRegistry(ctx, pkg, createRegistry(ctx, t), PublishPackageOptions{
+		RemoteOptions: defaultTestRemoteOptions(),
+	})
+	require.NoError(t, err)
+	got, err := os.ReadFile(sentinel)
+	require.NoError(t, err)
+	require.Equal(t, "keep", string(got))
 }
 
 func TestPublishPackageDeterministic(t *testing.T) {
@@ -368,12 +328,12 @@ func TestPublishPackageDeterministic(t *testing.T) {
 			require.NoError(t, err)
 
 			// Publish test package
-			packageRef, err := PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
+			packageRef, err := PublishPackageToRegistry(ctx, layoutExpected, registryRef, tc.opts)
 			require.NoError(t, err)
 
 			// Attempt to get the digest
-			platform := oci.PlatformForArch(layoutExpected.Definition().Build.Architecture)
-			remote, err := zoci.NewRemote(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
+			platform := zoci.PlatformForArch(layoutExpected.Definition().Build.Architecture)
+			remote, err := zoci.NewRemote(ctx, packageRef, platform, zoci.RemoteClientOptions{
 				RemoteOptions: tc.opts.RemoteOptions,
 			})
 			require.NoError(t, err)
@@ -382,10 +342,8 @@ func TestPublishPackageDeterministic(t *testing.T) {
 			expectedDigest := desc.Digest.String()
 
 			// Re-publish the package to ensure the digest does not change
-			_, err = PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
+			_, err = PublishPackageToRegistry(ctx, layoutExpected, registryRef, tc.opts)
 			require.NoError(t, err)
-			// Publish creates a local oci manifest file using the package name, which gets deleted
-			require.NoFileExists(t, layoutExpected.Definition().Metadata.Name)
 
 			latestDesc, err := remote.ResolveRoot(ctx)
 			require.NoError(t, err)
@@ -395,73 +353,35 @@ func TestPublishPackageDeterministic(t *testing.T) {
 	}
 }
 
-func TestPublishCopySHA(t *testing.T) {
-	tt := []struct {
-		name             string
-		packageToPublish string
-		opts             PublishPackageOptions
-	}{
-		{
-			name:             "Publish package",
-			packageToPublish: filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"),
-			opts: PublishPackageOptions{
-				RemoteOptions:  defaultTestRemoteOptions(),
-				OCIConcurrency: 3,
-			},
-		},
-	}
+func TestCopyPackageToRegistryPinnedSourceToTag(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	remoteOptions := defaultTestRemoteOptions()
+	pkgPath := filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst")
+	pkg, err := layout.LoadFromTar(ctx, pkgPath, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
 
-	for _, tc := range tt {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := testutil.TestContext(t)
-			registryRef := createRegistry(ctx, t)
+	src, err := PublishPackageToRegistry(ctx, pkg, createRegistry(ctx, t), PublishPackageOptions{RemoteOptions: remoteOptions})
+	require.NoError(t, err)
+	repo := testutil.NewRepo(t, src.Registry()+"/"+src.Repository())
+	index, err := repo.Resolve(ctx, src.Tag())
+	require.NoError(t, err)
+	src = testutil.OCIReference(t, src.Registry(), src.Repository(), "absent-source-tag", index.Digest.String())
 
-			// We want to pull the package and sure the content is the same as the local package
-			layoutExpected, err := layout.LoadFromTar(ctx, tc.packageToPublish, layout.PackageLayoutOptions{})
-			require.NoError(t, err)
+	namespace := createRegistry(ctx, t)
+	dst := testutil.OCIReference(t, namespace.Registry(), namespace.Path()+"/"+pkg.Definition().Metadata.Name, "copied", "")
+	arch := pkg.Definition().Build.Architecture
+	require.NoError(t, CopyPackageToRegistry(ctx, src, dst, PublishFromOCIOptions{
+		RemoteOptions: remoteOptions,
+		Architecture:  arch,
+	}))
 
-			// Publish test package
-			srcRef, err := PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
-			require.NoError(t, err)
-
-			// Setup destination registry
-			dstRegistryRef := createRegistry(ctx, t)
-
-			// This gets the test package digest from the first package publish
-			localRepo := &remote.Repository{PlainHTTP: true}
-			localRepo.Reference = srcRef
-			indexDesc, err := oras.Resolve(ctx, localRepo, srcRef.String(), oras.ResolveOptions{})
-			require.NoError(t, err)
-			src := fmt.Sprintf("%s@%s", srcRef, indexDesc.Digest)
-			srcRefWithDigest, err := registry.ParseReference(src)
-			require.NoError(t, err)
-
-			dst := fmt.Sprintf("%s/%s", dstRegistryRef.String(), "test:0.0.1")
-			dstRef, err := registry.ParseReference(dst)
-			require.NoError(t, err)
-
-			opts := PublishFromOCIOptions{
-				RemoteOptions:  tc.opts.RemoteOptions,
-				Architecture:   layoutExpected.Definition().Build.Architecture,
-				OCIConcurrency: tc.opts.OCIConcurrency,
-			}
-
-			// Publish test package to the destination registry
-			err = PublishFromOCI(ctx, srcRefWithDigest, dstRef, opts)
-			require.NoError(t, err)
-
-			// This verifies that publish deletes the manifest that is auto created by oras
-			require.NoFileExists(t, layoutExpected.Definition().Metadata.Name)
-
-			pkgRefSha := fmt.Sprintf("%s@%s", dstRef.String(), indexDesc.Digest)
-
-			layoutActual := pullFromRemote(ctx, t, pkgRefSha, layoutExpected.Definition().Build.Architecture, "", t.TempDir(), defaultTestRemoteOptions())
-			require.Equal(t, layoutExpected.Definition(), layoutActual.Definition(), "Uploaded package is not identical to downloaded package")
-		})
-	}
+	pulled := pullFromRemote(ctx, t, dst.String(), arch, "", t.TempDir(), remoteOptions)
+	t.Cleanup(func() { require.NoError(t, pulled.Cleanup()) })
+	require.Equal(t, pkg.Definition(), pulled.Definition())
 }
 
-func TestPublishFromOCITransportNegotiation(t *testing.T) {
+func TestCopyPackageToRegistryTransportNegotiation(t *testing.T) {
 	const (
 		username = "source-user"
 		password = "source-password"
@@ -475,24 +395,17 @@ func TestPublishFromOCITransportNegotiation(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	sourceRef, err := PublishPackage(ctx, layoutExpected, registry.Reference{
-		Registry:   sourceAddress,
-		Repository: "my-namespace",
-	}, PublishPackageOptions{
+	sourceRef, err := PublishPackageToRegistry(ctx, layoutExpected, testutil.OCINamespace(t, sourceAddress, "my-namespace"), PublishPackageOptions{
 		RemoteOptions: types.RemoteOptions{InsecureSkipTLSVerify: true},
 	})
 	require.NoError(t, err)
 
-	destinationRef := registry.Reference{
-		Registry:   destinationAddress,
-		Repository: sourceRef.Repository,
-		Reference:  sourceRef.Reference,
-	}
+	destinationRef := testutil.OCIReference(t, destinationAddress, sourceRef.Repository(), sourceRef.Tag(), "")
 	remoteOptions := types.RemoteOptions{
 		PlainHTTP:             true,
 		InsecureSkipTLSVerify: true,
 	}
-	require.NoError(t, PublishFromOCI(ctx, sourceRef, destinationRef, PublishFromOCIOptions{
+	require.NoError(t, CopyPackageToRegistry(ctx, sourceRef, destinationRef, PublishFromOCIOptions{
 		Architecture:  layoutExpected.Definition().Build.Architecture,
 		RemoteOptions: remoteOptions,
 	}))
@@ -501,7 +414,7 @@ func TestPublishFromOCITransportNegotiation(t *testing.T) {
 	require.Equal(t, layoutExpected.Definition(), layoutActual.Definition(), "copied package must retain metadata and layers")
 }
 
-func TestPublishFromOCIWithPlainHTTPSourceAndMTLSDestination(t *testing.T) {
+func TestCopyPackageToRegistryWithPlainHTTPSourceAndMTLSDestination(t *testing.T) {
 	ctx := ocischeme.WithNegotiator(testutil.TestContext(t), ocischeme.New(ocischeme.Options{}))
 	source := createRegistry(ctx, t)
 	destination, destinationTLS := testutil.SetupInMemoryRegistryMTLS(ctx, t)
@@ -510,18 +423,17 @@ func TestPublishFromOCIWithPlainHTTPSourceAndMTLSDestination(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
 
 	remoteOptions := types.RemoteOptions{PlainHTTP: true}
-	sourceRef, err := PublishPackage(ctx, pkg, source, PublishPackageOptions{RemoteOptions: remoteOptions})
+	sourceRef, err := PublishPackageToRegistry(ctx, pkg, source, PublishPackageOptions{RemoteOptions: remoteOptions})
 	require.NoError(t, err)
-	destinationRef := sourceRef
-	destinationRef.Registry = destination
+	destinationRef := testutil.OCIReference(t, destination, sourceRef.Repository(), sourceRef.Tag(), sourceRef.Digest())
 	opts := PublishFromOCIOptions{
 		Architecture:  pkg.Definition().Build.Architecture,
 		RemoteOptions: remoteOptions,
 	}
-	require.ErrorContains(t, PublishFromOCI(ctx, sourceRef, destinationRef, opts), "could not instantiate destination remote")
+	require.ErrorContains(t, CopyPackageToRegistry(ctx, sourceRef, destinationRef, opts), "could not instantiate destination remote")
 
 	opts.DestinationRegistryTLS = &destinationTLS
-	require.NoError(t, PublishFromOCI(ctx, sourceRef, destinationRef, opts))
+	require.NoError(t, CopyPackageToRegistry(ctx, sourceRef, destinationRef, opts))
 	copied, err := LoadPackage(ctx, "oci://"+destinationRef.String(), LoadOptions{
 		Architecture: opts.Architecture,
 		RegistryTLS:  &destinationTLS,
@@ -546,10 +458,7 @@ func TestSignOCITransportNegotiation(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	sourceRef, err := PublishPackage(ctx, layoutExpected, registry.Reference{
-		Registry:   sourceAddress,
-		Repository: "my-namespace",
-	}, PublishPackageOptions{
+	sourceRef, err := PublishPackageToRegistry(ctx, layoutExpected, testutil.OCINamespace(t, sourceAddress, "my-namespace"), PublishPackageOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)
@@ -580,10 +489,7 @@ func TestSignOCITransportNegotiation(t *testing.T) {
 	signOpts.Password = "password"
 	require.NoError(t, sourceLayout.SignPackage(ctx, &signOpts))
 
-	destinationRef, err := PublishPackage(ctx, sourceLayout, registry.Reference{
-		Registry:   destinationAddress,
-		Repository: sourceRef.Repository,
-	}, PublishPackageOptions{
+	destinationRef, err := PublishPackageToRegistry(ctx, sourceLayout, testutil.OCINamespace(t, destinationAddress, sourceRef.Repository()), PublishPackageOptions{
 		RemoteOptions: remoteOptions,
 	})
 	require.NoError(t, err)
@@ -622,7 +528,7 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, tarPath, layout.PackageLayoutOptions{Filter: filters.Empty()})
 	require.NoError(t, err)
 
-	packageRef, err := PublishPackage(ctx, layoutExpected, registryRef, PublishPackageOptions{
+	packageRef, err := PublishPackageToRegistry(ctx, layoutExpected, registryRef, PublishPackageOptions{
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
 	require.NoError(t, err)
@@ -666,70 +572,109 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 	require.NoError(t, err, "images directory should exist when pulled without Connected")
 }
 
-func TestPublishCopyTag(t *testing.T) {
-	tt := []struct {
-		name             string
-		packageToPublish string
-		opts             PublishPackageOptions
-		dstTag           string
+func TestCopyPackageDestinationPrecedence(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	remoteOptions := defaultTestRemoteOptions()
+	packagePath := filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst")
+	pkg, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
+	sourceRef, err := PublishPackageToRegistry(ctx, pkg, createRegistry(ctx, t), PublishPackageOptions{RemoteOptions: remoteOptions})
+	require.NoError(t, err)
+	index, err := testutil.NewRepo(t, sourceRef.Registry()+"/"+sourceRef.Repository()).Resolve(ctx, sourceRef.Tag())
+	require.NoError(t, err)
+	// The source tag is intentionally absent from the registry to exercise the digest pin.
+	sourceRef = testutil.OCIReference(t, sourceRef.Registry(), sourceRef.Repository(), "source-tag", index.Digest.String())
+	platform := zoci.PlatformForArch(pkg.Definition().Build.Architecture)
+	options := zoci.RemoteClientOptions{RemoteOptions: remoteOptions}
+	source, err := zoci.NewRemote(ctx, sourceRef, platform, options)
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name           string
+		override       string
+		destinationTag string
+		want           string
 	}{
-		{
-			name:             "Publish package",
-			packageToPublish: filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"),
-			opts: PublishPackageOptions{
-				RemoteOptions:  defaultTestRemoteOptions(),
-				OCIConcurrency: 3,
-			},
-			dstTag: "0.0.1",
-		},
-		{
-			name:             "Publish package with tag override",
-			packageToPublish: filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"),
-			opts: PublishPackageOptions{
-				RemoteOptions:  defaultTestRemoteOptions(),
-				OCIConcurrency: 3,
-			},
-			dstTag: "latest",
-		},
-	}
-
-	for _, tc := range tt {
+		{name: "explicit override", override: "override", destinationTag: "dst-tag", want: "override"},
+		{name: "destination tag", destinationTag: "dst-tag", want: "dst-tag"},
+		{name: "source tag", want: "source-tag"},
+	} {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := testutil.TestContext(t)
-			registryRef := createRegistry(ctx, t)
-
-			// We want to pull the package and sure the content is the same as the local package
-			layoutExpected, err := layout.LoadFromTar(ctx, tc.packageToPublish, layout.PackageLayoutOptions{})
+			destinationRef := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), "test", tc.destinationTag, "")
+			destination, err := zoci.NewRemote(ctx, destinationRef, platform, options)
 			require.NoError(t, err)
-
-			// Publish test package
-			srcRef, err := PublishPackage(ctx, layoutExpected, registryRef, tc.opts)
+			require.NoError(t, zoci.CopyPackage(ctx, source, destination, zoci.PublishOptions{Tag: tc.override, Retries: 1}))
+			published, err := destination.Repo().Resolve(ctx, tc.want)
 			require.NoError(t, err)
-
-			dstRegistryRef := createRegistry(ctx, t)
-
-			dst := fmt.Sprintf("%s/%s:%s", dstRegistryRef.String(), "test", tc.dstTag)
-			dstRegistry, err := registry.ParseReference(dst)
-			require.NoError(t, err)
-
-			opts := PublishFromOCIOptions{
-				RemoteOptions:  tc.opts.RemoteOptions,
-				Architecture:   layoutExpected.Definition().Build.Architecture,
-				OCIConcurrency: tc.opts.OCIConcurrency,
-			}
-
-			// Publish test package
-			err = PublishFromOCI(ctx, srcRef, dstRegistry, opts)
-			require.NoError(t, err)
-
-			// This verifies that publish deletes the manifest that is auto created by oras
-			require.NoFileExists(t, layoutExpected.Definition().Metadata.Name)
-
-			require.Equal(t, tc.dstTag, dstRegistry.Reference)
-
-			layoutActual := pullFromRemote(ctx, t, dstRegistry.String(), layoutExpected.Definition().Build.Architecture, "", t.TempDir(), defaultTestRemoteOptions())
-
-			require.Equal(t, layoutExpected.Definition(), layoutActual.Definition(), "Uploaded package is not identical to downloaded package")
+			require.Equal(t, index.Digest, published.Digest)
 		})
 	}
+}
+
+func TestCopyPackageToRegistryByDigest(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	remoteOptions := defaultTestRemoteOptions()
+	sourceNamespace := createRegistry(ctx, t)
+	var source ref.Reference
+	for _, arch := range []string{"amd64", "arm64"} {
+		location, err := Create(ctx, "../../test/packages/11-simple-package", "oci://"+sourceNamespace.String(), CreateOptions{
+			Architecture:  arch,
+			CachePath:     t.TempDir(),
+			SkipSBOM:      true,
+			RemoteOptions: remoteOptions,
+		})
+		require.NoError(t, err)
+		source, err = ref.Parse(location)
+		require.NoError(t, err)
+	}
+	repo := testutil.NewRepo(t, source.Registry()+"/"+source.Repository())
+	index, err := repo.Resolve(ctx, source.Tag())
+	require.NoError(t, err)
+	platform := zoci.PlatformForArch("amd64")
+	manifest, err := oras.Resolve(ctx, repo, source.Tag(), oras.ResolveOptions{TargetPlatform: &platform})
+	require.NoError(t, err)
+	opts := PublishFromOCIOptions{Architecture: platform.Architecture, RemoteOptions: remoteOptions, Retries: 1}
+
+	for _, tc := range []struct {
+		name              string
+		sourceDigest      string
+		destinationDigest string
+	}{
+		{name: "manifest pin", sourceDigest: manifest.Digest.String()},
+		{name: "multi-platform index pin", sourceDigest: index.Digest.String(), destinationDigest: index.Digest.String()},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := testutil.OCIReference(t, source.Registry(), source.Repository(), "", tc.sourceDigest)
+			dst := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), source.Repository(), "", tc.destinationDigest)
+			require.NoError(t, CopyPackageToRegistry(ctx, src, dst, opts))
+
+			destination := testutil.NewRepo(t, dst.Registry()+"/"+dst.Repository())
+			root, report, err := oras.Verify(ctx, destination, tc.sourceDigest, oras.DefaultVerifyOptions)
+			require.NoError(t, err)
+			require.Equal(t, tc.sourceDigest, root.Digest.String())
+			require.Empty(t, report.Failed)
+			err = destination.Tags(ctx, "", func(tags []string) error {
+				require.Empty(t, tags)
+				return nil
+			})
+			if err != nil {
+				// Distribution returns 404 for a repository published only by digest.
+				var response *errcode.ErrorResponse
+				require.ErrorAs(t, err, &response)
+				require.Equal(t, http.StatusNotFound, response.StatusCode)
+			}
+		})
+	}
+
+	t.Run("rejects a mismatched destination digest before copying", func(t *testing.T) {
+		dst := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), source.Repository(), "", manifest.Digest.String())
+		err := CopyPackageToRegistry(ctx, source, dst, opts)
+		require.ErrorContains(t, err, "destination digest "+dst.Digest()+" does not match source digest "+index.Digest.String())
+
+		destination := testutil.NewRepo(t, dst.Registry()+"/"+dst.Repository())
+		exists, err := destination.Exists(ctx, manifest)
+		require.NoError(t, err)
+		require.False(t, exists)
+	})
 }

@@ -14,8 +14,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"k8s.io/client-go/kubernetes/fake"
-	"oras.land/oras-go/v2/registry"
 
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
@@ -42,10 +42,10 @@ components:
   - name: empty
 `
 	require.NoError(t, os.WriteFile(filepath.Join(source, layout.ZarfYAML), []byte(definition), 0o600))
-	var ref string
+	var sourceRef string
 	for _, arch := range []string{"amd64", "arm64"} {
 		var err error
-		ref, err = Create(ctx, source, "oci://"+reg.String(), CreateOptions{Architecture: arch, CachePath: t.TempDir(), SkipSBOM: true, RemoteOptions: defaultTestRemoteOptions()})
+		sourceRef, err = Create(ctx, source, "oci://"+reg.String(), CreateOptions{Architecture: arch, CachePath: t.TempDir(), SkipSBOM: true, RemoteOptions: defaultTestRemoteOptions()})
 		require.NoError(t, err)
 	}
 	for _, tt := range []struct{ name, option, want string }{
@@ -54,13 +54,13 @@ components:
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Run("load", func(t *testing.T) {
-				pkgLayout, err := LoadPackage(ctx, "oci://"+ref, LoadOptions{Architecture: tt.option, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
+				pkgLayout, err := LoadPackage(ctx, "oci://"+sourceRef, LoadOptions{Architecture: tt.option, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
 				require.Equal(t, tt.want, pkgLayout.Definition().Metadata.Architecture)
 			})
 			t.Run("pull", func(t *testing.T) {
-				archive, err := Pull(ctx, "oci://"+ref, t.TempDir(), PullOptions{Architecture: tt.option, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
+				archive, err := Pull(ctx, "oci://"+sourceRef, t.TempDir(), PullOptions{Architecture: tt.option, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
 				require.NoError(t, err)
 				pulled, err := layout.LoadFromTar(ctx, archive, layout.PackageLayoutOptions{})
 				require.NoError(t, err)
@@ -69,7 +69,7 @@ components:
 			})
 			t.Run("digest", func(t *testing.T) {
 				// Obtain a verified baseline without depending on the pull subtest.
-				archive, err := Pull(ctx, "oci://"+ref, t.TempDir(), PullOptions{Architecture: tt.want, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
+				archive, err := Pull(ctx, "oci://"+sourceRef, t.TempDir(), PullOptions{Architecture: tt.want, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
 				require.NoError(t, err)
 				baseline, err := layout.LoadFromTar(ctx, archive, layout.PackageLayoutOptions{})
 				require.NoError(t, err)
@@ -77,16 +77,15 @@ components:
 				require.Equal(t, tt.want, baseline.Definition().Metadata.Architecture)
 				wantDigest, err := PackageDigest(ctx, archive, PackageDigestOptions{})
 				require.NoError(t, err)
-				digest, err := PackageDigest(ctx, "oci://"+ref, PackageDigestOptions{Architecture: tt.option, RemoteOptions: defaultTestRemoteOptions()})
+				digest, err := PackageDigest(ctx, "oci://"+sourceRef, PackageDigestOptions{Architecture: tt.option, RemoteOptions: defaultTestRemoteOptions()})
 				require.NoError(t, err)
 				require.Equal(t, wantDigest, digest)
 			})
 			t.Run("copy", func(t *testing.T) {
-				src, err := registry.ParseReference(ref)
+				src, err := ref.Parse(sourceRef)
 				require.NoError(t, err)
-				dst := src
-				dst.Reference = "copy-" + tt.want
-				require.NoError(t, PublishFromOCI(ctx, src, dst, PublishFromOCIOptions{Architecture: tt.option, RemoteOptions: defaultTestRemoteOptions()}))
+				dst := testutil.OCIReference(t, src.Registry(), src.Repository(), "copy-"+tt.want, "")
+				require.NoError(t, CopyPackageToRegistry(ctx, src, dst, PublishFromOCIOptions{Architecture: tt.option, RemoteOptions: defaultTestRemoteOptions()}))
 				copied, err := LoadPackage(ctx, "oci://"+dst.String(), LoadOptions{Architecture: tt.want, CachePath: t.TempDir(), RemoteOptions: defaultTestRemoteOptions()})
 				require.NoError(t, err)
 				t.Cleanup(func() { require.NoError(t, copied.Cleanup()) })

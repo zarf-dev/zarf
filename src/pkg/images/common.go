@@ -19,13 +19,14 @@ import (
 	"github.com/google/go-containerregistry/pkg/crane"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3/content"
+	"github.com/oras-project/oras-go/v3/registry/remote/retry"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/state"
-	"oras.land/oras-go/v2/content"
 	orasRemote "oras.land/oras-go/v2/registry/remote"
 	"oras.land/oras-go/v2/registry/remote/auth"
 	"oras.land/oras-go/v2/registry/remote/credentials"
-	"oras.land/oras-go/v2/registry/remote/retry"
+	retryv2 "oras.land/oras-go/v2/registry/remote/retry"
 )
 
 // RegistryOverride describes an override for a specific registry.
@@ -127,20 +128,24 @@ func addNameAnnotationsToDesc(desc ocispec.Descriptor, ref string) ocispec.Descr
 }
 
 // NewAuthClientFromDocker creates an ORAS auth client from the default Docker credentials store.
+//
+// Deprecated: Use [github.com/zarf-dev/zarf/src/pkg/oci/v2.NewAuthClientFromDocker].
+//
+// TODO: Delete on or after v1.16.0.
 func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}) (_ *auth.Client, err error) {
 	credStore, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
 	if err != nil {
 		return nil, fmt.Errorf("failed to get credentials: %w", err)
 	}
 
-	transport, err := orasTransport(insecureSkipTLSVerify, responseHeaderTimeout)
+	transport, err := registryTransport(insecureSkipTLSVerify, responseHeaderTimeout)
 	if err != nil {
 		return nil, err
 	}
 
 	client := &auth.Client{
 		Client: &http.Client{
-			Transport: transport,
+			Transport: retryv2.NewTransport(transport),
 		},
 		Cache:      auth.NewCache(),
 		Credential: credentials.Credential(credStore),
@@ -169,16 +174,22 @@ func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, re
 }
 
 func orasTransport(insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration) (*retry.Transport, error) {
+	transport, err := registryTransport(insecureSkipTLSVerify, responseHeaderTimeout)
+	if err != nil {
+		return nil, err
+	}
+	return retry.NewTransport(transport), nil
+}
+
+func registryTransport(insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration) (*http.Transport, error) {
 	transport, ok := http.DefaultTransport.(*http.Transport)
 	if !ok {
 		return nil, errors.New("could not get default transport")
 	}
 	transport = transport.Clone()
-	// Enable / Disable TLS verification based on the config
 	transport.TLSClientConfig = &tls.Config{InsecureSkipVerify: insecureSkipTLSVerify}
-	// Users frequently run into servers hanging indefinitely, if the server doesn't send headers in 10 seconds then we timeout to avoid this
 	transport.ResponseHeaderTimeout = responseHeaderTimeout
-	return retry.NewTransport(transport), nil
+	return transport, nil
 }
 
 // unwrapRetryTransport returns rt's underlying RoundTripper if rt is an oras-go

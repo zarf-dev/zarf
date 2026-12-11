@@ -13,28 +13,27 @@ import (
 	_ "github.com/distribution/distribution/v3/registry/storage/driver/inmemory" // used for docker test registry
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
-	"oras.land/oras-go/v2/registry"
 )
 
 type PublishDeploySuiteTestSuite struct {
 	suite.Suite
 	*require.Assertions
-	Reference   registry.Reference
+	Reference   ref.Reference
 	PackagesDir string
 }
 
-var badDeployRef = registry.Reference{
-	Registry:   "localhost:5000",
-	Repository: "zarf-test",
-	Reference:  "bad-tag",
-}
+const badDeployRef = "localhost:5000/zarf-test:bad-tag"
 
 func (suite *PublishDeploySuiteTestSuite) SetupSuite() {
 	suite.Assertions = require.New(suite.T())
 	suite.PackagesDir = suite.T().TempDir()
-	suite.Reference.Registry = testutil.SetupInMemoryRegistry(testutil.TestContext(suite.T()), suite.T(), 31889)
+	address := testutil.SetupInMemoryRegistry(testutil.TestContext(suite.T()), suite.T(), 31889)
+	suite.Reference = testutil.OCIReference(suite.T(), address, "", "", "")
 }
 
 func (suite *PublishDeploySuiteTestSuite) TearDownSuite() {
@@ -101,17 +100,26 @@ func TestPublishPackageMTLS(t *testing.T) {
 	cache := t.TempDir()
 
 	sourceNamespace := "oci://" + source + "/packages"
-	destinationNamespace := "oci://" + destination + "/packages"
+	destinationNamespace := destination + "/packages"
 	const packageRef = "/simple-package:0.0.1"
-	stdout, stderr, err := e2e.Zarf(t, "package", "create", "src/test/packages/11-simple-package",
-		"--output", sourceNamespace, "--cache", cache, "--skip-sbom", "--confirm",
-		"--destination-tls-ca", sourceCA,
-		"--destination-tls-cert", sourceCert,
-		"--destination-tls-key", sourceKey)
-	require.NoError(t, err, stdout, stderr)
+	for _, arch := range []string{"amd64", "arm64"} {
+		stdout, stderr, err := e2e.Zarf(t, "package", "create", "src/test/packages/11-simple-package",
+			"--output", sourceNamespace, "--architecture", arch, "--cache", cache, "--skip-sbom", "--confirm",
+			"--destination-tls-ca", sourceCA,
+			"--destination-tls-cert", sourceCert,
+			"--destination-tls-key", sourceKey)
+		require.NoError(t, err, stdout, stderr)
+	}
+	ref, err := ref.Parse(sourceNamespace + packageRef)
+	require.NoError(t, err)
+	remote, err := oci.NewRemote(ctx, ref, zoci.PlatformForArch("amd64"), oci.WithRegistryTLS(&sourceTLS))
+	require.NoError(t, err)
+	index, err := remote.Repo().Resolve(ctx, ref.Tag())
+	require.NoError(t, err)
+	ref = testutil.OCIReference(t, ref.Registry(), ref.Repository(), ref.Tag(), index.Digest.String())
 
-	stdout, stderr, err = e2e.Zarf(t, "package", "publish", sourceNamespace+packageRef, destinationNamespace,
-		"--cache", cache, "--plain-http",
+	stdout, stderr, err := e2e.Zarf(t, "package", "publish", "oci://"+ref.String(), destinationNamespace+"/",
+		"--architecture", "amd64", "--cache", cache, "--plain-http",
 		"--source-tls-ca", sourceCA,
 		"--source-tls-cert", sourceCert,
 		"--source-tls-key", sourceKey,
@@ -120,8 +128,8 @@ func TestPublishPackageMTLS(t *testing.T) {
 		"--destination-tls-key", destinationKey)
 	require.NoError(t, err, stdout, stderr)
 
-	stdout, stderr, err = e2e.Zarf(t, "package", "inspect", "definition", destinationNamespace+packageRef,
-		"--cache", cache,
+	stdout, stderr, err = e2e.Zarf(t, "package", "inspect", "definition", "oci://"+destinationNamespace+packageRef,
+		"--architecture", "amd64", "--cache", cache,
 		"--source-tls-ca", destinationCA,
 		"--source-tls-cert", destinationCert,
 		"--source-tls-key", destinationKey)
@@ -145,8 +153,7 @@ func (suite *PublishDeploySuiteTestSuite) Test_1_Deploy() {
 	suite.T().Log("E2E: Package Deploy oci://")
 
 	// Build the fully qualified reference.
-	suite.Reference.Repository = "helm-charts"
-	suite.Reference.Reference = "0.0.1"
+	suite.Reference = testutil.OCIReference(suite.T(), suite.Reference.Registry(), "helm-charts", "0.0.1", "")
 	ref := suite.Reference.String()
 
 	// Deploy the package via OCI.
@@ -158,7 +165,7 @@ func (suite *PublishDeploySuiteTestSuite) Test_1_Deploy() {
 	suite.NoError(err, stdOut, stdErr)
 
 	// Test deploy w/ bad ref.
-	_, stdErr, err = e2e.Zarf(suite.T(), "package", "deploy", "oci://"+badDeployRef.String(), "--plain-http", "--confirm")
+	_, stdErr, err = e2e.Zarf(suite.T(), "package", "deploy", "oci://"+badDeployRef, "--plain-http", "--confirm")
 	suite.Error(err, stdErr)
 }
 
