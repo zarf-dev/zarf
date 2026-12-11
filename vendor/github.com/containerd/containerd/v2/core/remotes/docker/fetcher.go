@@ -26,6 +26,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"sync"
 
@@ -118,11 +119,7 @@ func newPipeWriter(bufPool *bufferPool) (*pipeReader, *pipeWriter) {
 		bufPool: bufPool,
 		buf:     nil,
 	}
-	return &pipeReader{
-			pipe: p,
-		}, &pipeWriter{
-			pipe: p,
-		}
+	return &pipeReader{pipe: p}, &pipeWriter{pipe: p}
 }
 
 // Read implements the standard Read interface: it reads data from the pipe,
@@ -268,6 +265,13 @@ func (r dockerFetcher) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.R
 		return nil, err
 	}
 
+	if r.warningHandler != nil {
+		ctx = context.WithValue(ctx, warningSourceKey{}, WarningSource{
+			Desc:   &desc,
+			Digest: &desc.Digest,
+		})
+	}
+
 	return newHTTPReadSeeker(desc.Size, func(offset int64) (io.ReadCloser, error) {
 		// firstly try fetch via external urls
 		for _, us := range desc.URLs {
@@ -280,6 +284,7 @@ func (r dockerFetcher) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.R
 				log.G(ctx).Debug("non-http(s) alternative url is unsupported")
 				continue
 			}
+
 			ctx = log.WithLogger(ctx, log.G(ctx).WithField("url", u))
 			log.G(ctx).Info("request")
 
@@ -364,7 +369,6 @@ func (r dockerFetcher) Fetch(ctx context.Context, desc ocispec.Descriptor) (io.R
 		}
 
 		return nil, firstErr
-
 	})
 }
 
@@ -416,6 +420,12 @@ func (r dockerFetcher) FetchByDigest(ctx context.Context, dgst digest.Digest, op
 	ctx, err := ContextWithRepositoryScope(ctx, r.refspec, false)
 	if err != nil {
 		return nil, desc, err
+	}
+
+	if r.warningHandler != nil {
+		ctx = context.WithValue(ctx, warningSourceKey{}, WarningSource{
+			Digest: &dgst,
+		})
 	}
 
 	var (
@@ -541,9 +551,10 @@ func (r dockerFetcher) open(ctx context.Context, req *request, mediatype string,
 	if parallelism > 1 {
 		// If we have a content length, we can use multiple requests to fetch
 		// the content in parallel. This will make download of bigger bodies
-		// faster, at the cost of parallelism more requests and max
-		// ~(max_parallelism * goroutine footprint) memory usage. The goroutine
-		// footprint should be: the goroutine stack + pipe buffer size
+		// faster, at the cost of more requests. The producer sends chunk i to
+		// a worker only after the reader has consumed chunk i-parallelism. A
+		// layer therefore holds at most parallelism chunk buffers of chunkSize
+		// each.
 		numChunks := remaining / chunkSize
 		if numChunks*chunkSize < remaining {
 			numChunks++
@@ -655,8 +666,8 @@ func (r dockerFetcher) open(ctx context.Context, req *request, mediatype string,
 		}
 	}
 
-	for i := len(encoding) - 1; i >= 0; i-- {
-		algorithm := strings.ToLower(encoding[i])
+	for _, value := range slices.Backward(encoding) {
+		algorithm := strings.ToLower(value)
 		switch algorithm {
 		case "zstd":
 			r, err := zstd.NewReader(body.ReadCloser,
