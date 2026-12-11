@@ -180,7 +180,7 @@ func TestVerifyImageManifests(t *testing.T) {
 	}
 }
 
-func TestPinnedManifestDigest(t *testing.T) {
+func TestApplicableManifestDeclaration(t *testing.T) {
 	t.Parallel()
 	const (
 		digestA = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
@@ -190,17 +190,17 @@ func TestPinnedManifestDigest(t *testing.T) {
 		name    string
 		image   api.Image
 		arch    string
-		want    string
+		want    api.ImageManifest
 		wantErr string
 	}{
 		{
-			name: "tag reference returns applicable digest",
+			name: "tag reference returns applicable declaration",
 			image: api.Image{Name: "example.com/app:1.0", Manifests: []api.ImageManifest{
 				{Platform: "linux/arm64", Digest: digestB},
 				{Platform: "linux/amd64", Digest: digestA},
 			}},
 			arch: "amd64",
-			want: digestA,
+			want: api.ImageManifest{Platform: "linux/amd64", Digest: digestA},
 		},
 		{
 			name: "declared variant applies to its architecture",
@@ -208,7 +208,16 @@ func TestPinnedManifestDigest(t *testing.T) {
 				{Platform: "linux/arm64/v8", Digest: digestB},
 			}},
 			arch: "arm64",
-			want: digestB,
+			want: api.ImageManifest{Platform: "linux/arm64/v8", Digest: digestB},
+		},
+		{
+			name: "undigested declaration is returned for selection",
+			image: api.Image{Name: "example.com/app:1.0", Manifests: []api.ImageManifest{
+				{Platform: "linux/amd64"},
+				{Platform: "linux/arm/v6"},
+			}},
+			arch: "arm",
+			want: api.ImageManifest{Platform: "linux/arm/v6"},
 		},
 		{
 			name: "digest reference ignores declarations",
@@ -232,7 +241,7 @@ func TestPinnedManifestDigest(t *testing.T) {
 			t.Parallel()
 			refInfo, err := transform.ParseImageRef(tt.image.Name)
 			require.NoError(t, err)
-			got, err := pinnedManifestDigest(tt.image, refInfo, tt.arch)
+			got, err := applicableManifestDeclaration(tt.image, refInfo, tt.arch)
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
 				return

@@ -34,6 +34,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/internal/dns"
+	"github.com/zarf-dev/zarf/src/internal/imageplatform"
 	"github.com/zarf-dev/zarf/src/pkg/archive"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	orasCache "github.com/zarf-dev/zarf/src/pkg/oci/cache"
@@ -57,13 +58,18 @@ type PullOptions struct {
 	PlainHTTP bool
 }
 
-// ImageRequest pairs an image with its source and an optional manifest digest pin. An empty Source means registry.
+// ImageRequest pairs an image with its source and an optional manifest digest pin or manifest platform. An empty
+// Source means registry.
 type ImageRequest struct {
 	Image  transform.Image
 	Source api.ImageSource
 	// ManifestDigest, when set on a tag-based registry image, selects this image manifest digest from the
 	// image's repository instead of resolving the tag. It is ignored for digest-based references and daemon sources.
 	ManifestDigest string
+	// ManifestPlatform, when set on a tag-based registry image without ManifestDigest, selects the single
+	// manifest in the tag's image index, including nested indexes, that matches this os/architecture[/variant]
+	// declaration instead of the first linux/<Arch> manifest. It is ignored for digest-based references and daemon sources.
+	ManifestPlatform string
 }
 
 type imagePullInfo struct {
@@ -94,28 +100,44 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 		return nil, fmt.Errorf("destination directory is required")
 	}
 	uniqueImages := make([]ImageRequest, 0, len(imageList))
+	platformKeys := make([]string, 0, len(imageList))
 	seen := make(map[string]int, len(imageList))
 	for _, request := range imageList {
 		request.Source = request.Source.GetSource()
 		ref := request.Image.Reference
+		var platformKey string
+		if request.ManifestPlatform != "" {
+			constraint, err := imageplatform.Parse(request.ManifestPlatform)
+			if err != nil {
+				return nil, fmt.Errorf("image %q has invalid manifest platform %q: %w", ref, request.ManifestPlatform, err)
+			}
+			platformKey = constraint.Key()
+		}
 		i, exists := seen[ref]
 		if !exists {
 			seen[ref] = len(uniqueImages)
 			uniqueImages = append(uniqueImages, request)
+			platformKeys = append(platformKeys, platformKey)
 			continue
 		}
 		previous := uniqueImages[i]
 		if previous.Source != request.Source {
 			return nil, fmt.Errorf("image %q has conflicting sources %q and %q", ref, previous.Source, request.Source)
 		}
-		if request.ManifestDigest == "" || request.ManifestDigest == previous.ManifestDigest {
-			continue
+		if request.ManifestDigest != "" && request.ManifestDigest != previous.ManifestDigest {
+			if previous.ManifestDigest != "" {
+				return nil, fmt.Errorf("image %q has conflicting manifest digests %q and %q", ref, previous.ManifestDigest, request.ManifestDigest)
+			}
+			// The image layout stores one root per reference, so the pinned request wins.
+			uniqueImages[i].ManifestDigest = request.ManifestDigest
 		}
-		if previous.ManifestDigest != "" {
-			return nil, fmt.Errorf("image %q has conflicting manifest digests %q and %q", ref, previous.ManifestDigest, request.ManifestDigest)
+		if platformKey != "" && platformKey != platformKeys[i] {
+			if platformKeys[i] != "" {
+				return nil, fmt.Errorf("image %q has conflicting manifest platforms %q and %q", ref, previous.ManifestPlatform, request.ManifestPlatform)
+			}
+			uniqueImages[i].ManifestPlatform = request.ManifestPlatform
+			platformKeys[i] = platformKey
 		}
-		// The image layout stores one root per reference, so the pinned request wins.
-		uniqueImages[i].ManifestDigest = request.ManifestDigest
 	}
 	imageList = uniqueImages
 	l := logger.From(ctx)
@@ -254,6 +276,19 @@ func Pull(ctx context.Context, imageList []ImageRequest, destinationDirectory st
 			if pinned {
 				if err := verifyTagReferencesPin(ectx, repo, image.overridden.Reference, image.request.ManifestDigest); err != nil {
 					return err
+				}
+			}
+			if !pinned && image.request.Image.Digest == "" && image.request.ManifestPlatform != "" && IsIndex(desc.MediaType) {
+				selected, selectErr := selectIndexManifest(ectx, repo, desc, image.request)
+				if selectErr != nil {
+					return selectErr
+				}
+				selectedRef := ref
+				selectedRef.Reference = selected.Digest.String()
+				fetchRef = selectedRef.String()
+				desc, b, err = oras.FetchBytes(ectx, repo, fetchRef, fetchOpts)
+				if err != nil {
+					return fmt.Errorf("unable to fetch manifest %s for image %q: %w", selected.Digest, image.request.Image.Reference, err)
 				}
 			}
 
@@ -549,12 +584,8 @@ func descriptorReferences(ctx context.Context, fetcher content.Fetcher, desc oci
 	if !IsIndex(desc.MediaType) {
 		return false, nil
 	}
-	b, err := content.FetchAll(ctx, fetcher, desc)
+	index, err := fetchIndex(ctx, fetcher, desc)
 	if err != nil {
-		return false, err
-	}
-	var index ocispec.Index
-	if err := json.Unmarshal(b, &index); err != nil {
 		return false, err
 	}
 	for _, child := range index.Manifests {
@@ -564,4 +595,71 @@ func descriptorReferences(ctx context.Context, fetcher content.Fetcher, desc oci
 		}
 	}
 	return false, nil
+}
+
+// selectIndexManifest returns the single image manifest under index that matches request.ManifestPlatform.
+// Unlike platform resolution, which takes the first top-level linux/<arch> entry, a declared platform must
+// identify exactly one manifest, honoring declared variants and nested indexes.
+func selectIndexManifest(ctx context.Context, fetcher content.Fetcher, index ocispec.Descriptor, request ImageRequest) (ocispec.Descriptor, error) {
+	constraint, err := imageplatform.Parse(request.ManifestPlatform)
+	if err != nil {
+		return ocispec.Descriptor{}, fmt.Errorf("image %q has invalid manifest platform %q: %w", request.Image.Reference, request.ManifestPlatform, err)
+	}
+	matches, err := matchingIndexManifests(ctx, fetcher, index, constraint)
+	if err != nil {
+		return ocispec.Descriptor{}, fmt.Errorf("unable to inspect index %s for image %q: %w", index.Digest, request.Image.Reference, err)
+	}
+	switch len(matches) {
+	case 0:
+		return ocispec.Descriptor{}, fmt.Errorf("image %q: no manifest in index %s matches declared platform %s", request.Image.Reference, index.Digest, request.ManifestPlatform)
+	case 1:
+		return matches[0], nil
+	default:
+		return ocispec.Descriptor{}, fmt.Errorf("image %q: %d manifests in index %s match declared platform %s; set a variant or manifest digest to select one", request.Image.Reference, len(matches), index.Digest, request.ManifestPlatform)
+	}
+}
+
+// matchingIndexManifests returns the distinct image manifest descriptors under index desc, including nested
+// indexes, whose descriptor platform satisfies constraint. Manifests without a descriptor platform are skipped.
+func matchingIndexManifests(ctx context.Context, fetcher content.Fetcher, desc ocispec.Descriptor, constraint imageplatform.Constraint) ([]ocispec.Descriptor, error) {
+	var matches []ocispec.Descriptor
+	seen := map[string]struct{}{}
+	var walk func(ocispec.Descriptor) error
+	walk = func(desc ocispec.Descriptor) error {
+		index, err := fetchIndex(ctx, fetcher, desc)
+		if err != nil {
+			return err
+		}
+		for _, child := range index.Manifests {
+			switch {
+			case IsIndex(child.MediaType):
+				if err := walk(child); err != nil {
+					return err
+				}
+			case IsManifest(child.MediaType) && child.Platform != nil && constraint.Matches(*child.Platform):
+				if _, ok := seen[child.Digest.String()]; ok {
+					continue
+				}
+				seen[child.Digest.String()] = struct{}{}
+				matches = append(matches, child)
+			}
+		}
+		return nil
+	}
+	if err := walk(desc); err != nil {
+		return nil, err
+	}
+	return matches, nil
+}
+
+func fetchIndex(ctx context.Context, fetcher content.Fetcher, desc ocispec.Descriptor) (ocispec.Index, error) {
+	b, err := content.FetchAll(ctx, fetcher, desc)
+	if err != nil {
+		return ocispec.Index{}, err
+	}
+	var index ocispec.Index
+	if err := json.Unmarshal(b, &index); err != nil {
+		return ocispec.Index{}, err
+	}
+	return index, nil
 }

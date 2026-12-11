@@ -31,29 +31,30 @@ func parseManifestDeclarations(image api.Image) ([]manifestDeclaration, error) {
 	return declarations, nil
 }
 
-// pinnedManifestDigest returns the digest pinned by the manifest declaration that applies to a
-// tag-based image on the package platform (linux/<arch>). Digest-based references return "".
-func pinnedManifestDigest(image api.Image, refInfo transform.Image, arch string) (string, error) {
+// applicableManifestDeclaration returns the manifest declaration that applies to a tag-based image on the
+// package platform (linux/<arch>, any variant). Digest-based references and images without an applicable
+// declaration return the zero value.
+func applicableManifestDeclaration(image api.Image, refInfo transform.Image, arch string) (api.ImageManifest, error) {
 	if refInfo.Digest != "" {
-		return "", nil
+		return api.ImageManifest{}, nil
 	}
 	declarations, err := parseManifestDeclarations(image)
 	if err != nil {
-		return "", err
+		return api.ImageManifest{}, err
 	}
-	var applicable []manifestDeclaration
-	for _, d := range declarations {
+	var applicable []api.ImageManifest
+	for i, d := range declarations {
 		if d.constraint.AppliesTo(arch) {
-			applicable = append(applicable, d)
+			applicable = append(applicable, image.Manifests[i])
 		}
 	}
 	switch len(applicable) {
 	case 0:
-		return "", nil
+		return api.ImageManifest{}, nil
 	case 1:
-		return applicable[0].digest, nil
+		return applicable[0], nil
 	default:
-		return "", fmt.Errorf("image %q has %d manifest declarations for platform linux/%s", image.Name, len(applicable), arch)
+		return api.ImageManifest{}, fmt.Errorf("image %q has %d manifest declarations for platform linux/%s", image.Name, len(applicable), arch)
 	}
 }
 

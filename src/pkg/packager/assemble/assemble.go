@@ -166,15 +166,19 @@ func AssemblePackage(ctx context.Context, resolvedPackage *load.ResolvedPackage,
 			if layout.UsesGranularResourceLayout(pkg) && !opts.SkipSBOM {
 				addDeclaredSBOMImageReference(declaredImageReferences, image.Name, refInfo)
 			}
-			pin, err := pinnedManifestDigest(image, refInfo, pkg.Metadata.Architecture)
+			declaration, err := applicableManifestDeclaration(image, refInfo, pkg.Metadata.Architecture)
 			if err != nil {
 				return nil, fmt.Errorf("component %q: %w", component.Name, err)
 			}
-			componentImages = append(componentImages, images.ImageRequest{
+			request := images.ImageRequest{
 				Image:          refInfo,
 				Source:         image.Source.GetSource(),
-				ManifestDigest: pin,
-			})
+				ManifestDigest: declaration.Digest,
+			}
+			if declaration.Digest == "" {
+				request.ManifestPlatform = declaration.Platform
+			}
+			componentImages = append(componentImages, request)
 		}
 	}
 	if len(componentImages) > 0 {
