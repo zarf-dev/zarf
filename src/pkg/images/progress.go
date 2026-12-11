@@ -40,7 +40,7 @@ type TrackedTarget struct {
 //
 // Deprecated: Use [oci.DefaultReport].
 //
-// TODO: remove after v1.5.0
+// TODO: Delete on or after v1.16.0.
 func DefaultReport(l *slog.Logger, msg, name string) Report {
 	return Report(oci.DefaultReport(l, msg, name))
 }
@@ -49,7 +49,7 @@ func DefaultReport(l *slog.Logger, msg, name string) Report {
 //
 // Deprecated: Use [oci.NewTrackedTarget].
 //
-// TODO: remove after v1.5.0
+// TODO: Delete on or after v1.16.0.
 func NewTrackedTarget(target oras.Target, totalBytes int64, reporter Report) *TrackedTarget {
 	tracked := oci.NewTrackedTarget(target, totalBytes, oci.Report(reporter))
 	return &TrackedTarget{Target: target, Tracker: (*Tracker)(tracked.Tracker)}
@@ -59,7 +59,7 @@ func NewTrackedTarget(target oras.Target, totalBytes int64, reporter Report) *Tr
 //
 // Deprecated: Use [oci.TrackedTarget.CopyTarget].
 //
-// TODO: remove after v1.5.0
+// TODO: Delete on or after v1.16.0.
 func (tt *TrackedTarget) CopyTarget() oras.Target {
 	if _, ok := tt.Target.(registry.ReferencePusher); !ok {
 		return tt
