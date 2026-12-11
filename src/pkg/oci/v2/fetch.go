@@ -79,6 +79,16 @@ func (o *Remote) fetchRoot(ctx context.Context) (*rootSnapshot, error) {
 	return o.root, nil
 }
 
+func (o *Remote) cloneCachedRootManifest(root ocispec.Descriptor) *ocispec.Manifest {
+	o.rootMu.Lock()
+	defer o.rootMu.Unlock()
+
+	if o.root == nil || !content.Equal(root, o.root.descriptor) {
+		return nil
+	}
+	return spec.CloneManifest(o.root.manifest)
+}
+
 // FetchManifest fetches and validates the manifest identified by desc.
 func (o *Remote) FetchManifest(ctx context.Context, desc ocispec.Descriptor) (*ocispec.Manifest, error) {
 	if err := spec.ValidateDescriptor(desc); err != nil {
