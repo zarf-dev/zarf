@@ -6,7 +6,6 @@ package packager
 import (
 	"context"
 	"fmt"
-	"log/slog"
 	"sort"
 	"strings"
 
@@ -37,7 +36,7 @@ func logBootstrapRuntimeDiagnostics(ctx context.Context, c *cluster.Cluster, inj
 
 func logDetectedContainerRuntimes(ctx context.Context, nodes []corev1.Node) {
 	l := logger.From(ctx)
-	if !l.Enabled(ctx, slog.LevelDebug) {
+	if !logger.Enabled(ctx, l, logger.Debug) {
 		return
 	}
 

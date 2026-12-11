@@ -61,12 +61,13 @@ type Cluster struct {
 // NewWithWait creates a new Cluster instance and waits for the given timeout for the cluster to be ready.
 func NewWithWait(ctx context.Context) (*Cluster, error) {
 	start := time.Now()
+	ctx = logger.With(ctx, logger.String("phase", "connection"))
 	l := logger.From(ctx)
-	l.Info("waiting for cluster connection")
+	l.Debug("waiting for cluster connection")
 
 	c, err := New(ctx)
 	if err != nil {
-		return nil, err
+		return nil, logger.WrapErr(ctx, err)
 	}
 	err = retry.Do(func() error {
 		nodeList, err := c.Clientset.CoreV1().Nodes().List(ctx, metav1.ListOptions{})
@@ -88,10 +89,10 @@ func NewWithWait(ctx context.Context) (*Cluster, error) {
 		return fmt.Errorf("no pods are in succeeded or running state")
 	}, retry.Context(ctx), retry.Attempts(0), retry.DelayType(retry.FixedDelay), retry.Delay(time.Second))
 	if err != nil {
-		return nil, err
+		return nil, logger.WrapErr(ctx, err)
 	}
 
-	l.Debug("done waiting for cluster, connected", "duration", time.Since(start))
+	l.Debug("cluster connected", logger.Duration(time.Since(start)))
 
 	return c, nil
 }

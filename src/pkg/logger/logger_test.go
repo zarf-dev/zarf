@@ -5,131 +5,165 @@
 package logger
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 )
 
-func Test_New(t *testing.T) {
+func TestNewWithHandlerFormatsScopedRecords(t *testing.T) {
+	t.Parallel()
+	var output bytes.Buffer
+	l := NewWithHandler(slog.NewJSONHandler(&output, nil), FormatJSON)
+	ctx := WithContext(t.Context(), l)
+	operation := Operation{Name: "deployment", Scope: "package", Message: "deploy package"}
+	scope := NewScope(ctx, operation, "package", "demo")
+	scope.Info(operation.Message, Event(Completed), Duration(3*time.Second))
+
+	var record map[string]any
+	require.NoError(t, json.Unmarshal(output.Bytes(), &record))
+	require.Equal(t, "completed", record["event"])
+	require.Equal(t, "deployment", record["operation"])
+	require.Equal(t, "package", record["scope"])
+	require.Equal(t, "demo", record["package"])
+	require.Equal(t, "3s", record["duration"])
+}
+
+func TestFormatDuration(t *testing.T) {
 	t.Parallel()
 
-	tt := []struct {
-		name string
-		cfg  Config
+	for _, tc := range []struct {
+		attr slog.Attr
+		want string
 	}{
-		{
-			name: "Empty level, format, and destination are ok",
-			cfg:  Config{},
-		},
-		{
-			name: "Default config is ok",
-			cfg:  ConfigDefault(),
-		},
-		{
-			name: "Debug logs are ok",
-			cfg: Config{
-				Level: Debug,
-			},
-		},
-		{
-			name: "Info logs are ok",
-			cfg: Config{
-				Level: Info,
-			},
-		},
-		{
-			name: "Warn logs are ok",
-			cfg: Config{
-				Level: Warn,
-			},
-		},
-		{
-			name: "Error logs are ok",
-			cfg: Config{
-				Level: Error,
-			},
-		},
-		{
-			name: "JSON format is supported",
-			cfg: Config{
-				Format: FormatJSON,
-			},
-		},
-		{
-			name: "FormatNone is supported to disable logs",
-			cfg: Config{
-				Format: FormatNone,
-			},
-		},
-		{
-			name: "DestinationNone is supported to disable logs",
-			cfg: Config{
-				Destination: DestinationNone,
-			},
-		},
-		{
-			name: "users can send logs to any io.Writer",
-			cfg: Config{
-				Destination: os.Stdout,
-			},
-		},
-		{
-			name: "color true is ok",
-			cfg: Config{
-				Color: true,
-			},
-		},
-	}
-	for _, tc := range tt {
-		t.Run(tc.name, func(t *testing.T) {
-			res, err := New(tc.cfg)
-			require.NoError(t, err)
-			require.NotNil(t, res)
+		{Duration(0), "0ms"},
+		{Duration(5*time.Millisecond + 100*time.Microsecond), "5ms"},
+		{Duration(3 * time.Second), "3s"},
+		{Duration(time.Minute), "1m"},
+		{Duration(time.Hour), "1h"},
+		{Duration(time.Minute + 30*time.Second), "1m30s"},
+		{slog.Int("duration", 42), "42ms"},
+	} {
+		t.Run(tc.want, func(t *testing.T) {
+			require.Equal(t, slog.String("duration", tc.want), formatDuration(tc.attr))
 		})
 	}
 }
 
-func Test_NewErrors(t *testing.T) {
-	t.Parallel()
-
-	tt := []struct {
-		name string
-		cfg  Config
-	}{
-		{
-			name: "unsupported log level errors",
-			cfg: Config{
-				Level: 3,
-			},
-		},
-		{
-			name: "wildly unsupported log level errors",
-			cfg: Config{
-				Level: 42389412389213489,
-			},
-		},
-		{
-			name: "unsupported format errors",
-			cfg: Config{
-				Format: "foobar",
-			},
-		},
-		{
-			name: "wildly unsupported format errors",
-			cfg: Config{
-				Format: "^\\w+([-+.']\\w+)*@\\w+([-.]\\w+)*\\.\\w+([-.]\\w+)*$ lorem ipsum dolor sit amet 243897 )*&($#",
-			},
-		},
-	}
-	for _, tc := range tt {
-		t.Run(tc.name, func(t *testing.T) {
-			res, err := New(tc.cfg)
-			require.Error(t, err)
-			require.Nil(t, res)
+func TestOperationErrorPropagation(t *testing.T) {
+	rootOperation := Operation{Name: "test", Scope: "root", Message: "run root"}
+	childOperation := Operation{Name: "test", Scope: "child", Message: "run child"}
+	for _, cause := range []error{
+		context.Canceled,
+		context.DeadlineExceeded,
+		&os.PathError{Op: "open", Path: "manifest.yaml", Err: os.ErrPermission},
+	} {
+		t.Run(cause.Error(), func(t *testing.T) {
+			cleanupErr := errors.New("cleanup failed")
+			root := NewScope(t.Context(), rootOperation, "root", "demo")
+			child := NewScope(root.Context(), childOperation, "child", "example")
+			err := root.WrapErr(child.WrapErr(errors.Join(fmt.Errorf("apply resources: %w", cause), cleanupErr)))
+			require.ErrorIs(t, err, cause)
+			require.ErrorIs(t, err, cleanupErr)
+			var original *os.PathError
+			if errors.As(cause, &original) {
+				var pathErr *os.PathError
+				require.ErrorAs(t, err, &pathErr)
+				require.Same(t, original, pathErr)
+			}
 		})
 	}
+}
+
+func TestNew(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name    string
+		options []Option
+	}{
+		{name: "defaults"},
+		{name: "debug", options: []Option{WithLevel(Debug), WithDestination(io.Discard)}},
+		{name: "info", options: []Option{WithLevel(Info)}},
+		{name: "warn", options: []Option{WithLevel(Warn)}},
+		{name: "error", options: []Option{WithLevel(Error)}},
+		{name: "json", options: []Option{WithFormat(FormatJSON)}},
+		{name: "empty format", options: []Option{WithFormat("")}},
+		{name: "disabled", options: []Option{WithFormat(FormatNone)}},
+		{name: "destination", options: []Option{WithDestination(os.Stdout)}},
+		{name: "color", options: []Option{WithColor(false)}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, err := NewWithOptions(tc.options...)
+			require.NoError(t, err)
+			require.NotNil(t, l)
+		})
+	}
+}
+
+func TestNewErrors(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name   string
+		option Option
+	}{
+		{name: "unsupported level", option: WithLevel(3)},
+		{name: "unknown format", option: WithFormat("foobar")},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l, err := NewWithOptions(tc.option)
+			require.Error(t, err)
+			require.Nil(t, l)
+		})
+	}
+}
+
+func TestLegacyAPI(t *testing.T) {
+	// Check the original signature as well as calls with Config.
+	require.IsType(t, (func(Config) (*slog.Logger, error))(nil), New)
+	var output bytes.Buffer
+	cfg := ConfigDefault()
+	cfg.Level = Debug
+	cfg.Format = FormatJSON
+	cfg.Destination = &output
+	l, err := New(cfg)
+	require.NoError(t, err)
+	require.Equal(t, "debug", cfg.Level.String())
+	require.Empty(t, output.String())
+
+	previous := Default()
+	t.Cleanup(func() { SetDefault(previous) })
+	SetDefault(l)
+	require.Same(t, l, Default())
+
+	writer := LogWriter{Logger: l, Level: Warn}
+	n, err := writer.Write([]byte("legacy output\n"))
+	require.NoError(t, err)
+	require.Equal(t, len("legacy output\n"), n)
+	require.Contains(t, output.String(), `"msg":"legacy output"`)
+	require.Contains(t, output.String(), `"level":"WARN"`)
+}
+
+func TestWriterAcceptsDisabledWrites(t *testing.T) {
+	t.Parallel()
+	l, err := NewWithOptions(WithFormat(FormatNone))
+	require.NoError(t, err)
+
+	var captured bytes.Buffer
+	w := io.MultiWriter(&captured, Writer(l, Info))
+	n, err := io.WriteString(w, "command output\n")
+	require.NoError(t, err)
+	require.Len(t, captured.String(), n)
+	require.Equal(t, "command output\n", captured.String())
 }
 
 func Test_ParseLevel(t *testing.T) {
@@ -206,6 +240,10 @@ func Test_ParseLevelErrors(t *testing.T) {
 		{
 			name: "does not partial match level 3",
 			s:    "info2",
+		},
+		{
+			name: "rejects level offsets",
+			s:    "info+0",
 		},
 	}
 	for _, tc := range tt {

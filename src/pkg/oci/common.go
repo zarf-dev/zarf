@@ -6,12 +6,12 @@ package oci
 import (
 	"crypto/tls"
 	"fmt"
-	"log/slog"
 	"net/http"
 	"strings"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry"
@@ -35,7 +35,7 @@ type OrasRemote struct {
 	progTransport      *retry.Transport
 	targetPlatform     *ocispec.Platform
 	insecureSkipVerify *bool
-	log                *slog.Logger
+	log                *logger.Logger
 	retryPolicy        retry.Policy
 	registryTLS        *pki.GeneratedPKI
 }
@@ -108,8 +108,8 @@ func WithUserAgent(userAgent string) Modifier {
 }
 
 // WithLogger sets the logger for the remote
-func WithLogger(logger *slog.Logger) Modifier {
-	return func(o *OrasRemote) { o.log = logger }
+func WithLogger(l *logger.Logger) Modifier {
+	return func(o *OrasRemote) { o.log = l }
 }
 
 // WithCache sets the cache for the remote
@@ -169,7 +169,7 @@ func NewOrasRemote(url string, platform ocispec.Platform, modifiers ...Modifier)
 		repo:           &remote.Repository{Client: client},
 		progTransport:  progTransport,
 		targetPlatform: &platform,
-		log:            slog.Default(),
+		log:            logger.Default(),
 	}
 	for _, modifier := range modifiers {
 		modifier(o)
@@ -192,7 +192,7 @@ func (o *OrasRemote) Repo() *remote.Repository {
 }
 
 // Log gives you access to the OrasRemote logger
-func (o *OrasRemote) Log() *slog.Logger {
+func (o *OrasRemote) Log() *logger.Logger {
 	return o.log
 }
 

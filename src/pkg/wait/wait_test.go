@@ -5,18 +5,62 @@
 package wait
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/avast/retry-go/v4"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 )
+
+func TestNetworkWaitLogsStatusWithoutAddress(t *testing.T) {
+	const address = "user:password@example.test:8443/private-path?token=private-query"
+	var output bytes.Buffer
+	l, err := logger.NewWithOptions(logger.WithLevel(logger.Debug), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
+	require.NoError(t, err)
+	ctx := logger.WithContext(t.Context(), l)
+	probe := func(_ context.Context, _, target, status string, _ time.Duration) (bool, error) {
+		require.Equal(t, address, target)
+		require.Equal(t, "204", status)
+		return true, nil
+	}
+	require.NoError(t, waitForNetwork(ctx, "https", address, "204", time.Second, time.Millisecond, probe))
+	logs := output.String()
+	require.Contains(t, logs, `"expectedStatus":204`)
+	for _, value := range []string{"password", "example.test", "private-path", "private-query"} {
+		require.NotContains(t, logs, value)
+	}
+}
+
+func TestHTTPWaitFailureLogsOnlyOrigin(t *testing.T) {
+	const address = "test-user:test-password@example.test:8443/private-path?token=private-query#private-fragment"
+	var output bytes.Buffer
+	l, err := logger.NewWithOptions(logger.WithLevel(logger.Debug), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
+	require.NoError(t, err)
+	ctx := logger.WithContext(t.Context(), l)
+	probeErr := &url.Error{Op: "Get", URL: "https://" + address, Err: errors.New("private redirect target")}
+	probe := func(context.Context, string, string, string, time.Duration) (bool, error) {
+		return false, retry.Unrecoverable(probeErr)
+	}
+
+	err = waitForNetwork(ctx, "https", address, "204", time.Second, time.Millisecond, probe)
+	require.ErrorIs(t, err, probeErr)
+	logger.ReportError(ctx, err)
+
+	logs := output.String()
+	require.Contains(t, logs, "HTTP request failed (https://example.test:8443)")
+	for _, value := range []string{"test-user", "test-password", "private-path", "private-query", "private-fragment", "private redirect target"} {
+		require.NotContains(t, logs, value)
+	}
+}
 
 func TestIsJSONPathWaitType(t *testing.T) {
 	t.Parallel()
@@ -240,7 +284,7 @@ func TestWaitForNetwork(t *testing.T) {
 			probe:    neverReadyProbe,
 			timeout:  100 * time.Millisecond,
 			interval: 10 * time.Millisecond,
-			wantErr:  "wait timed out",
+			wantErr:  "wait timed out: context deadline exceeded",
 		},
 		{
 			name: "retryable probe errors are retried",

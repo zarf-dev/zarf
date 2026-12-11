@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -173,7 +172,7 @@ func PackageChartFromLocalFiles(ctx context.Context, chart api.Chart, paths layo
 		// symbolic-link targets against their source directory.
 		saved = localPath
 	}
-	defer func(l *slog.Logger) {
+	defer func(l *logger.Logger) {
 		err := os.RemoveAll(temp)
 		if err != nil {
 			l.Error(err.Error())
@@ -205,7 +204,7 @@ func PackageChartFromGit(ctx context.Context, chart api.Chart, paths layout.Char
 	if err != nil {
 		return err
 	}
-	defer func(l *slog.Logger) {
+	defer func(l *logger.Logger) {
 		if err := os.RemoveAll(gitPath); err != nil {
 			l.Error(err.Error())
 		}
@@ -451,7 +450,7 @@ func buildChartDependencies(ctx context.Context, chart api.Chart, cachePath stri
 	contentCache := filepath.Join(cachePath, contentCachePath)
 
 	man := &downloader.Manager{
-		Out:            &logger.LogWriter{Logger: l, Level: logger.Debug},
+		Out:            logger.Writer(l, logger.Debug),
 		ContentCache:   contentCache,
 		ChartPath:      chart.LocalPath(),
 		Getters:        getter.All(settings),

@@ -79,7 +79,7 @@ func TestRetryHelmChartOperation(t *testing.T) {
 
 	t.Run("retries webhook transport failures", func(t *testing.T) {
 		var attempts atomic.Int32
-		err := retryHelmChartOperation(context.Background(), "example-chart", 3, func() error {
+		err := retryHelmChartOperation(context.Background(), 3, func() error {
 			if attempts.Add(1) <= 2 {
 				return webhookUnavailable
 			}
@@ -92,7 +92,7 @@ func TestRetryHelmChartOperation(t *testing.T) {
 
 	t.Run("does not retry terminal failures", func(t *testing.T) {
 		var attempts atomic.Int32
-		err := retryHelmChartOperation(context.Background(), "example-chart", 3, func() error {
+		err := retryHelmChartOperation(context.Background(), 3, func() error {
 			attempts.Add(1)
 			return invalid
 		})
