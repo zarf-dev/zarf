@@ -6,6 +6,7 @@ package zoci
 import (
 	"context"
 	"fmt"
+	"io"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3/content"
@@ -53,4 +54,22 @@ func (r *Remote) FetchImagesIndex(ctx context.Context) (*ocispec.Index, error) {
 		return nil, err
 	}
 	return result, nil
+}
+
+// FetchPackageFile returns a reader for a package file, assembling it from its chunk layers if it
+// is stored in chunks. Reading returns an error if an assembled file does not match its digest.
+func (r *Remote) FetchPackageFile(ctx context.Context, file layout.PackageFile) (io.ReadCloser, error) {
+	if !file.Chunked() {
+		if len(file.Layers) != 1 {
+			return nil, fmt.Errorf("package file %q has %d layers, expected 1", file.Path, len(file.Layers))
+		}
+		return r.Fetch(ctx, file.Layers[0])
+	}
+	reader, writer := io.Pipe()
+	go func() {
+		writer.CloseWithError(layout.AssembleChunks(writer, file, func(chunk ocispec.Descriptor) (io.ReadCloser, error) {
+			return r.Fetch(ctx, chunk)
+		}))
+	}()
+	return reader, nil
 }

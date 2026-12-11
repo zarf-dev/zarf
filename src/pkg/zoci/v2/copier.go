@@ -18,7 +18,11 @@ import (
 // without a tag, in that order.
 // A digest destination preserves the full source graph and must match its root digest.
 // A tag destination publishes the requested platform in the destination index.
+// Copies preserve the source layers, so opts.MaxLayerSizeMB must be zero.
 func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOptions) (err error) {
+	if opts.MaxLayerSizeMB != 0 {
+		return fmt.Errorf("max layer size is not supported when copying between registries")
+	}
 	if opts.OCIConcurrency <= 0 {
 		opts.OCIConcurrency = DefaultConcurrency
 	}

@@ -220,6 +220,7 @@ type packageCreateOptions struct {
 	sbomOutput              string
 	skipSBOM                bool
 	maxPackageSizeMB        int
+	maxChunkSizeMB          int
 	registryOverrides       []string
 	flavor                  string
 	ociConcurrency          int
@@ -255,6 +256,7 @@ func newPackageCreateCommand(v *viper.Viper, architecture *architectureOptions) 
 	cmd.Flags().StringVar(&o.sbomOutput, "sbom-out", v.GetString(VPkgCreateSbomOutput), lang.CmdPackageCreateFlagSbomOut)
 	cmd.Flags().BoolVar(&o.skipSBOM, "skip-sbom", v.GetBool(VPkgCreateSkipSbom), lang.CmdPackageCreateFlagSkipSbom)
 	cmd.Flags().IntVarP(&o.maxPackageSizeMB, "max-package-size", "m", v.GetInt(VPkgCreateMaxPackageSize), lang.CmdPackageCreateFlagMaxPackageSize)
+	cmd.Flags().IntVar(&o.maxChunkSizeMB, "max-chunk-size", v.GetInt(VPkgCreateMaxChunkSize), lang.CmdPackageCreateFlagMaxChunkSize)
 	cmd.Flags().StringSliceVar(&o.registryOverrides, "registry-override", GetStringSlice(v, VPkgCreateRegistryOverride), lang.CmdPackageCreateFlagRegistryOverride)
 	cmd.Flags().StringVarP(&o.flavor, "flavor", "f", v.GetString(VPkgCreateFlavor), lang.CmdPackageCreateFlagFlavor)
 	cmd.Flags().BoolVar(&o.skipVersionCheck, "skip-version-check", false, "Ignore version requirements when deploying the package")
@@ -333,6 +335,13 @@ func (o *packageCreateOptions) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
+	if o.maxChunkSizeMB < 0 {
+		return errors.New("--max-chunk-size cannot be negative")
+	}
+	if o.maxChunkSizeMB != 0 && !helpers.IsOCIURL(o.output) {
+		return errors.New("--max-chunk-size requires an oci:// output")
+	}
+
 	v := getViper()
 	signOpts := o.buildSignBlobOptions(cmd, v, VPkgCreateTlogUpload, false, o.confirm)
 	if signOpts != nil {
@@ -369,6 +378,7 @@ func (o *packageCreateOptions) run(cmd *cobra.Command, args []string) error {
 		SignBlobOptions:         signOpts,
 		SetVariables:            o.setVariables,
 		MaxPackageSizeMB:        o.maxPackageSizeMB,
+		MaxChunkSizeMB:          o.maxChunkSizeMB,
 		SBOMOut:                 o.sbomOutput,
 		SkipSBOM:                o.skipSBOM,
 		OCIConcurrency:          o.ociConcurrency,
@@ -1812,6 +1822,8 @@ type packagePublishOptions struct {
 	flavor               string
 	retries              int
 	ociConcurrency       int
+	maxChunkSizeMB       int
+	maxLayerSizeMB       int
 	skipVersionCheck     bool
 	withBuildMachineInfo bool
 	tag                  string
@@ -1836,6 +1848,8 @@ func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
 	cmd.Flags().StringVarP(&o.flavor, "flavor", "f", v.GetString(VPkgCreateFlavor), lang.CmdPackagePublishFlagFlavor)
 	cmd.Flags().IntVar(&o.retries, "retries", v.GetInt(VPkgPublishRetries), lang.CmdPackageFlagRetries)
+	cmd.Flags().IntVar(&o.maxChunkSizeMB, "max-chunk-size", v.GetInt(VPkgPublishMaxChunkSize), lang.CmdPackagePublishFlagMaxChunkSize)
+	cmd.Flags().IntVar(&o.maxLayerSizeMB, "max-layer-size", v.GetInt(VPkgPublishMaxLayerSize), lang.CmdPackagePublishFlagMaxLayerSize)
 	cmd.Flags().StringVarP(&o.tag, "tag", "t", "", lang.CmdPackagePublishFlagTag)
 	cmd.Flags().BoolVar(&o.skipVersionCheck, "skip-version-check", false, "Ignore version requirements when publishing the package")
 	_ = cmd.Flags().MarkHidden("skip-version-check")
@@ -1861,6 +1875,16 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		return errors.New("registry must be a valid OCI reference")
 	}
 
+	if o.maxChunkSizeMB < 0 {
+		return errors.New("--max-chunk-size cannot be negative")
+	}
+	if o.maxLayerSizeMB < 0 {
+		return errors.New("--max-layer-size cannot be negative")
+	}
+	if o.maxLayerSizeMB != 0 && helpers.IsOCIURL(packageSource) {
+		return errors.New("--max-layer-size cannot be used when publishing from an OCI source, which keeps the source layers")
+	}
+
 	destination, err := ref.ParseNamespace(packageDestination)
 	if err != nil {
 		return fmt.Errorf("invalid publishing destination: %w", err)
@@ -1883,6 +1907,8 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			Architecture:           o.selectedArchitecture(),
 			OCIConcurrency:         o.ociConcurrency,
 			Retries:                o.retries,
+			MaxChunkSizeMB:         o.maxChunkSizeMB,
+			MaxLayerSizeMB:         o.maxLayerSizeMB,
 			RemoteOptions:          defaultRemoteOptions(),
 			CachePath:              cachePath,
 			Flavor:                 o.flavor,
@@ -1916,6 +1942,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			Architecture:           o.selectedArchitecture(),
 			RemoteOptions:          defaultRemoteOptions(),
 			Retries:                o.retries,
+			MaxChunkSizeMB:         o.maxChunkSizeMB,
 		}
 
 		// source registry reference
@@ -1955,6 +1982,8 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 	publishPackageOpts := packager.PublishPackageOptions{
 		OCIConcurrency: o.ociConcurrency,
 		Retries:        o.retries,
+		MaxChunkSizeMB: o.maxChunkSizeMB,
+		MaxLayerSizeMB: o.maxLayerSizeMB,
 		RemoteOptions:  defaultRemoteOptions(),
 		RegistryTLS:    destinationTLS,
 		Tag:            o.tag,

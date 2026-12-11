@@ -105,6 +105,7 @@ const (
 	VPkgCreateSbomOutput           = "package.create.sbom_output"
 	VPkgCreateSkipSbom             = "package.create.skip_sbom"
 	VPkgCreateMaxPackageSize       = "package.create.max_package_size"
+	VPkgCreateMaxChunkSize         = "package.create.max_chunk_size"
 	VPkgCreateSigningKey           = "package.create.signing_key"
 	VPkgCreateSigningKeyPassword   = "package.create.signing_key_password"
 	VPkgCreateKeyless              = "package.create.keyless"
@@ -135,6 +136,8 @@ const (
 	// Package publish config keys
 
 	VPkgPublishRetries              = "package.publish.retries"
+	VPkgPublishMaxChunkSize         = "package.publish.max_chunk_size"
+	VPkgPublishMaxLayerSize         = "package.publish.max_layer_size"
 	VPkgPublishWithBuildMachineInfo = "package.publish.with_build_machine_info"
 
 	// Package sign config keys
