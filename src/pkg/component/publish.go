@@ -27,6 +27,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/pkg/feature"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/images"
@@ -39,6 +40,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/types"
+	"oras.land/oras-go/v2/registry"
 )
 
 const componentLayerMediaType = "application/vnd.zarf.component.layer.v1.blob"
@@ -173,6 +175,21 @@ func PublishToRegistry(ctx context.Context, componentPath string, destination re
 	}
 	logger.From(ctx).Info("published component", "destination", helpers.OCIURLPrefix+componentRef.String())
 	return componentRef, nil
+}
+
+// Publish publishes a component to a registry namespace.
+//
+// Deprecated: Use [PublishToRegistry] with ref.Namespace.
+//
+// TODO: remove after v1.5.0
+func Publish(ctx context.Context, componentPath string, destination registry.Reference, opts PublishOptions) (registry.Reference, error) {
+	// Legacy component publishing used only the registry and repository fields.
+	namespace, err := ref.NewNamespace(destination.Registry, destination.Repository)
+	if err != nil {
+		return registry.Reference{}, ocicompat.WithLegacyErrors(fmt.Errorf("invalid publishing destination: %w", err))
+	}
+	published, err := PublishToRegistry(ctx, componentPath, namespace, opts)
+	return ocicompat.ToLegacy(published), ocicompat.WithLegacyErrors(err)
 }
 
 func pushComponentArtifact(ctx context.Context, store oras.ReadOnlyTarget, sourceRef string, remote *zoci.Remote, componentRef ref.Reference, architecture string, totalSize int64, opts PublishOptions) (_ ocispec.Descriptor, err error) {
