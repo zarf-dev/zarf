@@ -76,15 +76,13 @@ func (o *Remote) CopyLayers(ctx context.Context, root ocispec.Descriptor, layers
 }
 
 func (o *Remote) selectLayerBlobs(ctx context.Context, root ocispec.Descriptor, layers []ocispec.Descriptor) ([]ocispec.Descriptor, error) {
-	o.rootMu.Lock()
-	snapshot := o.root
-	o.rootMu.Unlock()
-	if snapshot != nil && content.Equal(root, snapshot.descriptor) {
-		return selectLayerBlobs(root, snapshot.manifest, layers)
-	}
-	manifest, err := o.FetchManifest(ctx, root)
-	if err != nil {
-		return nil, err
+	manifest := o.cloneCachedRootManifest(root)
+	if manifest == nil {
+		var err error
+		manifest, err = o.FetchManifest(ctx, root)
+		if err != nil {
+			return nil, err
+		}
 	}
 	return selectLayerBlobs(root, manifest, layers)
 }
