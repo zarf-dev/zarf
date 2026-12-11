@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
@@ -52,6 +53,9 @@ type DevDeployOptions struct {
 	CachePath      string
 	// SkipVersionCheck skips version requirement validation
 	SkipVersionCheck bool
+	// ConnectOptions selects the kubeconfig and context used to reach the cluster. The zero
+	// value uses the ambient default.
+	ConnectOptions cluster.ConnectOptions
 	// SkipArchitectureCheck allows application images to deploy to nodes with a different architecture.
 	// The operator must configure emulation on the target nodes. Only applies in airgap mode.
 	SkipArchitectureCheck bool
@@ -136,6 +140,7 @@ func DevDeploy(ctx context.Context, packagePath string, opts DevDeployOptions) (
 	}
 
 	_, err = Deploy(ctx, pkgLayout, DeployOptions{
+		ConnectOptions:        opts.ConnectOptions,
 		SetVariables:          opts.DeploySetVariables,
 		Values:                opts.Values,
 		Connectivity:          connectivity,

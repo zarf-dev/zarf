@@ -94,6 +94,9 @@ type DeployOptions struct {
 	SkipArchitectureCheck bool
 	// SkipVersionCheck skips version requirement validation
 	SkipVersionCheck bool
+	// ConnectOptions selects the kubeconfig and context used to reach the cluster. The zero
+	// value uses the ambient default.
+	ConnectOptions cluster.ConnectOptions
 }
 
 // Validate checks whether the deployment options are supported by the package.
@@ -138,6 +141,39 @@ type deployer struct {
 
 	// runtimeDir holds runtime files across components. v1alpha1 uses the package layout.
 	runtimeDir string
+
+	// actionEnv is extra environment given to every action, used to point commands that
+	// shell out at the same cluster Zarf is deploying to.
+	actionEnv []string
+}
+
+// applyConnectOptions points commands that actions shell out to at the same cluster Zarf is
+// deploying to. The CLI has already put this in the process environment; this covers library
+// callers. The returned func removes anything written along the way.
+func (d *deployer) applyConnectOptions(opts cluster.ConnectOptions) (func(), error) {
+	kubeconfig, overlay, err := cluster.KubeconfigEnv(opts, config.CommonOptions.TempDirectory)
+	if err != nil {
+		return nil, err
+	}
+	if kubeconfig != "" {
+		d.actionEnv = append(d.actionEnv, fmt.Sprintf("KUBECONFIG=%s", kubeconfig))
+	}
+	return func() {
+		if overlay != "" {
+			//nolint: errcheck // best effort cleanup of the context overlay written for this deploy
+			os.Remove(overlay)
+		}
+	}, nil
+}
+
+// actionDefaults returns defaults with the deployment's extra action environment applied.
+func (d *deployer) actionDefaults(defaults api.ActionDefaults) api.ActionDefaults {
+	if len(d.actionEnv) == 0 {
+		return defaults
+	}
+	// exec appends these after os.Environ(), so the later entry wins.
+	defaults.Env = append(slices.Clone(defaults.Env), d.actionEnv...)
+	return defaults
 }
 
 // DeployResult is the result of a successful deploy
@@ -220,6 +256,12 @@ func Deploy(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOpt
 		vc:   variableConfig,
 		vals: vals,
 	}
+
+	cleanup, err := d.applyConnectOptions(opts.ConnectOptions)
+	if err != nil {
+		return DeployResult{}, err
+	}
+	defer cleanup()
 
 	l.Debug("variables populated", "time", time.Since(start))
 
@@ -386,7 +428,7 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 			}
 			connectCtx, cancel := context.WithTimeout(ctx, timeout)
 			defer cancel()
-			d.c, err = cluster.NewWithWait(connectCtx)
+			d.c, err = cluster.NewWithWait(connectCtx, opts.ConnectOptions)
 			if err != nil {
 				return nil, fmt.Errorf("unable to connect to the Kubernetes cluster: %w", err)
 			}
@@ -448,7 +490,8 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 		onDeploy := component.Actions.OnDeploy
 		onSuccess := func() error {
 			if err := actions.Run(ctx, cwd, onDeploy.OnSuccess, actions.RunOptions{
-				DefaultConfig:  onDeploy.Defaults,
+				DefaultConfig:  d.actionDefaults(onDeploy.Defaults),
+				ConnectOptions: opts.ConnectOptions,
 				VariableConfig: d.vc,
 				Values:         d.vals,
 				StateAccess:    template.StateAccess{State: d.s, AccessKeys: component.StateAccess},
@@ -463,7 +506,8 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 
 		onFailure := func() {
 			if err := actions.Run(ctx, cwd, onDeploy.OnFailure, actions.RunOptions{
-				DefaultConfig:  onDeploy.Defaults,
+				DefaultConfig:  d.actionDefaults(onDeploy.Defaults),
+				ConnectOptions: opts.ConnectOptions,
 				VariableConfig: d.vc,
 				Values:         d.vals,
 				StateAccess:    template.StateAccess{State: d.s, AccessKeys: component.StateAccess},
@@ -683,7 +727,8 @@ func (d *deployer) deployComponent(ctx context.Context, pkgLayout *layout.Packag
 
 	// Populate objects available to templates in before actions
 	if err := actions.Run(ctx, cwd, onDeploy.Before, actions.RunOptions{
-		DefaultConfig:  onDeploy.Defaults,
+		DefaultConfig:  d.actionDefaults(onDeploy.Defaults),
+		ConnectOptions: opts.ConnectOptions,
 		VariableConfig: d.vc,
 		Values:         d.vals,
 		StateAccess:    template.StateAccess{State: d.s, AccessKeys: component.StateAccess},
@@ -763,7 +808,8 @@ func (d *deployer) deployComponent(ctx context.Context, pkgLayout *layout.Packag
 
 	// Populate objects available to templates in after actions
 	if err := actions.Run(ctx, cwd, onDeploy.After, actions.RunOptions{
-		DefaultConfig:  onDeploy.Defaults,
+		DefaultConfig:  d.actionDefaults(onDeploy.Defaults),
+		ConnectOptions: opts.ConnectOptions,
 		VariableConfig: d.vc,
 		Values:         d.vals,
 		StateAccess:    template.StateAccess{State: d.s, AccessKeys: component.StateAccess},
