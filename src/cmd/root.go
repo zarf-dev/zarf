@@ -83,7 +83,12 @@ func (o *architectureOptions) selectedArchitecture() string {
 	return o.architecture
 }
 
-func preRun(cmd *cobra.Command, _ []string) error {
+func preRun(cmd *cobra.Command, args []string) error {
+	if routeEmbeddedCompletion(cmd, args) {
+		// If we are routing embedded completion, we don't need to run the rest of preRun
+		return nil
+	}
+
 	// This ensures the field manager is set to Zarf during any Helm SDK actions
 	kube.ManagedFieldsManager = cluster.FieldManagerName
 	// Configure user defined Features
@@ -213,7 +218,7 @@ func NewZarfCommand() *cobra.Command {
 
 	// TODO(soltysh): consider adding command groups
 	rootCmd.AddCommand(newConnectCommand())
-	rootCmd.AddCommand(sayCommand())
+	rootCmd.AddCommand(newSayCommand())
 	rootCmd.AddCommand(newDestroyCommand())
 	rootCmd.AddCommand(newDevCommand(architecture))
 	rootCmd.AddCommand(newInitCommand(architecture))
@@ -229,6 +234,7 @@ func NewZarfCommand() *cobra.Command {
 	}
 
 	setupGroupedFlagUsage(rootCmd)
+	setupEmbeddedHelp(rootCmd)
 
 	return rootCmd
 }
@@ -240,11 +246,10 @@ func setupRootFlags(rootCmd *cobra.Command, architecture *architectureOptions) {
 	// Features
 	rootCmd.PersistentFlags().StringToStringVar(&features, "features", vpr.GetStringMapString(VFeatures), "Provide a comma-separated list of feature names to bools to enable or disable. Ex. --features \"foo=true,bar=false,baz=true\"")
 
-	// A vendored tool defines its own flags, and pflag panics when a shorthand is redefined.
-	// That happens whenever root flags are registered alongside one, i.e. when they are given
-	// before the subcommand: `zarf --log-level info tools helm list`.
+	// Registry stays on Zarf's command tree. Avoid reusing the shorthands
+	// already defined by its Crane subcommands.
 	logShorthand, archShorthand := "l", "a"
-	if vendorCmdInArgs(os.Args) {
+	if registryCmdInArgs(os.Args) {
 		logShorthand, archShorthand = "", ""
 	}
 
@@ -272,6 +277,10 @@ func setupRootFlags(rootCmd *cobra.Command, architecture *architectureOptions) {
 
 // Execute is the entrypoint for the CLI.
 func Execute(ctx context.Context) error {
+	if err := parseEmbeddedToolPrefix(rootCmd, os.Args[1:]); err != nil {
+		logger.Default().Error(err.Error())
+		return err
+	}
 	cmd, err := rootCmd.ExecuteContextC(ctx)
 	if err == nil {
 		return nil
