@@ -11,6 +11,7 @@ import (
 	"time"
 
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
+	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
@@ -22,6 +23,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
+	"oras.land/oras-go/v2/registry"
 )
 
 const defaultPublishRetries = 1
@@ -111,6 +113,23 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 	return nil
 }
 
+// PublishFromOCI copies a package between OCI registries.
+//
+// Deprecated: Use [CopyPackageToRegistry] with ref.Reference.
+//
+// TODO: remove after v1.5.0
+func PublishFromOCI(ctx context.Context, src, dst registry.Reference, opts PublishFromOCIOptions) error {
+	source, err := ocicompat.FromLegacy(src)
+	if err != nil {
+		return ocicompat.WithLegacyErrors(fmt.Errorf("failed to validate source registry: %w", err))
+	}
+	destination, err := ocicompat.FromLegacy(dst)
+	if err != nil {
+		return ocicompat.WithLegacyErrors(fmt.Errorf("failed to validate destination registry: %w", err))
+	}
+	return ocicompat.WithLegacyErrors(CopyPackageToRegistry(ctx, source, destination, opts))
+}
+
 // PublishPackageOptions declares the parameters to publish a package.
 type PublishPackageOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
@@ -167,6 +186,20 @@ func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayo
 	}
 
 	return pkgRef, nil
+}
+
+// PublishPackage publishes a package to a registry namespace.
+//
+// Deprecated: Use [PublishPackageToRegistry] with ref.Namespace.
+//
+// TODO: remove after v1.5.0
+func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst registry.Reference, opts PublishPackageOptions) (registry.Reference, error) {
+	destination, err := ocicompat.NamespaceFromLegacy(dst)
+	if err != nil {
+		return registry.Reference{}, ocicompat.WithLegacyErrors(err)
+	}
+	ref, err := PublishPackageToRegistry(ctx, pkgLayout, destination, opts)
+	return ocicompat.ToLegacy(ref), ocicompat.WithLegacyErrors(err)
 }
 
 // PublishSkeletonOptions declares the parameters to publish a skeleton package.
@@ -273,6 +306,21 @@ func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref
 		return ref.Reference{}, err
 	}
 	return pkgRef, nil
+}
+
+// PublishSkeleton publishes a v1alpha1 skeleton to a registry namespace.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
+// Use [PublishSkeletonToRegistry] to publish to a ref.Namespace.
+//
+// TODO: remove after v1.5.0
+func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, opts PublishSkeletonOptions) (registry.Reference, error) {
+	destination, err := ocicompat.NamespaceFromLegacy(ref)
+	if err != nil {
+		return registry.Reference{}, ocicompat.WithLegacyErrors(err)
+	}
+	published, err := PublishSkeletonToRegistry(ctx, path, destination, opts)
+	return ocicompat.ToLegacy(published), ocicompat.WithLegacyErrors(err)
 }
 
 func pushPackageToRegistry(ctx context.Context, layout *layout.PackageLayout, ref ref.Reference, concurrency int, retries int, remoteOpts zoci.RemoteClientOptions) error {
