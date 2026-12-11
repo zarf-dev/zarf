@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.1.1](https://github.com/zarf-dev/zarf/compare/v1.1.0...v1.1.1) (2026-12-11)
+
+
+### Bug Fixes
+
+* omit package values from diagnostics ([#5705](https://github.com/zarf-dev/zarf/issues/5705)) ([c4cf152](https://github.com/zarf-dev/zarf/commit/c4cf15241774ed6c545750bd32b06ced3dc44285))
+
 ## [1.1.0](https://github.com/zarf-dev/zarf/compare/v1.0.1...v1.1.0) (2026-12-03)
 
 
