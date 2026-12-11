@@ -27,7 +27,7 @@ import (
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
-func TestNewOrasRemoteCredentialFunc(t *testing.T) {
+func TestNewRemoteCredentialFunc(t *testing.T) {
 	credential := credentials.Credential{Username: "registry-user", Password: "registry-password"}
 	providerErr := errors.New("credential provider unavailable")
 	basicCredential := func(_ context.Context, _ properties.Resource) (credentials.Credential, error) {
@@ -132,7 +132,7 @@ func TestNewOrasRemoteCredentialFunc(t *testing.T) {
 	}
 }
 
-func TestNewOrasRemoteCredentialFuncUsesNormalizedRegistry(t *testing.T) {
+func TestNewRemoteCredentialFuncUsesNormalizedRegistry(t *testing.T) {
 	t.Parallel()
 
 	credential := credentials.Credential{Username: "registry-user", Password: "registry-password"}
