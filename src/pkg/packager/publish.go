@@ -117,7 +117,7 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 //
 // Deprecated: Use [CopyPackageToRegistry] with ref.Reference.
 //
-// TODO: remove after v1.5.0
+// TODO: Delete on or after v1.16.0.
 func PublishFromOCI(ctx context.Context, src, dst registry.Reference, opts PublishFromOCIOptions) error {
 	source, err := ocicompat.FromLegacy(src)
 	if err != nil {
@@ -192,7 +192,7 @@ func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayo
 //
 // Deprecated: Use [PublishPackageToRegistry] with ref.Namespace.
 //
-// TODO: remove after v1.5.0
+// TODO: Delete on or after v1.16.0.
 func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst registry.Reference, opts PublishPackageOptions) (registry.Reference, error) {
 	destination, err := ocicompat.NamespaceFromLegacy(dst)
 	if err != nil {
@@ -313,7 +313,7 @@ func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 // Use [PublishSkeletonToRegistry] to publish to a ref.Namespace.
 //
-// TODO: remove after v1.5.0
+// TODO: Delete on or after v1.16.0.
 func PublishSkeleton(ctx context.Context, path string, ref registry.Reference, opts PublishSkeletonOptions) (registry.Reference, error) {
 	destination, err := ocicompat.NamespaceFromLegacy(ref)
 	if err != nil {

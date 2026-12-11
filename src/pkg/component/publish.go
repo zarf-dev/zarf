@@ -181,7 +181,7 @@ func PublishToRegistry(ctx context.Context, componentPath string, destination re
 //
 // Deprecated: Use [PublishToRegistry] with ref.Namespace.
 //
-// TODO: remove after v1.5.0
+// TODO: Delete on or after v1.16.0.
 func Publish(ctx context.Context, componentPath string, destination registry.Reference, opts PublishOptions) (registry.Reference, error) {
 	// Legacy component publishing used only the registry and repository fields.
 	namespace, err := ref.NewNamespace(destination.Registry, destination.Repository)
