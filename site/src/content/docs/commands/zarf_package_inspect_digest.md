@@ -36,8 +36,11 @@ $ zarf package inspect digest my-package
 ### Options
 
 ```
-  -h, --help               help for digest
-  -n, --namespace string   [Alpha] Override the namespace for package inspection. Applicable only to packages deployed using the namespace flag.
+  -h, --help                     help for digest
+  -n, --namespace string         [Alpha] Override the namespace for package inspection. Applicable only to packages deployed using the namespace flag.
+      --source-tls-ca string     Path to a PEM-encoded CA bundle for the source Zarf package registry
+      --source-tls-cert string   Path to a PEM-encoded client certificate chain for the source Zarf package registry
+      --source-tls-key string    Path to a PEM-encoded client private key for the source Zarf package registry
 ```
 
 ### Options inherited from parent commands
@@ -48,7 +51,7 @@ $ zarf package inspect digest my-package
       --features stringToString    Provide a comma-separated list of feature names to bools to enable or disable. Ex. --features "foo=true,bar=false,baz=true" (default [])
       --insecure-skip-tls-verify   Skip checking server's certificate for validity. This flag should only be used if you have a specific reason and accept the reduced security posture.
       --log-format string          Select a logging format. Defaults to 'console'. Valid options are: 'console', 'json', 'dev'. (default "console")
-  -l, --log-level string           Log level when running Zarf. Valid options are: warn, info, debug, trace (default "info")
+  -l, --log-level string           Log level when running Zarf. Valid options are: error, warn, info, debug (default "info")
       --no-color                   Disable terminal color codes in logging and stdout prints.
       --plain-http                 Allow OCI registry connections over HTTP instead of HTTPS. This flag should only be used if you have a specific reason and accept the reduced security posture.
       --tmpdir string              Specify the temporary directory to use for intermediate files

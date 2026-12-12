@@ -4,13 +4,24 @@
 package signing
 
 import (
+	"crypto/tls"
+	"encoding/base64"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
+	"sync/atomic"
 	"testing"
 
+	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
+	"github.com/google/go-containerregistry/pkg/registry"
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	"github.com/google/go-containerregistry/pkg/v1/remote"
+	"github.com/google/go-containerregistry/pkg/v1/remote/transport"
 	"github.com/stretchr/testify/require"
 
 	"github.com/zarf-dev/zarf/src/test/testutil"
@@ -50,6 +61,42 @@ func TestCosignSignManifestPublishesOCIReferrer(t *testing.T) {
 	manifest, err := referrers.IndexManifest()
 	require.NoError(t, err)
 	require.Len(t, manifest.Manifests, 1)
+}
+
+func TestCosignSignManifestByDigest(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	digest, err := empty.Image.Digest()
+	require.NoError(t, err)
+	const repository = "components/example"
+	subjectPath := "/v2/" + repository + "/manifests/" + digest.String()
+	var subjectHeads atomic.Int32
+	handler := registry.New(registry.WithReferrersSupport(true))
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodHead && r.URL.Path == subjectPath {
+			subjectHeads.Add(1)
+		}
+		handler.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	tag, err := name.NewTag(strings.TrimPrefix(server.URL, "http://")+"/"+repository+":1.0", name.Insecure)
+	require.NoError(t, err)
+	require.NoError(t, remote.Write(tag, empty.Image, remote.WithContext(ctx)))
+	subject := tag.Context().Digest(digest.String())
+	beforeSigning := subjectHeads.Load()
+
+	registryOpts := types.RemoteOptions{PlainHTTP: true}
+	signOpts := DefaultSignManifestOptions()
+	signOpts.Key = "./testdata/cosign.key"
+	signOpts.Password = "test"
+	require.NoError(t, SignManifest(ctx, subject.String(), signOpts, registryOpts))
+	require.LessOrEqual(t, subjectHeads.Load()-beforeSigning, int32(1), "signing by digest should avoid a separate resolution request")
+
+	verifyOpts := DefaultVerifyManifestOptions()
+	verifyOpts.Key = "./testdata/cosign.pub"
+	require.NoError(t, VerifyManifest(ctx, subject.String(), verifyOpts, registryOpts))
 }
 
 // TestCosignSignVerifyRoundTrip exercises CosignSignBlobWithOptions and
@@ -214,5 +261,100 @@ func TestCosignSignVerifyRoundTrip(t *testing.T) {
 
 		_, err := CosignSignBlobWithOptions(ctx, blobPath, signOpts)
 		require.Error(t, err)
+	})
+}
+
+func writeDockerConfig(t *testing.T, config map[string]any) {
+	t.Helper()
+	b, err := json.Marshal(config)
+	require.NoError(t, err)
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "config.json"), b, 0o600))
+	t.Setenv("DOCKER_CONFIG", dir)
+}
+
+func TestCosignManifestSigning_RegistryCredentials(t *testing.T) {
+	const username = "zarf-user"
+	const password = "zarf-password"
+
+	t.Run("docker config auths", func(t *testing.T) {
+		ctx := testutil.TestContext(t)
+		address := testutil.SetupInMemoryRegistryTLSAuth(ctx, t, username, password)
+		ref, err := name.ParseReference(address + "/components/example:1.0")
+		require.NoError(t, err)
+		defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+		require.True(t, ok)
+		httpTransport := defaultTransport.Clone()
+		httpTransport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // test registry uses a self-signed certificate
+		require.NoError(t, remote.Write(ref, empty.Image, remote.WithContext(ctx), remote.WithTransport(httpTransport), remote.WithAuth(&authn.Basic{Username: username, Password: password})))
+
+		writeDockerConfig(t, map[string]any{
+			"auths": map[string]any{
+				address: map[string]any{"auth": base64.StdEncoding.EncodeToString([]byte(username + ":" + password))},
+			},
+		})
+		signOpts := DefaultSignManifestOptions()
+		signOpts.Key = "./testdata/cosign.key"
+		signOpts.Password = "test"
+		require.NoError(t, SignManifest(ctx, ref.String(), signOpts, types.RemoteOptions{InsecureSkipTLSVerify: true}))
+
+		verifyOpts := DefaultVerifyManifestOptions()
+		verifyOpts.Key = "./testdata/cosign.pub"
+		require.NoError(t, VerifyManifest(ctx, ref.String(), verifyOpts, types.RemoteOptions{InsecureSkipTLSVerify: true}))
+	})
+
+	t.Run("docker credential helper", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("credential helper fixture is a POSIX shell script")
+		}
+		ctx := testutil.TestContext(t)
+		address := testutil.SetupInMemoryRegistryTLSAuth(ctx, t, username, password)
+		ref, err := name.ParseReference(address + "/components/example:1.0")
+		require.NoError(t, err)
+		defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+		require.True(t, ok)
+		httpTransport := defaultTransport.Clone()
+		httpTransport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // test registry uses a self-signed certificate
+		require.NoError(t, remote.Write(ref, empty.Image, remote.WithContext(ctx), remote.WithTransport(httpTransport), remote.WithAuth(&authn.Basic{Username: username, Password: password})))
+
+		binDir := t.TempDir()
+		require.NoError(t, os.WriteFile(filepath.Join(binDir, "docker-credential-zarf-test"), []byte(`#!/bin/sh
+[ "$1" = "get" ] || exit 1
+read -r server
+printf '{"ServerURL":"%s","Username":"zarf-user","Secret":"zarf-password"}\n' "$server"
+`), 0o755))
+		t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		writeDockerConfig(t, map[string]any{
+			"credHelpers": map[string]any{address: "zarf-test"},
+		})
+		signOpts := DefaultSignManifestOptions()
+		signOpts.Key = "./testdata/cosign.key"
+		signOpts.Password = "test"
+		require.NoError(t, SignManifest(ctx, ref.String(), signOpts, types.RemoteOptions{InsecureSkipTLSVerify: true}))
+
+		verifyOpts := DefaultVerifyManifestOptions()
+		verifyOpts.Key = "./testdata/cosign.pub"
+		require.NoError(t, VerifyManifest(ctx, ref.String(), verifyOpts, types.RemoteOptions{InsecureSkipTLSVerify: true}))
+	})
+
+	t.Run("missing credentials are rejected", func(t *testing.T) {
+		ctx := testutil.TestContext(t)
+		address := testutil.SetupInMemoryRegistryTLSAuth(ctx, t, username, password)
+		ref, err := name.ParseReference(address + "/components/example:1.0")
+		require.NoError(t, err)
+		defaultTransport, ok := http.DefaultTransport.(*http.Transport)
+		require.True(t, ok)
+		httpTransport := defaultTransport.Clone()
+		httpTransport.TLSClientConfig = &tls.Config{InsecureSkipVerify: true} //nolint:gosec // test registry uses a self-signed certificate
+		require.NoError(t, remote.Write(ref, empty.Image, remote.WithContext(ctx), remote.WithTransport(httpTransport), remote.WithAuth(&authn.Basic{Username: username, Password: password})))
+
+		writeDockerConfig(t, map[string]any{"auths": map[string]any{}})
+		signOpts := DefaultSignManifestOptions()
+		signOpts.Key = "./testdata/cosign.key"
+		signOpts.Password = "test"
+		err = SignManifest(ctx, ref.String(), signOpts, types.RemoteOptions{InsecureSkipTLSVerify: true})
+		var terr *transport.Error
+		require.ErrorAs(t, err, &terr)
+		require.Equal(t, http.StatusUnauthorized, terr.StatusCode)
 	})
 }

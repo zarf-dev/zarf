@@ -16,8 +16,10 @@ import (
 	"time"
 
 	"github.com/zarf-dev/zarf/src/api"
+	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/types"
@@ -27,6 +29,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/oci"
 
 	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/zoci"
@@ -38,8 +41,6 @@ type PullOptions struct {
 	SHASum string
 	// Architecture is the package architecture.
 	Architecture string
-	// Deprecated: Use VerifyBlobOptions instead. PublicKeyPath validates the create-time signage of a package.
-	PublicKeyPath string
 	// VerifyBlobOptions configures package signature verification.
 	VerifyBlobOptions *signing.VerifyBlobOptions
 	// OCIConcurrency is the number of layers pulled in parallel
@@ -47,6 +48,8 @@ type PullOptions struct {
 	// CachePath is used to cache layers from OCI package pulls
 	CachePath string
 	types.RemoteOptions
+	// RegistryTLS configures TLS for an OCI package source.
+	RegistryTLS *pki.GeneratedPKI
 	// VerificationStrategy for explicit definition
 	layout.VerificationStrategy
 }
@@ -58,7 +61,7 @@ func Pull(ctx context.Context, source, destination string, opts PullOptions) (_ 
 	source = zoci.NormalizeOCISource(source)
 
 	// ensure architecture is set
-	arch := config.GetArch(opts.Architecture)
+	arch := helpers.ResolveArch(opts.Architecture)
 
 	opts.CachePath, err = utils.ResolveCachePath(opts.CachePath)
 	if err != nil {
@@ -79,15 +82,6 @@ func Pull(ctx context.Context, source, destination string, opts PullOptions) (_ 
 		return "", errors.New("host cannot be empty")
 	}
 
-	// Resolve deprecated PublicKeyPath into VerifyBlobOptions.
-	// Only applies when VerifyBlobOptions is not already set,
-	// ensuring the new API takes precedence over the deprecated field.
-	if opts.VerifyBlobOptions == nil && opts.PublicKeyPath != "" {
-		defaults := signing.DefaultVerifyBlobOptions()
-		defaults.Key = opts.PublicKeyPath
-		opts.VerifyBlobOptions = &defaults
-	}
-
 	pkgLayout, err := LoadPackage(ctx, source, LoadOptions{
 		Shasum:               opts.SHASum,
 		Architecture:         arch,
@@ -96,11 +90,13 @@ func Pull(ctx context.Context, source, destination string, opts PullOptions) (_ 
 		Output:               destination,
 		OCIConcurrency:       opts.OCIConcurrency,
 		RemoteOptions:        opts.RemoteOptions,
+		RegistryTLS:          opts.RegistryTLS,
 		CachePath:            opts.CachePath,
 	})
 	if err != nil {
 		return "", err
 	}
+	internalv1alpha1.WarnIfDeprecated(ctx, pkgLayout.Definition())
 	if err := pkgLayout.Cleanup(); err != nil {
 		return "", err
 	}
@@ -120,10 +116,9 @@ type pullOCIOptions struct {
 	LayerSelection    *zoci.LayerSelection
 	Filter            filters.ComponentFilterStrategy
 	OCIConcurrency    int
-	CachePath         string
 	VerifyBlobOptions *signing.VerifyBlobOptions
 	Connected         bool
-	types.RemoteOptions
+	zoci.RemoteClientOptions
 	layout.VerificationStrategy
 }
 
@@ -133,10 +128,7 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 	}
 
 	platform := oci.PlatformForArch(opts.Architecture)
-	remote, err := zoci.NewRemoteWithOptions(ctx, opts.Source, platform, zoci.RemoteClientOptions{
-		CachePath:     opts.CachePath,
-		RemoteOptions: opts.RemoteOptions,
-	})
+	remote, err := zoci.NewRemote(ctx, opts.Source, platform, opts.RemoteClientOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +141,7 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, e
 	if err != nil {
 		return nil, err
 	}
+
 	if supportsFiltering(desc.Platform) {
 		pkg, err = filters.Apply(pkg, opts.Filter)
 		if err != nil {

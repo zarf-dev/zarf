@@ -5,11 +5,33 @@
 package value
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
+
+func TestParseLocalFile_ErrorOmitsValues(t *testing.T) {
+	t.Parallel()
+	for name, contents := range map[string]string{
+		"source excerpt": "registry:\n  password: credential-canary\nbroken\n",
+		"tagged scalar":  "password: !!bool credential-canary\n",
+		"directive":      "%YAML credential-canary\n---\npassword: secret\n",
+		"alias":          "password: *credential-canary\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			path := filepath.Join(t.TempDir(), "rendered-values.yaml")
+			require.NoError(t, os.WriteFile(path, []byte(contents), 0o600))
+			_, err := ParseLocalFile(t.Context(), path)
+			require.ErrorContains(t, err, "failed to decode YAML from values file "+path+": [")
+			require.ErrorContains(t, err, "] could not load values file")
+			require.NotContains(t, err.Error(), "credential-canary")
+		})
+	}
+}
 
 func TestParseFiles(t *testing.T) {
 	tests := []struct {
@@ -793,6 +815,53 @@ func TestDeepMerge(t *testing.T) {
 			require.Equal(t, tt.expect, tt.dst)
 		})
 	}
+}
+
+// A merge must not hand the destination a live reference into the
+// source, or a later write through the destination silently rewrites the source tree.
+func TestDeepMergeDoesNotShareNestedValuesWithSource(t *testing.T) {
+	t.Parallel()
+	src := Values{
+		"nested": map[string]any{
+			"keep": "original",
+			"list": []any{map[string]any{"deep": "original"}},
+		},
+	}
+	snapshot := Values{
+		"nested": map[string]any{
+			"keep": "original",
+			"list": []any{map[string]any{"deep": "original"}},
+		},
+	}
+
+	dst := Values{}
+	dst.DeepMerge(src)
+	require.Equal(t, snapshot, dst)
+
+	// Writing through the destination must leave the source alone.
+	dst.DeepMerge(Values{"nested": map[string]any{"keep": "mutated"}})
+	nested, ok := dst["nested"].(map[string]any)
+	require.True(t, ok)
+	list, ok := nested["list"].([]any)
+	require.True(t, ok)
+	deepMap, ok := list[0].(map[string]any)
+	require.True(t, ok)
+	deepMap["deep"] = "mutated"
+
+	require.Equal(t, snapshot, src)
+}
+
+func TestSetDoesNotShareNestedValuesWithNewVal(t *testing.T) {
+	t.Parallel()
+	newVal := map[string]any{"keep": "original"}
+	snapshot := map[string]any{"keep": "original"}
+
+	dst := Values{}
+	require.NoError(t, dst.Set(".target", newVal))
+	require.Equal(t, snapshot, dst["target"])
+
+	require.NoError(t, dst.Set(".target.keep", "mutated"))
+	require.Equal(t, snapshot, newVal)
 }
 
 func TestValidate(t *testing.T) {

@@ -17,22 +17,25 @@ import (
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
-	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/config/lang"
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	internalv1beta1 "github.com/zarf-dev/zarf/src/internal/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/feature"
+	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/interactive"
 	"github.com/zarf-dev/zarf/src/pkg/lint"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
+	"github.com/zarf-dev/zarf/src/pkg/zoci"
 	"github.com/zarf-dev/zarf/src/types"
 )
 
 // DefinitionOptions are the optional parameters to load.Package.
 type DefinitionOptions struct {
+	// Architecture overrides package metadata. Empty falls back to metadata, then the host.
+	Architecture string
 	Flavor       string
 	SetVariables map[string]string
 	// CachePath is used to cache layers from skeleton package pulls
@@ -125,20 +128,24 @@ func resolve(ctx context.Context, packagePath string, opts DefinitionOptions) (r
 	if err := layout.ValidatePackagePaths(defined.definition); err != nil {
 		return resolution{}, err
 	}
+	internalv1alpha1.WarnDeprecatedVariablesAndConstants(ctx, defined.definition)
 
 	l.Debug("done layout.LoadPackage", "duration", time.Since(start))
 	return defined, nil
 }
 
 func v1alpha1Resolution(ctx context.Context, pkg v1alpha1.ZarfPackage, pkgPath layout.PackagePath, rawPackage any, opts DefinitionOptions) (resolution, error) {
-	pkg.Metadata.Architecture = config.GetArch(pkg.Metadata.Architecture)
+	pkg.Metadata.Architecture = helpers.ResolveArch(opts.Architecture, pkg.Metadata.Architecture)
 	var err error
 	opts.CachePath, err = utils.ResolveCachePath(opts.CachePath)
 	if err != nil {
 		return resolution{}, err
 	}
 	var importedSchemas []string
-	pkg, importedSchemas, err = resolveImports(ctx, pkg, pkgPath.ManifestFile, pkg.Metadata.Architecture, opts.Flavor, []string{}, opts.CachePath, opts.SkipVersionCheck, opts.RemoteOptions)
+	pkg, importedSchemas, err = resolveImports(ctx, pkg, pkgPath.ManifestFile, pkg.Metadata.Architecture, opts.Flavor, nil, opts.SkipVersionCheck, zoci.RemoteClientOptions{
+		CachePath:     opts.CachePath,
+		RemoteOptions: opts.RemoteOptions,
+	})
 	if err != nil {
 		return resolution{}, err
 	}
@@ -173,13 +180,16 @@ func v1alpha1Resolution(ctx context.Context, pkg v1alpha1.ZarfPackage, pkgPath l
 }
 
 func v1beta1Resolution(ctx context.Context, pkg v1beta1.Package, pkgPath layout.PackagePath, opts DefinitionOptions) (resolution, error) {
-	pkg.Metadata.Architecture = config.GetArch(pkg.Metadata.Architecture)
+	pkg.Metadata.Architecture = helpers.ResolveArch(opts.Architecture, pkg.Metadata.Architecture)
 	cachePath, err := utils.ResolveCachePath(opts.CachePath)
 	if err != nil {
 		return resolution{}, err
 	}
 
-	imported, err := resolveImportsV1Beta1(ctx, pkg, pkgPath, pkg.Metadata.Architecture, opts.Flavor, opts.SkipVersionCheck, opts.RemoteOptions, cachePath)
+	imported, err := resolveImportsV1Beta1(ctx, pkg, pkgPath, pkg.Metadata.Architecture, opts.Flavor, opts.SkipVersionCheck, zoci.RemoteClientOptions{
+		CachePath:     cachePath,
+		RemoteOptions: opts.RemoteOptions,
+	})
 	if err != nil {
 		return resolution{}, err
 	}

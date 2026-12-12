@@ -19,6 +19,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
@@ -48,9 +49,11 @@ func pullFromRemote(ctx context.Context, t *testing.T, packageRef string, archit
 		Source:            packageRef,
 		Architecture:      architecture,
 		Filter:            filters.Empty(),
-		RemoteOptions:     remoteOptions,
 		VerifyBlobOptions: &verifyOpts,
-		CachePath:         cachePath,
+		RemoteClientOptions: zoci.RemoteClientOptions{
+			CachePath:     cachePath,
+			RemoteOptions: remoteOptions,
+		},
 	}
 	pkgLayout, err := pullOCI(ctx, pullOCIOpts)
 	require.NoError(t, err)
@@ -162,11 +165,10 @@ func TestPublishFromOCIValidation(t *testing.T) {
 
 func TestPublishSkeleton(t *testing.T) {
 	tt := []struct {
-		name          string
-		path          string
-		opts          PublishSkeletonOptions
-		publicKeyPath string
-		expectedTag   string
+		name        string
+		path        string
+		opts        PublishSkeletonOptions
+		expectedTag string
 	}{
 		{
 			name: "Publish skeleton package",
@@ -175,17 +177,6 @@ func TestPublishSkeleton(t *testing.T) {
 				RemoteOptions: defaultTestRemoteOptions(),
 			},
 			expectedTag: "0.0.1",
-		},
-		{
-			name: "Sign and publish skeleton package",
-			path: "testdata/skeleton",
-			opts: PublishSkeletonOptions{
-				RemoteOptions:      defaultTestRemoteOptions(),
-				SigningKeyPath:     filepath.Join("testdata", "publish", "cosign.key"),
-				SigningKeyPassword: "password",
-			},
-			publicKeyPath: filepath.Join("testdata", "publish", "cosign.pub"),
-			expectedTag:   "0.0.1",
 		},
 		{
 			name: "Publish skeleton package with tag",
@@ -218,7 +209,7 @@ func TestPublishSkeleton(t *testing.T) {
 			// This verifies that publish deletes the manifest that is auto created by oras
 			require.NoFileExists(t, expectedPkg.Metadata.Name)
 
-			rmt, err := zoci.NewRemoteWithOptions(ctx, ref.String(), zoci.PlatformForSkeleton(), zoci.RemoteClientOptions{
+			rmt, err := zoci.NewRemote(ctx, ref.String(), zoci.PlatformForSkeleton(), zoci.RemoteClientOptions{
 				RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 			})
 			require.NoError(t, err)
@@ -237,26 +228,16 @@ func TestPublishSkeleton(t *testing.T) {
 			// NOTE(mkcp): In future schema version move ZarfPackage.Metadata.AggregateChecksum
 			// to ZarfPackage.Build.AggregateChecksum. See ADR #26
 			require.Equal(t, expected, pkg)
-			if tc.publicKeyPath != "" {
-				signedLayout := pullFromRemote(ctx, t, ref.String(), v1alpha1.SkeletonArch, tc.publicKeyPath, t.TempDir(), defaultTestRemoteOptions())
-				t.Cleanup(func() { require.NoError(t, signedLayout.Cleanup()) })
-				require.True(t, signedLayout.IsSigned())
-			}
 		})
 	}
 }
 
 func TestPublishPackage(t *testing.T) {
-	signOpts := signing.DefaultSignBlobOptions()
-	signOpts.Key = filepath.Join("testdata", "publish", "cosign.key")
-	signOpts.Password = "password"
-
 	tt := []struct {
-		name          string
-		path          string
-		opts          PublishPackageOptions
-		publicKeyPath string
-		expectedTag   string
+		name        string
+		path        string
+		opts        PublishPackageOptions
+		expectedTag string
 	}{
 		{
 			name: "Publish package",
@@ -265,27 +246,6 @@ func TestPublishPackage(t *testing.T) {
 				RemoteOptions: defaultTestRemoteOptions(),
 			},
 			expectedTag: "0.0.1",
-		},
-		{
-			name: "Sign and publish package",
-			path: filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"),
-			opts: PublishPackageOptions{
-				RemoteOptions:   defaultTestRemoteOptions(),
-				SignBlobOptions: signOpts,
-			},
-			publicKeyPath: filepath.Join("testdata", "publish", "cosign.pub"),
-			expectedTag:   "0.0.1",
-		},
-		{
-			name: "Sign and publish package with deprecated keypair fields",
-			path: filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"),
-			opts: PublishPackageOptions{
-				RemoteOptions:      defaultTestRemoteOptions(),
-				SigningKeyPath:     filepath.Join("testdata", "publish", "cosign.key"),
-				SigningKeyPassword: "password",
-			},
-			publicKeyPath: filepath.Join("testdata", "publish", "cosign.pub"),
-			expectedTag:   "0.0.1",
 		},
 		{
 			name: "Publish package with specified tag different from version",
@@ -315,23 +275,19 @@ func TestPublishPackage(t *testing.T) {
 			expectedPkg := layoutExpected.Definition()
 			expectedPkg.Build = api.BuildData{}
 
-			layoutActual := pullFromRemote(ctx, t, packageRef.String(), "amd64", tc.publicKeyPath, t.TempDir(), defaultTestRemoteOptions())
+			layoutActual := pullFromRemote(ctx, t, packageRef.String(), "amd64", "", t.TempDir(), defaultTestRemoteOptions())
 			actualPkg := layoutActual.Definition()
 			actualPkg.Build = api.BuildData{}
 			require.Equal(t, expectedPkg, actualPkg, "Uploaded package is not identical to downloaded package")
-			if tc.publicKeyPath != "" {
-				require.FileExists(t, filepath.Join(layoutActual.DirPath(), layout.Bundle))
-			}
 		})
 	}
 }
 
 func TestPublishPackageDirectoryNameCollision(t *testing.T) {
 	tt := []struct {
-		name          string
-		path          string
-		opts          PublishPackageOptions
-		publicKeyPath string
+		name string
+		path string
+		opts PublishPackageOptions
 	}{
 		{
 			name: "Publish package from directory with subdir matching package name",
@@ -379,7 +335,7 @@ func TestPublishPackageDirectoryNameCollision(t *testing.T) {
 			expectedPkg := layoutExpected.Definition()
 			expectedPkg.Build = api.BuildData{}
 
-			layoutActual := pullFromRemote(ctx, t, packageRef.String(), "amd64", tc.publicKeyPath, t.TempDir(), defaultTestRemoteOptions())
+			layoutActual := pullFromRemote(ctx, t, packageRef.String(), "amd64", "", t.TempDir(), defaultTestRemoteOptions())
 			actualPkg := layoutActual.Definition()
 			actualPkg.Build = api.BuildData{}
 			require.Equal(t, expectedPkg, actualPkg, "Uploaded package is not identical to downloaded package")
@@ -417,7 +373,7 @@ func TestPublishPackageDeterministic(t *testing.T) {
 
 			// Attempt to get the digest
 			platform := oci.PlatformForArch(layoutExpected.Definition().Build.Architecture)
-			remote, err := zoci.NewRemoteWithOptions(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
+			remote, err := zoci.NewRemote(ctx, packageRef.String(), platform, zoci.RemoteClientOptions{
 				RemoteOptions: tc.opts.RemoteOptions,
 			})
 			require.NoError(t, err)
@@ -545,6 +501,37 @@ func TestPublishFromOCITransportNegotiation(t *testing.T) {
 	require.Equal(t, layoutExpected.Definition(), layoutActual.Definition(), "copied package must retain metadata and layers")
 }
 
+func TestPublishFromOCIWithPlainHTTPSourceAndMTLSDestination(t *testing.T) {
+	ctx := ocischeme.WithNegotiator(testutil.TestContext(t), ocischeme.New(ocischeme.Options{}))
+	source := createRegistry(ctx, t)
+	destination, destinationTLS := testutil.SetupInMemoryRegistryMTLS(ctx, t)
+	pkg, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
+
+	remoteOptions := types.RemoteOptions{PlainHTTP: true}
+	sourceRef, err := PublishPackage(ctx, pkg, source, PublishPackageOptions{RemoteOptions: remoteOptions})
+	require.NoError(t, err)
+	destinationRef := sourceRef
+	destinationRef.Registry = destination
+	opts := PublishFromOCIOptions{
+		Architecture:  pkg.Definition().Build.Architecture,
+		RemoteOptions: remoteOptions,
+	}
+	require.ErrorContains(t, PublishFromOCI(ctx, sourceRef, destinationRef, opts), "could not instantiate destination remote")
+
+	opts.DestinationRegistryTLS = &destinationTLS
+	require.NoError(t, PublishFromOCI(ctx, sourceRef, destinationRef, opts))
+	copied, err := LoadPackage(ctx, "oci://"+destinationRef.String(), LoadOptions{
+		Architecture: opts.Architecture,
+		RegistryTLS:  &destinationTLS,
+		CachePath:    t.TempDir(),
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, copied.Cleanup()) })
+	require.Equal(t, pkg.Definition(), copied.Definition())
+}
+
 func TestSignOCITransportNegotiation(t *testing.T) {
 	const (
 		username = "source-user"
@@ -642,12 +629,14 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 
 	// Pull with Connected=true — image layers should be excluded
 	pkgLayout, err := pullOCI(ctx, pullOCIOptions{
-		Source:        packageRef.String(),
-		Architecture:  "amd64",
-		Filter:        filters.Empty(),
-		CachePath:     t.TempDir(),
-		Connected:     true,
-		RemoteOptions: defaultTestRemoteOptions(),
+		Source:       packageRef.String(),
+		Architecture: "amd64",
+		Filter:       filters.Empty(),
+		Connected:    true,
+		RemoteClientOptions: zoci.RemoteClientOptions{
+			CachePath:     t.TempDir(),
+			RemoteOptions: defaultTestRemoteOptions(),
+		},
 	})
 	require.NoError(t, err)
 	defer func() {
@@ -659,12 +648,14 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 
 	// Pull without Connected — image layers should be present
 	pkgLayoutFull, err := pullOCI(ctx, pullOCIOptions{
-		Source:        packageRef.String(),
-		Architecture:  "amd64",
-		Filter:        filters.Empty(),
-		CachePath:     t.TempDir(),
-		Connected:     false,
-		RemoteOptions: defaultTestRemoteOptions(),
+		Source:       packageRef.String(),
+		Architecture: "amd64",
+		Filter:       filters.Empty(),
+		Connected:    false,
+		RemoteClientOptions: zoci.RemoteClientOptions{
+			CachePath:     t.TempDir(),
+			RemoteOptions: defaultTestRemoteOptions(),
+		},
 	})
 	require.NoError(t, err)
 	defer func() {

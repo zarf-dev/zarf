@@ -69,6 +69,47 @@ func TestCreateImageSBOMNonExistentCachePath(t *testing.T) {
 	require.FileExists(t, filepath.Join(outputPath, "docker.io_foo_bar_latest.json"))
 }
 
+func TestCreateImageSBOMPreservesCache(t *testing.T) {
+	t.Parallel()
+
+	for _, outputError := range []bool{false, true} {
+		name := "success"
+		if outputError {
+			name = "output error"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+
+			cachePath := t.TempDir()
+			imageCachePath := filepath.Join(cachePath, layout.ImagesDir)
+			require.NoError(t, os.MkdirAll(imageCachePath, 0o700))
+			cachedPath := filepath.Join(imageCachePath, "existing-layer")
+			cachedContent := []byte("shared cache content")
+			require.NoError(t, os.WriteFile(cachedPath, cachedContent, 0o600))
+
+			layer := layerFromFiles(t, map[string]string{"example.txt": "image content"})
+			img, err := mutate.AppendLayers(empty.Image, layer)
+			require.NoError(t, err)
+			sbomPath := filepath.Join(t.TempDir(), "sbom.json")
+			if outputError {
+				require.NoError(t, os.Mkdir(sbomPath, 0o700))
+			}
+
+			err = createImageSBOMAtPath(testutil.TestContext(t), cachePath, sbomPath, img, "docker.io/foo/bar:latest")
+			if outputError {
+				var pathErr *os.PathError
+				require.ErrorAs(t, err, &pathErr)
+				require.Equal(t, sbomPath, pathErr.Path)
+			} else {
+				require.NoError(t, err)
+			}
+			actual, err := os.ReadFile(cachedPath)
+			require.NoError(t, err)
+			require.Equal(t, cachedContent, actual)
+		})
+	}
+}
+
 func TestSBOMImageIdentifiers(t *testing.T) {
 	t.Parallel()
 

@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -45,9 +44,7 @@ const (
 
 	// Init config keys
 
-	VInitComponents   = "init.components"
-	VInitStorageClass = "init.storage_class"
-
+	VInitComponents = "init.components"
 	// Init Git config keys
 
 	VInitGitURL      = "init.git.url"
@@ -79,6 +76,15 @@ const (
 	// Package config keys
 
 	VPkgOCIConcurrency = "package.oci_concurrency"
+
+	// Package registry TLS config keys
+
+	VPkgSourceTLSCA        = "package.source_tls_ca"
+	VPkgSourceTLSCert      = "package.source_tls_cert"
+	VPkgSourceTLSKey       = "package.source_tls_key"
+	VPkgDestinationTLSCA   = "package.destination_tls_ca"
+	VPkgDestinationTLSCert = "package.destination_tls_cert"
+	VPkgDestinationTLSKey  = "package.destination_tls_key"
 
 	// Package verification config keys (top-level; shared across verify, deploy, pull, and other load commands)
 
@@ -128,8 +134,6 @@ const (
 
 	// Package publish config keys
 
-	VPkgPublishSigningKey           = "package.publish.signing_key"
-	VPkgPublishSigningKeyPassword   = "package.publish.signing_key_password"
 	VPkgPublishRetries              = "package.publish.retries"
 	VPkgPublishWithBuildMachineInfo = "package.publish.with_build_machine_info"
 
@@ -181,9 +185,29 @@ var (
 	vConfigError error
 )
 
+type configDecoderRegistry struct {
+	viper.DecoderRegistry
+}
+
+func (r configDecoderRegistry) Decoder(format string) (viper.Decoder, error) {
+	if err := validateConfigFormat(format); err != nil {
+		return nil, err
+	}
+	return r.DecoderRegistry.Decoder(format)
+}
+
+func validateConfigFormat(format string) error {
+	switch strings.ToLower(format) {
+	case "yaml", "yml", "toml":
+		return nil
+	default:
+		return fmt.Errorf("unsupported configuration format %q: only YAML and TOML are supported", format)
+	}
+}
+
 // initializes the viper singleton for the CLI
 func initViper() *viper.Viper {
-	v = viper.New()
+	v = viper.NewWithOptions(viper.WithDecoderRegistry(configDecoderRegistry{viper.NewCodecRegistry()}))
 
 	// Skip viper file setup for vendor-only commands
 	if checkVendorOnlyFromArgs() {
@@ -260,17 +284,6 @@ func PrintViperConfigUsed(ctx context.Context) error {
 	// Zarf skips loading the config file for version and tool commands, this avoids output in those cases
 	if cfgFile := v.ConfigFileUsed(); cfgFile != "" {
 		l.Info("using config file", "location", cfgFile)
-		ext := filepath.Ext(cfgFile)
-		switch ext {
-		case ".yml", ".yaml":
-			return nil
-		case ".toml":
-			return nil
-		default:
-			l.Warn("configuration file types other than yaml and toml are deprecated and will be removed in a future release",
-				"fileType", strings.TrimPrefix(ext, "."))
-			return nil
-		}
 	}
 	return nil
 }
