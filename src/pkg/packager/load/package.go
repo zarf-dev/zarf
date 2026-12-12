@@ -79,10 +79,13 @@ func (r *ResourceSet) Path(logicalPath string) (string, error) {
 	if r.closed {
 		return "", errors.New("package resources are closed")
 	}
-	if filepath.IsAbs(logicalPath) {
-		return logicalPath, nil
+	if filepath.IsAbs(logicalPath) || filepath.VolumeName(logicalPath) != "" {
+		return "", fmt.Errorf("resource path %q must be relative", logicalPath)
 	}
 	logicalPath = filepath.ToSlash(logicalPath)
+	if strings.ContainsAny(logicalPath, `\\:`) || (logicalPath != "." && !fs.ValidPath(logicalPath)) {
+		return "", fmt.Errorf("resource path %q is invalid", logicalPath)
+	}
 	for root := range r.remoteRoots {
 		if logicalPath == root || strings.HasPrefix(logicalPath, root+"/") {
 			physical := filepath.Join(r.workspace, filepath.FromSlash(logicalPath))
