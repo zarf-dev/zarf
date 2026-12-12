@@ -13,6 +13,7 @@ import (
 
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/config"
+	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
@@ -111,8 +112,7 @@ func DevDeploy(ctx context.Context, packagePath string, opts DevDeployOptions) (
 
 	// If not building for airgap, strip out all images and repos.
 	if !opts.AirgapMode {
-		loaded.Definition.RemoveImages()
-		loaded.Definition.RemoveRepositories()
+		loaded.Definition = pkgcfg.WithoutMirroredResources(loaded.Definition)
 	}
 
 	createOpts := assemble.AssembleOptions{

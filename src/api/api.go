@@ -141,6 +141,8 @@ func (m Manifest) GetServerSideApply() ServerSideApplyMode {
 }
 
 // RemoveImages removes images and image archives from every component.
+//
+// Deprecated: To skip image pushes without changing the package definition, use packager.DeployOptions.SkipImagePush.
 func (p *Package) RemoveImages() {
 	for i := range p.Components {
 		p.Components[i].Images = nil
@@ -149,6 +151,8 @@ func (p *Package) RemoveImages() {
 }
 
 // RemoveRepositories removes git repositories from every component.
+//
+// Deprecated: To skip repository pushes without changing the package definition, use packager.DeployOptions.SkipRepoPush.
 func (p *Package) RemoveRepositories() {
 	for i := range p.Components {
 		p.Components[i].Repositories = nil

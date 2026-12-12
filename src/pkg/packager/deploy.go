@@ -23,6 +23,7 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/packager/helm"
 	"github.com/zarf-dev/zarf/src/internal/packager/requirements"
 	ptmpl "github.com/zarf-dev/zarf/src/internal/packager/template"
+	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/feature"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
@@ -60,6 +61,11 @@ type DeployOptions struct {
 	AdoptExistingResources bool
 	// Connected deploys without mirroring images/repos and labels resources to bypass the Zarf agent
 	Connected bool
+	// SkipImagePush skips registry pushes, seed image injection, and package image architecture checks.
+	// Image references remain available to templates.
+	SkipImagePush bool
+	// SkipRepoPush deploys without mirroring Git repositories. Repository references remain available to templates.
+	SkipRepoPush bool
 	// Force Helm to take ownership of conflicting fields during Server-Side Apply operations
 	ForceConflicts bool
 	// Timeout for Helm operations
@@ -168,10 +174,6 @@ func Deploy(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOpt
 	if err := pkgLayout.Filter(filters.ByLocalOS(runtime.GOOS)); err != nil {
 		return DeployResult{}, err
 	}
-	if opts.Connected {
-		pkgLayout.RemoveImages()
-		pkgLayout.RemoveRepositories()
-	}
 	pkg = pkgLayout.Definition()
 
 	variableConfig, err := getPopulatedVariableConfig(ctx, pkg, opts.SetVariables, opts.IsInteractive)
@@ -244,9 +246,28 @@ func (d *deployer) isConnectedToCluster() bool {
 	return d.c != nil
 }
 
+func requiresClusterForDeploy(component api.Component, opts DeployOptions) bool {
+	// Only consider resources this deployment will act on. The package definition is unchanged.
+	if opts.SkipImagePush {
+		component.Images = nil
+		component.ImageArchives = nil
+	}
+	if opts.SkipRepoPush {
+		component.Repositories = nil
+	}
+	return component.RequiresCluster()
+}
+
 func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOptions) (deployedComponents []state.DeployedComponent, err error) {
 	l := logger.From(ctx)
 	pkg := pkgLayout.Definition()
+	recordedPkg := pkg
+	if opts.Connected {
+		opts.SkipImagePush = true
+		opts.SkipRepoPush = true
+		// Omit resources from the record without changing the definition used by templates.
+		recordedPkg = pkgcfg.WithoutMirroredResources(pkg)
+	}
 	deployedComponents = []state.DeployedComponent{}
 	cwd, err := os.Getwd()
 	if err != nil {
@@ -267,7 +288,12 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 	for _, component := range pkg.Components {
 		packageGeneration := 1
 		// Connect to cluster if a component requires it.
-		if component.RequiresCluster() {
+		requiresCluster := requiresClusterForDeploy(component, opts)
+		if pkg.IsInitConfig() {
+			// Init must still configure state and bootstrap internal services even when pushes are skipped.
+			requiresCluster = component.RequiresCluster()
+		}
+		if requiresCluster {
 			if !d.isConnectedToCluster() {
 				timeout := cluster.DefaultTimeout
 				if pkg.IsInitConfig() {
@@ -280,7 +306,7 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 				if err != nil {
 					return nil, fmt.Errorf("unable to connect to the Kubernetes cluster: %w", err)
 				}
-				if err := d.verifyPackageIsDeployable(ctx, pkgLayout, opts.SkipArchitectureCheck); err != nil {
+				if err := d.verifyPackageIsDeployable(ctx, pkgLayout, opts); err != nil {
 					return nil, fmt.Errorf("package is not deployable to this system: %w", err)
 				}
 			}
@@ -311,11 +337,11 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 		var charts []state.InstalledChart
 		var deployErr error
 		// Initialize at the first cluster component so deployment status has a namespace to be saved in.
-		if pkg.IsInitConfig() && component.RequiresCluster() && d.s == nil {
+		if pkg.IsInitConfig() && requiresCluster && d.s == nil {
 			deployErr = d.initState(ctx, pkg, opts)
 		}
 		if d.isConnectedToCluster() {
-			if _, err := d.c.RecordPackageDeployment(ctx, pkgLayout.Definition(), pkgLayout.Digest(), deployedComponents, packageGeneration, state.WithPackageConnectivity(opts.Connected), state.WithPackageNamespaceOverride(opts.NamespaceOverride)); err != nil {
+			if _, err := d.c.RecordPackageDeployment(ctx, recordedPkg, pkgLayout.Digest(), deployedComponents, packageGeneration, state.WithPackageConnectivity(opts.Connected), state.WithPackageNamespaceOverride(opts.NamespaceOverride)); err != nil {
 				l.Error("unable to record package deployment", "component", component.Name, "error", err.Error())
 			}
 		}
@@ -361,7 +387,7 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 				deployedComponents[idx].Status = state.ComponentStatusFailed
 				deployedComponents[idx].InstalledCharts = state.MergeInstalledChartsForComponent(deployedComponents[idx].InstalledCharts, charts, true)
 				if d.isConnectedToCluster() {
-					if _, err := d.c.RecordPackageDeployment(ctx, pkgLayout.Definition(), pkgLayout.Digest(), deployedComponents, packageGeneration, state.WithPackageConnectivity(opts.Connected), state.WithPackageNamespaceOverride(opts.NamespaceOverride)); err != nil {
+					if _, err := d.c.RecordPackageDeployment(ctx, recordedPkg, pkgLayout.Digest(), deployedComponents, packageGeneration, state.WithPackageConnectivity(opts.Connected), state.WithPackageNamespaceOverride(opts.NamespaceOverride)); err != nil {
 						l.Error("unable to record package deployment", "component", component.Name, "error", err.Error())
 					}
 				}
@@ -381,7 +407,7 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 		deployedComponents[idx].InstalledCharts = state.MergeInstalledChartsForComponent(deployedComponents[idx].InstalledCharts, charts, false)
 		deployedComponents[idx].Status = state.ComponentStatusSucceeded
 		if d.isConnectedToCluster() {
-			if _, err := d.c.RecordPackageDeployment(ctx, pkgLayout.Definition(), pkgLayout.Digest(), deployedComponents, packageGeneration, state.WithPackageConnectivity(opts.Connected), state.WithPackageNamespaceOverride(opts.NamespaceOverride)); err != nil {
+			if _, err := d.c.RecordPackageDeployment(ctx, recordedPkg, pkgLayout.Digest(), deployedComponents, packageGeneration, state.WithPackageConnectivity(opts.Connected), state.WithPackageNamespaceOverride(opts.NamespaceOverride)); err != nil {
 				l.Error("unable to record package deployment", "component", component.Name, "error", err.Error())
 			}
 		}
@@ -456,8 +482,12 @@ func (d *deployer) deployInitComponent(ctx context.Context, pkgLayout *layout.Pa
 		}
 	}
 
-	// Before deploying the seed registry, start the injector
-	if isSeedRegistry {
+	var seedImages []string
+	if isSeedRegistry && !opts.SkipImagePush {
+		seedImages = component.GetImages()
+	}
+	startedInjection := false
+	if len(seedImages) > 0 {
 		switch d.s.RegistryInfo.RegistryMode {
 		case state.RegistryModeProxy:
 			if opts.InjectorImage != "" {
@@ -467,14 +497,14 @@ func (d *deployer) deployInitComponent(ctx context.Context, pkgLayout *layout.Pa
 				return nil, fmt.Errorf("injector image is required for proxy registry mode when no previous proxy injector image is saved in cluster state; provide --injector-image")
 			}
 
-			payloadCMs, shasum, err := d.c.CreateInjectorConfigMaps(ctx, d.runtimeDir, pkgLayout.GetImageDirPath(), component.GetImages(), pkg.Metadata.Name)
+			payloadCMs, shasum, err := d.c.CreateInjectorConfigMaps(ctx, d.runtimeDir, pkgLayout.GetImageDirPath(), seedImages, pkg.Metadata.Name)
 			if err != nil {
 				return nil, err
 			}
 			d.s.InjectorInfo.PayLoadConfigMapAmount = len(payloadCMs)
 			d.s.InjectorInfo.PayLoadShaSum = shasum
 		case state.RegistryModeNodePort:
-			seedImage, seedPort, err := d.c.StartInjection(ctx, d.runtimeDir, pkgLayout.GetImageDirPath(), component.GetImages(), pkg.Metadata.Name, pkg.Metadata.Architecture, cluster.ZarfInjectorOptions{
+			seedImage, seedPort, err := d.c.StartInjection(ctx, d.runtimeDir, pkgLayout.GetImageDirPath(), seedImages, pkg.Metadata.Name, pkg.Metadata.Architecture, cluster.ZarfInjectorOptions{
 				InjectorNodePort: uint16(d.s.InjectorInfo.Port),
 				RegistryNodePort: uint16(d.s.RegistryInfo.Port),
 				IPFamily:         d.s.IPFamily,
@@ -485,6 +515,7 @@ func (d *deployer) deployInitComponent(ctx context.Context, pkgLayout *layout.Pa
 			}
 			d.s.InjectorInfo.Image = seedImage
 			d.s.InjectorInfo.Port = seedPort
+			startedInjection = true
 		}
 		// Save the injector updates to state
 		if err := d.c.SaveState(ctx, d.s); err != nil {
@@ -509,8 +540,7 @@ func (d *deployer) deployInitComponent(ctx context.Context, pkgLayout *layout.Pa
 		}
 	}
 
-	// Do cleanup for when we inject the seed registry during initialization
-	if isSeedRegistry && d.s.RegistryInfo.RegistryMode == state.RegistryModeNodePort {
+	if startedInjection {
 		if err := d.c.StopInjection(ctx); err != nil {
 			return nil, fmt.Errorf("failed to delete injector resources: %w", err)
 		}
@@ -525,10 +555,10 @@ func (d *deployer) deployComponent(ctx context.Context, pkgLayout *layout.Packag
 
 	l.Info("deploying component", "name", component.Name)
 
-	hasImages := len(component.GetImages()) > 0 && !noImgPush
+	pushImages := !opts.SkipImagePush && !noImgPush && len(component.GetImages()) > 0
 	hasCharts := len(component.Charts) > 0
 	hasManifests := len(component.Manifests) > 0
-	hasRepos := len(component.Repositories) > 0
+	pushRepos := !opts.SkipRepoPush && len(component.Repositories) > 0
 	hasFiles := len(component.Files) > 0
 
 	onDeploy := component.Actions.OnDeploy
@@ -537,7 +567,7 @@ func (d *deployer) deployComponent(ctx context.Context, pkgLayout *layout.Packag
 		return nil, fmt.Errorf("failed to get working directory: %w", err)
 	}
 
-	if component.RequiresCluster() {
+	if requiresClusterForDeploy(component, opts) {
 		// Setup the state in the config
 		if d.s == nil {
 			var err error
@@ -570,7 +600,7 @@ func (d *deployer) deployComponent(ctx context.Context, pkgLayout *layout.Packag
 		}
 	}
 
-	if hasImages {
+	if pushImages {
 		refs := []transform.Image{}
 		for _, img := range component.GetImages() {
 			ref, err := transform.ParseImageRef(img)
@@ -593,7 +623,7 @@ func (d *deployer) deployComponent(ctx context.Context, pkgLayout *layout.Packag
 		}
 	}
 
-	if hasRepos {
+	if pushRepos {
 		if err := pushComponentReposToRegistry(ctx, component, pkgLayout, d.s.GitServer, d.c, opts.Retries); err != nil {
 			return nil, fmt.Errorf("unable to push the repos to the repository: %w", err)
 		}
@@ -829,8 +859,8 @@ func (d *deployer) installManifests(ctx context.Context, pkgLayout *layout.Packa
 	return installedCharts, nil
 }
 
-func (d *deployer) verifyPackageIsDeployable(ctx context.Context, pkgLayout *layout.PackageLayout, skipArchitectureCheck bool) error {
-	if err := verifyClusterCompatibility(ctx, d.c, pkgLayout, skipArchitectureCheck); err != nil {
+func (d *deployer) verifyPackageIsDeployable(ctx context.Context, pkgLayout *layout.PackageLayout, opts DeployOptions) error {
+	if err := verifyClusterCompatibility(ctx, d.c, pkgLayout, opts); err != nil {
 		if errors.Is(err, lang.ErrUnableToCheckArch) {
 			logger.From(ctx).Warn("unable to validate package architecture", "error", err)
 		} else {
@@ -875,10 +905,10 @@ func setupState(ctx context.Context, c *cluster.Cluster, connected bool) (*state
 	return s, nil
 }
 
-func verifyClusterCompatibility(ctx context.Context, c *cluster.Cluster, pkgLayout *layout.PackageLayout, skipArchitectureCheck bool) error {
+func verifyClusterCompatibility(ctx context.Context, c *cluster.Cluster, pkgLayout *layout.PackageLayout, opts DeployOptions) error {
 	pkg := pkgLayout.Definition()
-	// Ignore this check if the package contains no images
-	if !pkg.HasImages() {
+	// Package architecture describes bundled images, not images supplied by the cluster operator.
+	if opts.SkipImagePush || !pkg.HasImages() {
 		return nil
 	}
 
@@ -909,7 +939,7 @@ func verifyClusterCompatibility(ctx context.Context, c *cluster.Cluster, pkgLayo
 
 	// Check if the package architecture and the cluster architecture are the same.
 	if !slices.Contains(architectures, pkg.Metadata.Architecture) {
-		if !skipArchitectureCheck {
+		if !opts.SkipArchitectureCheck {
 			return fmt.Errorf(lang.CmdPackageDeployValidateArchitectureErr, pkg.Metadata.Architecture, strings.Join(architectures, ", "))
 		}
 		logger.From(ctx).Warn("Architecture mismatch allowed. The target nodes must support emulation. Intended for development and testing; not recommended for production.",

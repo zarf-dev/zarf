@@ -32,6 +32,7 @@ import (
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/config/lang"
+	"github.com/zarf-dev/zarf/src/internal/pkgcfg"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/lint"
@@ -591,9 +592,7 @@ func confirmDeploy(ctx context.Context, pkgLayout *layout.PackageLayout, setVari
 	displayPkg := pkg
 	// Operate on temp package so IsSbomAble still works
 	if connected || pkg.Metadata.YOLO {
-		displayPkg.Components = slices.Clone(pkg.Components)
-		displayPkg.RemoveImages()
-		displayPkg.RemoveRepositories()
+		displayPkg = pkgcfg.WithoutMirroredResources(pkg)
 	}
 	displayPackage, err := packageForDisplay(displayPkg)
 	if err != nil {
