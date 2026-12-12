@@ -17,6 +17,7 @@ import (
 
 	"github.com/google/go-containerregistry/pkg/v1/empty"
 	ocilayout "github.com/google/go-containerregistry/pkg/v1/layout"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
@@ -182,6 +183,30 @@ func TestPrepareDeploymentStateAppliesConnectedRegistryOverride(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.Equal(t, "override-registry.example.com", d.s.RegistryInfo.Address)
+}
+
+func TestPrepareDeploymentStatePreservesConnectedTemplateReferences(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	pkgLayout := loadTestPackageLayout(t, []v1alpha1.ZarfComponent{{
+		Name:   "application",
+		Images: []string{"example.com/application:latest"},
+		Repos:  []string{"https://example.com/application.git"},
+	}})
+	c := &cluster.Cluster{Clientset: fake.NewClientset()}
+	d := deployer{c: c}
+	require.NoError(t, d.prepareDeploymentState(ctx, pkgLayout, DeployOptions{Connectivity: state.PackageConnectivityConnected}))
+
+	active := pkgLayout.Definition()
+	require.Len(t, active.Components[0].Images, 1)
+	require.Len(t, active.Components[0].Repositories, 1)
+	saved, err := c.GetDeployedPackage(ctx, active.Metadata.Name)
+	require.NoError(t, err)
+	recorded, err := saved.Definition()
+	require.NoError(t, err)
+	require.Len(t, recorded.Components, 1)
+	require.Empty(t, recorded.Components[0].Images)
+	require.Empty(t, recorded.Components[0].Repositories)
 }
 
 func TestDeployVariablesByAPIVersion(t *testing.T) {
@@ -519,7 +544,7 @@ func TestVerifyPackageIsDeployableSkipsAgentCertCheckWhenAgentIsNotConfigured(t 
 	require.NoError(t, c.SaveState(ctx, &state.State{}))
 
 	d := deployer{c: c}
-	err = d.verifyPackageIsDeployable(ctx, &layout.PackageLayout{}, false)
+	err = d.verifyPackageIsDeployable(ctx, &layout.PackageLayout{}, DeployOptions{})
 	require.NoError(t, err)
 }
 
@@ -538,6 +563,104 @@ func TestDeploySkipsValuesSchemaValidationWhenConfigured(t *testing.T) {
 
 	_, err = Deploy(ctx, pkgLayout, DeployOptions{SkipValuesSchemaValidation: true})
 	require.NoError(t, err)
+}
+
+func TestDeployPreservesTemplateReferencesWhenSkippingPushes(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	dir := t.TempDir()
+	output := filepath.Join(t.TempDir(), "references")
+	const image = "example.com/application:latest"
+	const repo = "https://example.com/application.git"
+	const input = `{{ $component := index .Pkg.Components 0 }}{{ index $component.Images 0 }} {{ index $component.Repos 0 }}` + "\n"
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "references"), []byte(input), 0o600))
+	pkg := api.Package{
+		Kind:     api.ZarfPackageConfig,
+		Metadata: api.PackageMetadata{Name: "pre-pushed-resources"},
+		Components: []api.Component{{Name: "application", Files: []api.File{
+			{Source: "references", Destination: output, EnableTemplating: true},
+		}}},
+	}
+	assembled, err := assemble.AssemblePackage(ctx, &load.ResolvedPackage{Definition: pkg, Resources: load.NewResourceSet(dir)}, assemble.AssembleOptions{SkipSBOM: true})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, assembled.Cleanup()) })
+
+	// Model a partial layout with the definition and file, but no image or repository payloads.
+	pkg = assembled.Definition()
+	pkg.Components[0].Images = []api.Image{{Name: image, Source: api.ImageSourceRegistryDaemonFallback}}
+	pkg.Components[0].Repositories = []api.Repository{{URL: repo}}
+
+	for _, tt := range []struct {
+		name    string
+		opts    DeployOptions
+		yolo    bool
+		init    bool
+		pushErr string
+	}{
+		{name: "skip both", opts: DeployOptions{SkipImagePush: true, SkipRepoPush: true}},
+		{name: "connected", opts: DeployOptions{Connectivity: state.PackageConnectivityConnected}},
+		{name: "YOLO", yolo: true},
+		{name: "skip images only", opts: DeployOptions{SkipImagePush: true}, pushErr: "unable to push the repos"},
+		{name: "skip repos only", opts: DeployOptions{SkipRepoPush: true}, pushErr: "unable to push images"},
+		{name: "init with external registry", init: true, opts: DeployOptions{
+			SkipImagePush: true, SkipRepoPush: true, RegistryInfo: state.RegistryInfo{Address: "registry.example.com"},
+		}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			pkg := pkg
+			pkg.Metadata.YOLO = tt.yolo
+			if tt.init {
+				pkg.Kind = api.ZarfInitConfig
+			}
+			// A push attempt may create OCI metadata in the layout before discovering a missing image.
+			layoutDir := t.TempDir()
+			require.NoError(t, os.CopyFS(layoutDir, os.DirFS(assembled.DirPath())))
+			require.NoError(t, layout.WritePackageDefinition(filepath.Join(layoutDir, layout.ZarfYAML), pkg))
+			pkgLayout, err := layout.LoadFromDir(ctx, layoutDir, layout.PackageLayoutOptions{IsPartial: true, VerificationStrategy: layout.VerifyNever})
+			require.NoError(t, err)
+
+			switch {
+			case tt.init:
+				cs := fake.NewClientset(
+					&corev1.Node{ObjectMeta: metav1.ObjectMeta{Name: "node"}},
+					&corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: state.ZarfNamespaceName}},
+					&corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "default", Namespace: state.ZarfNamespaceName}},
+					&corev1.Service{
+						ObjectMeta: metav1.ObjectMeta{Name: "zarf-ip-family-test", Namespace: state.ZarfNamespaceName},
+						Spec:       corev1.ServiceSpec{IPFamilies: []corev1.IPFamily{corev1.IPv4Protocol}},
+					},
+				)
+				c := &cluster.Cluster{Clientset: cs, Watcher: healthchecks.NewImmediateWatcher(status.CurrentStatus)}
+				d := deployer{c: c, vc: ptmpl.GetZarfVariableConfig(ctx, false)}
+				deployed, err := d.deployComponents(ctx, pkgLayout, tt.opts)
+				require.NoError(t, err)
+				require.Len(t, deployed, 1)
+				s, err := c.LoadState(ctx)
+				require.NoError(t, err)
+				require.Equal(t, tt.opts.RegistryInfo.Address, s.RegistryInfo.Address)
+			case tt.pushErr == "":
+				result, err := Deploy(ctx, pkgLayout, tt.opts)
+				require.NoError(t, err)
+				require.Len(t, result.DeployedComponents, 1)
+			default:
+				// The push that wasn't skipped must still run and fail for this partial layout.
+				c := &cluster.Cluster{Clientset: fake.NewClientset()}
+				require.NoError(t, c.SaveState(ctx, &state.State{RegistryInfo: state.RegistryInfo{Address: "example.com"}}))
+				vc, err := getPopulatedVariableConfig(ctx, pkgLayout.Definition(), nil, false)
+				require.NoError(t, err)
+				d := deployer{c: c, vc: vc}
+				opts := tt.opts
+				opts.Retries = 1
+				opts.PlainHTTP = true
+				_, err = d.deployComponents(ctx, pkgLayout, opts)
+				require.ErrorContains(t, err, tt.pushErr)
+			}
+			contents, err := os.ReadFile(output)
+			require.NoError(t, err)
+			require.Equal(t, image+" "+repo+"\n", string(contents))
+			require.NoError(t, os.Remove(output))
+		})
+	}
 }
 
 func architectureTestLayout(t *testing.T, kind api.PackageKind, withImages bool) *layout.PackageLayout {
@@ -561,8 +684,10 @@ func TestVerifyClusterCompatibilityArchitectureOverride(t *testing.T) {
 		name       string
 		arch       string
 		skip       bool
+		skipPush   bool
 		noImages   bool
 		noNodes    bool
+		init       bool
 		imageIndex string
 		err        string
 		warn       bool
@@ -578,10 +703,17 @@ func TestVerifyClusterCompatibilityArchitectureOverride(t *testing.T) {
 		{name: "image index", arch: "arm64", imageIndex: `{"manifests":[{"mediaType":"application/vnd.oci.image.index.v1+json"}]}`},
 		{name: "image index with override", arch: "arm64", skip: true, imageIndex: `{"manifests":[{"mediaType":"application/vnd.oci.image.index.v1+json"}]}`},
 		{name: "malformed image layout", arch: "arm64", skip: true, imageIndex: "invalid", err: "failed to inspect package image layout"},
+		{name: "skip image push ignores image layout", arch: "arm64", skipPush: true, imageIndex: "invalid"},
+		{name: "init mismatch rejected when deploying bundled images", arch: "arm64", init: true, err: "this package architecture is amd64"},
+		{name: "init with skip image push ignores image layout", arch: "arm64", skipPush: true, init: true, imageIndex: "invalid"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			pkgLayout := architectureTestLayout(t, api.ZarfPackageConfig, !tt.noImages)
+			kind := api.ZarfPackageConfig
+			if tt.init {
+				kind = api.ZarfInitConfig
+			}
+			pkgLayout := architectureTestLayout(t, kind, !tt.noImages)
 			if tt.imageIndex != "" {
 				require.NoError(t, os.MkdirAll(pkgLayout.GetImageDirPath(), 0o700))
 				require.NoError(t, os.WriteFile(filepath.Join(pkgLayout.GetImageDirPath(), layout.IndexJSON), []byte(tt.imageIndex), 0o600))
@@ -598,7 +730,7 @@ func TestVerifyClusterCompatibilityArchitectureOverride(t *testing.T) {
 			l, err := logger.New(logger.Config{Level: logger.Info, Format: logger.FormatJSON, Destination: logger.Destination(&output)})
 			require.NoError(t, err)
 			ctx := logger.WithContext(t.Context(), l)
-			err = verifyClusterCompatibility(ctx, &cluster.Cluster{Clientset: cs}, pkgLayout, tt.skip)
+			err = verifyClusterCompatibility(ctx, &cluster.Cluster{Clientset: cs}, pkgLayout, DeployOptions{SkipArchitectureCheck: tt.skip, SkipImagePush: tt.skipPush})
 			if tt.err != "" {
 				require.ErrorContains(t, err, tt.err)
 			} else {
@@ -625,6 +757,58 @@ func TestDeployRejectsArchitectureOverrideForInit(t *testing.T) {
 	require.ErrorContains(t, err, "skipping architecture checks is not supported for init packages")
 }
 
+func TestDeployAcceptsSkipPushOptionsForInit(t *testing.T) {
+	pkgLayout := architectureTestLayout(t, api.ZarfInitConfig, false)
+	_, err := Deploy(t.Context(), pkgLayout, DeployOptions{SkipImagePush: true, SkipRepoPush: true})
+	require.NoError(t, err)
+}
+
+func TestDeployInitSkipsInjection(t *testing.T) {
+	for _, tt := range []struct {
+		name string
+		mode state.RegistryMode
+		skip bool
+	}{
+		{name: "proxy without seed images", mode: state.RegistryModeProxy},
+		{name: "nodeport without seed images", mode: state.RegistryModeNodePort},
+		{name: "proxy with skip image push", mode: state.RegistryModeProxy, skip: true},
+		{name: "nodeport with skip image push", mode: state.RegistryModeNodePort, skip: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := testutil.TestContext(t)
+			pkgLayout := loadTestPackageLayout(t, nil)
+			// This deployment does not own any existing injector resources and must not clean them up.
+			pod := &corev1.Pod{ObjectMeta: metav1.ObjectMeta{Name: "injector", Namespace: state.ZarfNamespaceName}}
+			cs := fake.NewClientset(pod)
+			d := deployer{
+				runtimeDir: pkgLayout.DirPath(),
+				c:          &cluster.Cluster{Clientset: cs},
+				s:          &state.State{RegistryInfo: state.RegistryInfo{RegistryMode: tt.mode, Port: 31999}},
+				vc:         ptmpl.GetZarfVariableConfig(ctx, false),
+			}
+			component := api.Component{
+				Name:    "seed",
+				Service: api.Service{Name: api.ServiceSeedRegistry},
+				Actions: api.ComponentActions{OnDeploy: api.ActionSet{
+					After: []api.Action{{Cmd: "echo continued", SetVariables: []api.Variable{{Name: "RESULT"}}}},
+				}},
+			}
+			if tt.skip {
+				// The declared seed image is pre-staged, so its payload is absent from the layout.
+				component.Images = []api.Image{{Name: "example.com/seed:latest"}}
+			}
+			_, err := d.deployInitComponent(ctx, pkgLayout, component, DeployOptions{SkipImagePush: tt.skip})
+			require.NoError(t, err)
+			require.Equal(t, "continued", d.vc.GetSetVariableMap()["RESULT"].Value)
+			_, err = cs.CoreV1().Pods(pod.Namespace).Get(ctx, pod.Name, metav1.GetOptions{})
+			require.NoError(t, err)
+			cms, err := cs.CoreV1().ConfigMaps(state.ZarfNamespaceName).List(ctx, metav1.ListOptions{})
+			require.NoError(t, err)
+			require.Empty(t, cms.Items)
+		})
+	}
+}
+
 func TestDeployProxyInjectorImage(t *testing.T) {
 	for _, tt := range []struct {
 		name, saved, requested, want string
@@ -637,8 +821,10 @@ func TestDeployProxyInjectorImage(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			ctx := testutil.TestContext(t)
 			pkgLayout := loadTestPackageLayout(t, nil)
-			_, err := ocilayout.Write(filepath.Join(pkgLayout.DirPath(), "seed-images"), empty.Index)
+			const image = "example.com/seed:latest"
+			imageLayout, err := ocilayout.Write(pkgLayout.GetImageDirPath(), empty.Index)
 			require.NoError(t, err)
+			require.NoError(t, imageLayout.AppendImage(empty.Image, ocilayout.WithAnnotations(map[string]string{ocispec.AnnotationRefName: image})))
 			require.NoError(t, os.WriteFile(filepath.Join(pkgLayout.DirPath(), "zarf-injector"), []byte("injector"), 0o600))
 			d := deployer{
 				runtimeDir: pkgLayout.DirPath(),
@@ -652,6 +838,7 @@ func TestDeployProxyInjectorImage(t *testing.T) {
 			component := api.Component{
 				Name:    "seed",
 				Service: api.Service{Name: api.ServiceSeedRegistry},
+				Images:  []api.Image{{Name: image}},
 				Actions: api.ComponentActions{OnDeploy: api.ActionSet{Before: []api.Action{{Cmd: "exit 1"}}}},
 			}
 			_, err = d.deployInitComponent(ctx, pkgLayout, component, DeployOptions{InjectorImage: tt.requested})
@@ -679,7 +866,7 @@ func TestArchitectureOverridePreservesAgentCertificateCheck(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, c.SaveState(t.Context(), &state.State{AgentInfo: state.AgentInfo{TLS: certs}}))
 	d := deployer{c: c}
-	err = d.verifyPackageIsDeployable(t.Context(), pkgLayout, true)
+	err = d.verifyPackageIsDeployable(t.Context(), pkgLayout, DeployOptions{SkipArchitectureCheck: true})
 	require.ErrorContains(t, err, "the Zarf agent certificate is expired")
 }
 
