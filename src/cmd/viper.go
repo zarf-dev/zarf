@@ -119,6 +119,7 @@ const (
 	VPkgCreateDifferential         = "package.create.differential"
 	VPkgCreateRegistryOverride     = "package.create.registry_override"
 	VPkgCreateFlavor               = "package.create.flavor"
+	VPkgCreateOS                   = "package.create.os"
 	VPkgCreateWithBuildMachineInfo = "package.create.with_build_machine_info"
 
 	// Package deploy config keys
