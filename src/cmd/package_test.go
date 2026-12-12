@@ -1021,3 +1021,12 @@ func TestSkeletonImportExample(t *testing.T) {
 `
 	require.Equal(t, expected, string(data))
 }
+
+func TestGetPackageCompletionArgs_argumentAlreadyProvided(t *testing.T) {
+	t.Parallel()
+
+	candidates, directive := getPackageCompletionArgs(&cobra.Command{}, []string{"first-package"}, "")
+
+	require.Empty(t, candidates)
+	require.Equal(t, cobra.ShellCompDirectiveNoFileComp, directive)
+}
