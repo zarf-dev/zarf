@@ -103,6 +103,7 @@ type RemoteClientOptions struct {
 	RegistryTLS *pki.GeneratedPKI
 	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
 	// Only larger blobs are chunked. Zero or negative values disable chunking.
+	// An interrupted chunk can resume when the registry reports a usable offset.
 	BlobUploadChunkSize int64
 }
 

@@ -63,6 +63,8 @@ func WithPlainHTTP(plainHTTP bool) Modifier {
 
 // WithBlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
 // ORAS chunks blobs larger than size and buffers one chunk per active upload.
+// The HTTP retry policy can recover an interrupted chunk from the offset
+// reported by the registry's upload session.
 // Chunking is disabled by default and when size is zero or negative.
 func WithBlobUploadChunkSize(size int64) Modifier {
 	return func(_ context.Context, o *Remote) error {
@@ -157,7 +159,8 @@ func WithCacheDir(dir string) Modifier {
 // are exhausted, Read returns an error.
 //
 // Read recovery requires range-capable blobs and lasts only for one reader.
-// Manifest bodies, destination uploads, and later processes are not resumed.
+// Chunked uploads can recover the in-flight chunk when the registry reports
+// a usable offset. Recovery is scoped to the active transfer.
 //
 // The policy may be called concurrently. For read failures, the response is nil.
 func WithRetryPolicy(policy retry.Policy) Modifier {
@@ -191,7 +194,7 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 	}
 	progTransport := retry.NewTransport(defaultTransport.Clone())
 	client := &auth.Client{
-		Client: &http.Client{Transport: progTransport},
+		Client: &http.Client{Transport: chunkRetryTransport{progTransport}},
 		Header: http.Header{"User-Agent": {"oras-go"}},
 		Cache:  auth.NewCache(),
 	}
