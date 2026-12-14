@@ -105,6 +105,9 @@ type RemoteClientOptions struct {
 	// RegistryTLS supplies trust roots and a client identity for this registry's HTTPS origin.
 	// When set, the registry is always accessed over HTTPS.
 	RegistryTLS *pki.GeneratedPKI
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Only larger blobs are chunked. Zero or negative values disable chunking.
+	BlobUploadChunkSize int64
 }
 
 // Remote provides Zarf package operations on an ORAS v3 remote.
@@ -121,6 +124,7 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 		RegistryTLS:           options.RegistryTLS,
 		CredentialFunc:        options.CredentialFunc,
 		Transport:             options.Transport,
+		BlobUploadChunkSize:   options.BlobUploadChunkSize,
 	}
 	if options.CachePath != "" {
 		cache, err := ocistore.NewStorage(filepath.Join(options.CachePath, ImageCacheDirectory))

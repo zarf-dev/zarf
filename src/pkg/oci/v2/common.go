@@ -57,6 +57,9 @@ type RemoteOptions struct {
 	UserAgent string
 	// Cache stores fetched OCI blobs. Nil disables caching.
 	Cache content.Storage
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Only larger blobs are chunked. Zero or negative values disable chunking.
+	BlobUploadChunkSize int64
 	// RetryPolicy configures HTTP retries and resumable blob reads. Nil uses
 	// the ORAS default HTTP retry policy and disables read recovery.
 	//
@@ -129,6 +132,7 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 	}
 	repo.Registry.PlainHTTP = options.PlainHTTP && options.RegistryTLS == nil
 	repo.Registry.Client = client
+	repo.MaxChunkSize = options.BlobUploadChunkSize
 
 	return &Remote{
 		repo:           repo,
