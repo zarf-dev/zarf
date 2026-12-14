@@ -34,6 +34,7 @@ import (
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/config/lang"
 	"github.com/zarf-dev/zarf/src/internal/cli/selection"
+	"github.com/zarf-dev/zarf/src/internal/format"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/lint"
@@ -69,6 +70,25 @@ func newPackageCommand(architecture *architectureOptions) *cobra.Command {
 	cmd.AddCommand(newPackageVerifyCommand(v, architecture))
 
 	return cmd
+}
+
+func addOCIChunkSizeFlag(cmd *cobra.Command, v *viper.Viper, size *int64) {
+	const flag = "oci-chunk-size"
+	var value string
+	cmd.Flags().StringVar(&value, flag, v.GetString(VPkgOCIChunkSize), lang.CmdPackageFlagOCIChunkSize)
+
+	preRun := cmd.PreRunE
+	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
+		bytes, err := format.ParseBytes(value)
+		if err != nil {
+			return fmt.Errorf("invalid --%s %q: %w", flag, value, err)
+		}
+		*size = bytes
+		if preRun != nil {
+			return preRun(cmd, args)
+		}
+		return nil
+	}
 }
 
 // flagGroupAnnotation is the pflag annotation key used to assign a flag to a named
