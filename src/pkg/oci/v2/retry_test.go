@@ -11,6 +11,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -31,6 +33,65 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
+
+func TestPushBlob_retriesFailedChunk(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	registry := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: registry})
+
+	type patch struct {
+		uri          string
+		contentRange string
+		body         string
+	}
+	patches := make(chan patch, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			originalBody := r.Body
+			defer func() { assert.NoError(t, originalBody.Close()) }()
+			body, err := io.ReadAll(originalBody)
+			if !assert.NoError(t, err) {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			attempt := patch{uri: r.URL.RequestURI(), contentRange: r.Header.Get("Content-Range"), body: string(body)}
+			select {
+			case patches <- attempt:
+			default:
+				t.Error("unexpected extra PATCH")
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			// Fail the second PATCH before Distribution advances the upload offset.
+			if len(patches) == 2 && attempt.contentRange == "2-3" {
+				w.WriteHeader(http.StatusServiceUnavailable)
+				return
+			}
+			r.Body = io.NopCloser(bytes.NewReader(body))
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	reference := testutil.OCIReference(t, strings.TrimPrefix(server.URL, "http://"), "retry", "", "")
+	target, err := NewRemote(ctx, reference, ocispec.Platform{}, RemoteOptions{
+		PlainHTTP:           true,
+		BlobUploadChunkSize: 2,
+		CredentialFunc:      credentials.StaticCredentialFunc("", credentials.EmptyCredential),
+	})
+	require.NoError(t, err)
+	blob := []byte("abcde")
+	desc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, blob)
+	require.NoError(t, target.Repo().Blobs().Push(ctx, desc, bytes.NewReader(blob)))
+
+	require.Len(t, patches, 4)
+	first, failed, retried, last := <-patches, <-patches, <-patches, <-patches
+	require.Equal(t, []string{"0-1", "2-3", "2-3", "4-4"}, []string{first.contentRange, failed.contentRange, retried.contentRange, last.contentRange})
+	require.Equal(t, failed, retried, "retry must use the same upload URI and bytes")
+	exists, err := target.Repo().Blobs().Exists(ctx, desc)
+	require.NoError(t, err)
+	require.True(t, exists, "Distribution must commit the blob")
+}
 
 func TestRetryReader(t *testing.T) {
 	data := []byte("each interrupted read advances its own cursor")
