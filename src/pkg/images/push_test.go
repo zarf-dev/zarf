@@ -7,9 +7,18 @@ package images
 import (
 	"context"
 	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
+	"testing/iotest"
 
+	"github.com/distribution/distribution/v3/configuration"
+	"github.com/distribution/distribution/v3/registry/handlers"
+	_ "github.com/distribution/distribution/v3/registry/storage/driver/filesystem"
 	"github.com/oras-project/oras-go/v3"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
@@ -90,6 +99,53 @@ func TestPush(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPushRecoversInterruptedChunk(t *testing.T) {
+	t.Parallel()
+
+	sourceDirectory := t.TempDir()
+	require.NoError(t, os.CopyFS(sourceDirectory, os.DirFS("testdata/oras-oci-layout/images")))
+	image, err := transform.ParseImageRef("local-test:1.0.0")
+	require.NoError(t, err)
+
+	cfg := &configuration.Configuration{Storage: configuration.Storage{
+		"filesystem":  {"rootdirectory": t.TempDir()},
+		"maintenance": {"uploadpurging": map[any]any{"enabled": false}},
+	}}
+	cfg.HTTP.Secret = t.Name()
+	cfg.Log.AccessLog.Disabled = true
+	registry := handlers.NewApp(t.Context(), cfg)
+	var interrupted, resumed atomic.Bool
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.Method == http.MethodPatch {
+			if interrupted.CompareAndSwap(false, true) {
+				// Persist the beginning of the first chunk, then drop the connection.
+				req.Body = io.NopCloser(io.MultiReader(io.LimitReader(req.Body, 16), iotest.ErrReader(io.ErrUnexpectedEOF)))
+				registry.ServeHTTP(httptest.NewRecorder(), req)
+				panic(http.ErrAbortHandler)
+			}
+			if req.Header.Get("Content-Range") == "16-63" {
+				resumed.Store(true)
+			}
+		}
+		registry.ServeHTTP(w, req)
+	}))
+	t.Cleanup(server.Close)
+
+	address := strings.TrimPrefix(server.URL, "http://")
+	require.NoError(t, Push(t.Context(), []transform.Image{image}, sourceDirectory, state.RegistryInfo{Address: address}, PushOptions{
+		PlainHTTP:           true,
+		BlobUploadChunkSize: 64,
+	}))
+	require.True(t, resumed.Load(), "upload should resume at the registry's confirmed offset")
+
+	checksumRef, err := transform.ImageTransformHost(address, image.Reference)
+	require.NoError(t, err)
+	verifyImageExists(t.Context(), t, checksumRef)
+	plainRef, err := transform.ImageTransformHostWithoutChecksum(address, image.Reference)
+	require.NoError(t, err)
+	verifyImageExists(t.Context(), t, plainRef)
 }
 
 func TestPushRequiresClusterForZarfManagedMTLS(t *testing.T) {

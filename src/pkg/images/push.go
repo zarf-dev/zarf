@@ -43,6 +43,9 @@ type PushOptions struct {
 	InsecureSkipTLSVerify bool
 	Cluster               *cluster.Cluster
 	ResponseHeaderTimeout time.Duration
+	// BlobUploadChunkSize sets the target chunk size in bytes for large blobs.
+	// Zero or negative values disable chunking.
+	BlobUploadChunkSize int64
 }
 
 // Push pushes images to a registry.
@@ -134,6 +137,9 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 				Password: registryInfo.PushPassword,
 			}),
 		}
+		if cfg.BlobUploadChunkSize > 0 {
+			client.Client.Transport = oci.NewChunkRetryTransport(transport)
+		}
 
 		// Negotiate only when the registry's scheme isn't already known, since the
 		// negotiation itself is a probe over the same tunnel the real push depends on.
@@ -156,6 +162,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 			}
 			remoteRepo.Registry.PlainHTTP = plainHTTP
 			remoteRepo.Registry.Client = client
+			remoteRepo.MaxChunkSize = cfg.BlobUploadChunkSize
 			if tunnel != nil {
 				return tunnel.Wrap(func() error {
 					return copyImage(ctx, src, remoteRepo, srcName, ref.GetReference(), ociConcurrency)

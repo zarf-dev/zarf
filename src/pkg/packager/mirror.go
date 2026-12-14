@@ -33,6 +33,9 @@ type ImagePushOptions struct {
 	NoImageChecksum bool
 	Retries         int
 	OCIConcurrency  int
+	// BlobUploadChunkSize sets the target chunk size in bytes for image blob pushes.
+	// Zero or negative values disable chunking.
+	BlobUploadChunkSize int64
 	types.RemoteOptions
 }
 
@@ -62,6 +65,7 @@ func PushImagesToRegistry(ctx context.Context, pkgLayout *layout.PackageLayout, 
 	}
 	pushOpts := images.PushOptions{
 		OCIConcurrency:        opts.OCIConcurrency,
+		BlobUploadChunkSize:   opts.BlobUploadChunkSize,
 		PlainHTTP:             opts.PlainHTTP,
 		NoChecksum:            opts.NoImageChecksum,
 		Retries:               opts.Retries,

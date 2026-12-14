@@ -71,6 +71,9 @@ type DeployOptions struct {
 	Retries int
 	// Number of layers to push concurrently per image
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for image blob pushes.
+	// Zero or negative values disable chunking.
+	BlobUploadChunkSize int64
 	// Remote Options for image pushes
 	types.RemoteOptions
 	// How to configure Zarf state if it's not already been configured
@@ -708,6 +711,7 @@ func (d *deployer) deployComponent(ctx context.Context, pkgLayout *layout.Packag
 		}
 		pushOpts := images.PushOptions{
 			OCIConcurrency:        opts.OCIConcurrency,
+			BlobUploadChunkSize:   opts.BlobUploadChunkSize,
 			PlainHTTP:             opts.PlainHTTP,
 			NoChecksum:            noImgChecksum,
 			Retries:               opts.Retries,

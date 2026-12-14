@@ -23,23 +23,32 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 )
 
-// chunkRetryTransport reconciles a failed PATCH with the registry before
-// replaying it. ORAS supplies a GetBody that reads from its buffered chunk.
+// NewChunkRetryTransport wraps transport to recover interrupted OCI upload
+// chunks using the registry's reported offset. If transport is an ORAS retry
+// transport, chunk recovery uses its retry policy.
+func NewChunkRetryTransport(transport http.RoundTripper) http.RoundTripper {
+	return chunkRetryTransport{transport: cmp.Or(transport, http.DefaultTransport)}
+}
+
 type chunkRetryTransport struct {
-	*retry.Transport
+	transport http.RoundTripper
 }
 
 func (t chunkRetryTransport) RoundTrip(req *http.Request) (*http.Response, error) {
 	start, end, ok := chunkBounds(req)
 	if !ok {
-		return t.Transport.RoundTrip(req)
+		return t.transport.RoundTrip(req)
 	}
 
 	policy := retry.DefaultPolicy
-	if t.Policy != nil {
-		policy = t.Policy()
+	base := t.transport
+	if transport, ok := t.transport.(*retry.Transport); ok {
+		// Check the registry's offset before replaying a buffered PATCH body.
+		base = cmp.Or(transport.Base, http.DefaultTransport)
+		if transport.Policy != nil {
+			policy = transport.Policy()
+		}
 	}
-	base := cmp.Or(t.Base, http.DefaultTransport)
 	current := req
 	confirmed := start
 	resp, bodyClosed, err := sendChunk(base, current)
@@ -157,7 +166,7 @@ func (t chunkRetryTransport) getChunkStatus(current *http.Request) (*http.Respon
 	req.Header.Del("Content-Length")
 	req.Header.Del("Content-Type")
 	req.Header.Del("Expect")
-	resp, err := t.Transport.RoundTrip(req)
+	resp, err := t.transport.RoundTrip(req)
 	if err != nil {
 		return nil, nil, 0, fmt.Errorf("check blob upload status: %w", err)
 	}

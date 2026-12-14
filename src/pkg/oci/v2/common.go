@@ -194,7 +194,7 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 	}
 	progTransport := retry.NewTransport(defaultTransport.Clone())
 	client := &auth.Client{
-		Client: &http.Client{Transport: chunkRetryTransport{progTransport}},
+		Client: &http.Client{Transport: NewChunkRetryTransport(progTransport)},
 		Header: http.Header{"User-Agent": {"oras-go"}},
 		Cache:  auth.NewCache(),
 	}
