@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
@@ -30,14 +31,31 @@ func TestPushPackage(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.TestContext(t)
 	pkg := buildVirtualPackage(ctx, t)
+	const chunkSize = 128
+	var fullChunkSent atomic.Bool
+	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: pkg.registryAddr})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			if r.ContentLength <= 0 || r.ContentLength > chunkSize {
+				t.Errorf("PATCH content length %d outside configured chunk size %d", r.ContentLength, chunkSize)
+			}
+			if r.ContentLength == chunkSize {
+				fullChunkSent.Store(true)
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
 
 	pkgLayout, err := layout.LoadFromTar(ctx, pkg.packagePath, layout.PackageLayoutOptions{Filter: filters.Empty()})
 	require.NoError(t, err)
 
 	pkgDefinition := pkgLayout.Definition()
 	platform := zoci.PlatformForArch(pkgDefinition.Build.Architecture)
-	remote, err := zoci.NewRemote(ctx, testutil.OCIReference(t, pkg.registryAddr, pkgDefinition.Metadata.Name, pkgDefinition.Metadata.Version, ""), platform, zoci.RemoteClientOptions{
-		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
+	registryAddr := strings.TrimPrefix(server.URL, "http://")
+	remote, err := zoci.NewRemote(ctx, testutil.OCIReference(t, registryAddr, pkgDefinition.Metadata.Name, pkgDefinition.Metadata.Version, ""), platform, zoci.RemoteClientOptions{
+		RemoteOptions:       types.RemoteOptions{PlainHTTP: true},
+		BlobUploadChunkSize: chunkSize,
 	})
 	require.NoError(t, err)
 
@@ -48,6 +66,7 @@ func TestPushPackage(t *testing.T) {
 	require.NoError(t, err)
 	require.NotEmpty(t, desc.Digest.String())
 	require.Positive(t, desc.Size)
+	require.True(t, fullChunkSent.Load(), "expected a PATCH with the configured chunk size")
 
 	fetchedRoot, err := remote.FetchRoot(ctx)
 	require.NoError(t, err)

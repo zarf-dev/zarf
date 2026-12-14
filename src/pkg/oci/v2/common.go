@@ -61,6 +61,16 @@ func WithPlainHTTP(plainHTTP bool) Modifier {
 	}
 }
 
+// WithBlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+// ORAS chunks blobs larger than size and buffers one chunk per active upload.
+// Chunking is disabled by default and when size is zero or negative.
+func WithBlobUploadChunkSize(size int64) Modifier {
+	return func(_ context.Context, o *Remote) error {
+		o.repo.MaxChunkSize = size
+		return nil
+	}
+}
+
 // WithInsecureSkipVerify sets the insecure TLS flag for the remote.
 // An explicit value takes precedence over WithTransport regardless of modifier order.
 // Construction fails if the base transport cannot be configured.
