@@ -134,7 +134,7 @@ func newInitCommand(architecture *architectureOptions) *cobra.Command {
 
 	cmd.Flags().IntVar(&o.retries, "retries", v.GetInt(VPkgRetries), lang.CmdPackageFlagRetries)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
-	cmd.Flags().Int64Var(&o.ociChunkSize, "oci-chunk-size", v.GetInt64(VPkgOCIChunkSize), lang.CmdPackageFlagOCIChunkSize)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
 
 	// Agent TLS flags must all be provided together

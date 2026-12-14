@@ -513,7 +513,7 @@ func newDevDeployCommand(v *viper.Viper, architecture *architectureOptions) *cob
 	cmd.Flags().BoolVar(&o.skipArchitectureCheck, "skip-architecture-check", false, lang.CmdPackageDeployFlagSkipArchitectureCheck+" Only applies when --connected=false.")
 
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
-	cmd.Flags().Int64Var(&o.ociChunkSize, "oci-chunk-size", v.GetInt64(VPkgOCIChunkSize), lang.CmdPackageFlagOCIChunkSize)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 	cmd.Flags().BoolVar(&o.skipVersionCheck, "skip-version-check", false, "Ignore version requirements when deploying the package")
 	_ = cmd.Flags().MarkHidden("skip-version-check")
 

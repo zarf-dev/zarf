@@ -248,7 +248,7 @@ func newPackageCreateCommand(v *viper.Viper, architecture *architectureOptions) 
 	// Always require confirm flag (no viper)
 	cmd.Flags().BoolVarP(&o.confirm, "confirm", "c", false, lang.CmdPackageCreateFlagConfirm)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
-	cmd.Flags().Int64Var(&o.ociChunkSize, "oci-chunk-size", v.GetInt64(VPkgOCIChunkSize), lang.CmdPackageFlagOCIChunkSize)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 
 	cmd.Flags().StringVarP(&o.output, "output", "o", v.GetString(VPkgCreateOutput), lang.CmdPackageCreateFlagOutput)
 
@@ -435,7 +435,7 @@ func newPackageDeployCommand(v *viper.Viper, architecture *architectureOptions) 
 	// Always require confirm flag (no viper)
 	cmd.Flags().BoolVarP(&o.confirm, "confirm", "c", false, lang.CmdPackageDeployFlagConfirm)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
-	cmd.Flags().Int64Var(&o.ociChunkSize, "oci-chunk-size", v.GetInt64(VPkgOCIChunkSize), lang.CmdPackageFlagOCIChunkSize)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 
 	// Always require take-ownership flag (no viper)
 	cmd.Flags().BoolVar(&o.takeOwnership, "take-ownership", false, lang.CmdPackageDeployFlagTakeOwnership)
@@ -732,7 +732,7 @@ func newPackageMirrorResourcesCommand(v *viper.Viper, architecture *architecture
 	// Always require confirm flag (no viper)
 	cmd.Flags().BoolVarP(&o.confirm, "confirm", "c", false, lang.CmdPackageDeployFlagConfirm)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
-	cmd.Flags().Int64Var(&o.ociChunkSize, "oci-chunk-size", v.GetInt64(VPkgOCIChunkSize), lang.CmdPackageFlagOCIChunkSize)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 
 	cmd.Flags().StringVar(&o.shasum, "shasum", "", lang.CmdPackagePullFlagShasum)
 	cmd.Flags().BoolVar(&o.noImgChecksum, "no-img-checksum", false, lang.CmdPackageMirrorFlagNoChecksum)
@@ -1844,7 +1844,7 @@ func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions)
 	}
 
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
-	cmd.Flags().Int64Var(&o.ociChunkSize, "oci-chunk-size", v.GetInt64(VPkgOCIChunkSize), lang.CmdPackageFlagOCIChunkSize)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 	cmd.Flags().StringVarP(&o.flavor, "flavor", "f", v.GetString(VPkgCreateFlavor), lang.CmdPackagePublishFlagFlavor)
 	cmd.Flags().IntVar(&o.retries, "retries", v.GetInt(VPkgPublishRetries), lang.CmdPackageFlagRetries)
 	cmd.Flags().StringVarP(&o.tag, "tag", "t", "", lang.CmdPackagePublishFlagTag)
@@ -2130,7 +2130,7 @@ func newPackageSignCommand(v *viper.Viper, architecture *architectureOptions) *c
 	cmd.Flags().BoolVar(&o.overwrite, "overwrite", v.GetBool(VPkgSignOverwrite), lang.CmdPackageSignFlagOverwrite)
 	cmd.Flags().StringVarP(&o.publicKeyPath, "key", "k", v.GetString(VPkgPublicKey), lang.CmdPackageSignFlagKey)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
-	cmd.Flags().Int64Var(&o.ociChunkSize, "oci-chunk-size", v.GetInt64(VPkgOCIChunkSize), lang.CmdPackageFlagOCIChunkSize)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 	cmd.Flags().IntVar(&o.retries, "retries", v.GetInt(VPkgRetries), lang.CmdPackageFlagRetries)
 	o.verify = verifyModeIfPossible
 	cmd.Flags().VarP(&o.verify, "verify", "", lang.CmdPackageFlagVerify)

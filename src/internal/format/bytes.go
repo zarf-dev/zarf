@@ -5,8 +5,12 @@
 package format
 
 import (
+	"errors"
 	"math"
 	"strconv"
+	"strings"
+
+	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 type unit struct {
@@ -72,4 +76,41 @@ func ByteFormat(in float64, precision int) string {
 
 	vFmt := strconv.FormatFloat(v, 'f', precision, 64)
 	return vFmt + " " + u
+}
+
+// ParseBytes parses an integer byte count or a Kubernetes quantity such as 8Mi.
+// A trailing B is optional. The quantity must resolve to a whole byte count.
+func ParseBytes(value string) (int64, error) {
+	// Preserve the integer flag's support for literals such as 0xFF.
+	if bytes, err := strconv.ParseInt(value, 0, 64); err == nil {
+		return bytes, nil
+	}
+
+	value = strings.TrimSuffix(value, "B")
+	number := strings.TrimRight(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	if !strings.ContainsAny(number, "0123456789") {
+		return 0, errors.New("size must contain a number")
+	}
+	if strings.ContainsAny(number, "eE") {
+		return 0, errors.New("use a byte unit instead of a decimal exponent")
+	}
+	quantity, err := resource.ParseQuantity(value)
+	if err != nil {
+		return 0, err
+	}
+
+	// Kubernetes clamps out-of-range binary quantities to ±MaxInt64.
+	if quantity.Format == resource.BinarySI &&
+		(quantity.CmpInt64(math.MaxInt64) == 0 || quantity.CmpInt64(-math.MaxInt64) == 0) {
+		return 0, strconv.ErrRange
+	}
+	if quantity.CmpInt64(math.MinInt64) < 0 || quantity.CmpInt64(math.MaxInt64) > 0 {
+		return 0, strconv.ErrRange
+	}
+
+	bytes := quantity.Value()
+	if quantity.CmpInt64(bytes) != 0 {
+		return 0, errors.New("size must resolve to a whole number of bytes")
+	}
+	return bytes, nil
 }

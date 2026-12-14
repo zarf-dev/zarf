@@ -50,7 +50,7 @@ func newComponentPublishCommand(v *viper.Viper) *cobra.Command {
 	}
 
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
-	cmd.Flags().Int64Var(&o.ociChunkSize, "oci-chunk-size", v.GetInt64(VPkgOCIChunkSize), lang.CmdPackageFlagOCIChunkSize)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 	cmd.Flags().IntVar(&o.retries, "retries", v.GetInt(VPkgPublishRetries), lang.CmdPackageFlagRetries)
 	signingFlags := newSigningFlagSet(v, &o.packageSigningFlags, packageSigningViperKeys{
 		signingKey:         VPkgSignSigningKey,

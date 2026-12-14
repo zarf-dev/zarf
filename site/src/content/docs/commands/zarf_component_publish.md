@@ -32,7 +32,7 @@ $ zarf component publish monitoring.yaml oci://ghcr.io/my-org/components
   -h, --help                      help for publish
       --identity-token string     Pre-acquired OIDC identity token (or path to a file containing one) for non-interactive keyless signing
       --keyless                   Sign without a private key using Sigstore's keyless flow (Fulcio/OIDC)
-      --oci-chunk-size int        Target chunk size in bytes for OCI blob uploads. Only larger blobs are chunked. Zero or less disables chunking.
+      --oci-chunk-size string     Target chunk size for OCI blob uploads. Use integer bytes or a size like 8Mi or 8M. Only larger blobs are chunked. Zero or less disables chunking. (default "0")
       --oci-concurrency int       Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries. (default 6)
       --oidc-client-id string     OIDC client ID used when requesting an identity token. Override for private Sigstore deployments. (default "sigstore")
       --oidc-issuer string        OIDC issuer URL used to obtain an identity token for keyless signing. Override for private Sigstore deployments. (default "https://oauth2.sigstore.dev/auth")
