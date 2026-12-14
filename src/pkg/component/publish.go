@@ -63,7 +63,7 @@ type PublishOptions struct {
 // The destination is a registry or namespace. The component metadata determines
 // the repository name and tag.
 // The component config is stored as the artifact's config blob; later remote-import support can
-// retrieve it without treating it as a Zarf package.
+// retrieve it without treating it as a Zarf package."
 func PublishToRegistry(ctx context.Context, componentPath string, destination ref.Namespace, opts PublishOptions) (ref.Reference, error) {
 	if !feature.IsEnabled(feature.V1Beta1) {
 		return ref.Reference{}, fmt.Errorf("publishing a %s component requires the %q feature. Run again with --features=%s=true",
@@ -181,7 +181,7 @@ func PublishToRegistry(ctx context.Context, componentPath string, destination re
 //
 // Deprecated: Use [PublishToRegistry] with ref.Namespace.
 //
-// TODO: Delete on or after v1.16.0.
+// TODO: Delete on or after v1.6.0.
 func Publish(ctx context.Context, componentPath string, destination registry.Reference, opts PublishOptions) (registry.Reference, error) {
 	// Legacy component publishing used only the registry and repository fields.
 	namespace, err := ref.NewNamespace(destination.Registry, destination.Repository)

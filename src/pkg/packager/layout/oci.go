@@ -334,7 +334,7 @@ func (p *PackageLayout) OCIManifest() (*ocispec.Manifest, error) {
 //
 // Deprecated: Use [PackageLayout.OCIManifest].
 //
-// TODO: Delete on or after v1.16.0.
+// TODO: Delete on or after v1.6.0.
 func (p *PackageLayout) Manifest() (*oci.Manifest, error) {
 	manifest, err := p.OCIManifest()
 	if err != nil {

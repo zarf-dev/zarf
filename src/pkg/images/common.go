@@ -131,7 +131,7 @@ func addNameAnnotationsToDesc(desc ocispec.Descriptor, ref string) ocispec.Descr
 //
 // Deprecated: Use [github.com/zarf-dev/zarf/src/pkg/oci/v2.NewAuthClientFromDocker].
 //
-// TODO: Delete on or after v1.16.0.
+// TODO: Delete on or after v1.6.0.
 func NewAuthClientFromDocker(ctx context.Context, insecureSkipTLSVerify bool, responseHeaderTimeout time.Duration, preAuthHosts map[string]struct{}) (_ *auth.Client, err error) {
 	credStore, err := credentials.NewStoreFromDocker(credentials.StoreOptions{})
 	if err != nil {

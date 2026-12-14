@@ -24,7 +24,7 @@ import (
 //
 // Deprecated: Use [github.com/zarf-dev/zarf/src/pkg/cosignartifacts.NewFinder].
 //
-// TODO: Delete on or after v1.16.0.
+// TODO: Delete on or after v1.6.0.
 func GetCosignArtifacts(ctx context.Context, image string, client *auth.Client, remoteOptions types.RemoteOptions) ([]string, error) {
 	l := logger.From(ctx)
 
