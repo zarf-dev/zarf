@@ -50,6 +50,9 @@ type DevDeployOptions struct {
 	// These fields are only used if in airgap mode as they are relevant to requests from the git-server / registry
 	OCIConcurrency int
 	CachePath      string
+	// BlobUploadChunkSize sets the target chunk size in bytes for image blob uploads.
+	// Zero or negative values disable chunking.
+	BlobUploadChunkSize int64
 	// SkipVersionCheck skips version requirement validation
 	SkipVersionCheck bool
 	// SkipArchitectureCheck allows application images to deploy to nodes with a different architecture.
@@ -144,6 +147,7 @@ func DevDeploy(ctx context.Context, packagePath string, opts DevDeployOptions) (
 		Timeout:               opts.Timeout,
 		Retries:               opts.Retries,
 		OCIConcurrency:        opts.OCIConcurrency,
+		BlobUploadChunkSize:   opts.BlobUploadChunkSize,
 		RemoteOptions:         opts.RemoteOptions,
 		TakeOwnership:         opts.TakeOwnership,
 		SkipArchitectureCheck: opts.SkipArchitectureCheck,

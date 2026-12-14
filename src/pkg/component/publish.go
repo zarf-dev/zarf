@@ -51,6 +51,9 @@ type PublishOptions struct {
 	CachePath string
 	// OCIConcurrency configures the number of blobs pushed in parallel.
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Zero or negative values disable chunking.
+	BlobUploadChunkSize int64
 	// Retries is the number of attempts to make when publishing fails.
 	Retries int
 	// SignManifestOptions configures an optional signature published after the component artifact.
@@ -156,7 +159,8 @@ func PublishToRegistry(ctx context.Context, componentPath string, destination re
 		return PublishResult{}, fmt.Errorf("unable to stage component artifact: %w", err)
 	}
 	remote, err := zoci.NewRemote(ctx, componentRef, ocispec.Platform{Architecture: component.Variant.Architecture}, zoci.RemoteClientOptions{
-		RemoteOptions: opts.RemoteOptions,
+		RemoteOptions:       opts.RemoteOptions,
+		BlobUploadChunkSize: opts.BlobUploadChunkSize,
 	})
 	if err != nil {
 		return PublishResult{}, fmt.Errorf("unable to connect to component registry: %w", err)

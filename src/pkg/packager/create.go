@@ -46,6 +46,9 @@ type CreateOptions struct {
 	OCIConcurrency          int
 	CachePath               string
 	WithBuildMachineInfo    bool
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Zero or negative values disable chunking.
+	BlobUploadChunkSize int64
 	// RemoteOptions configures transport policy for sources and the destination.
 	types.RemoteOptions
 	// SourceRegistryTLS configures TLS for the OCI differential package source.
@@ -147,8 +150,9 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 			return "", err
 		}
 		remote, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(pkg.Build.Architecture), zoci.RemoteClientOptions{
-			RemoteOptions: opts.RemoteOptions,
-			RegistryTLS:   opts.DestinationRegistryTLS,
+			RemoteOptions:       opts.RemoteOptions,
+			RegistryTLS:         opts.DestinationRegistryTLS,
+			BlobUploadChunkSize: opts.BlobUploadChunkSize,
 		})
 		if err != nil {
 			return "", err

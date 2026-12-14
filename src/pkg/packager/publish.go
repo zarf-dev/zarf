@@ -32,6 +32,9 @@ const defaultPublishRetries = 1
 type PublishFromOCIOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Zero or negative values disable chunking.
+	BlobUploadChunkSize int64
 	// Architecture is the architecture we are publishing to
 	Architecture string
 	// Retries is the number of times to retry a failed push
@@ -91,8 +94,9 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 		return fmt.Errorf("could not instantiate source remote: %w", err)
 	}
 	dstRemote, err := zoci.NewRemote(ctx, dst, p, zoci.RemoteClientOptions{
-		RemoteOptions: opts.RemoteOptions,
-		RegistryTLS:   opts.DestinationRegistryTLS,
+		RemoteOptions:       opts.RemoteOptions,
+		RegistryTLS:         opts.DestinationRegistryTLS,
+		BlobUploadChunkSize: opts.BlobUploadChunkSize,
 	})
 	if err != nil {
 		return fmt.Errorf("could not instantiate destination remote: %w", err)
@@ -134,6 +138,9 @@ func PublishFromOCI(ctx context.Context, src, dst registry.Reference, opts Publi
 type PublishPackageOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Zero or negative values disable chunking.
+	BlobUploadChunkSize int64
 	// Retries specifies the number of retries to use
 	Retries int
 	types.RemoteOptions
@@ -185,8 +192,9 @@ func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayo
 	}
 
 	if err := pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
-		RemoteOptions: opts.RemoteOptions,
-		RegistryTLS:   opts.RegistryTLS,
+		RemoteOptions:       opts.RemoteOptions,
+		RegistryTLS:         opts.RegistryTLS,
+		BlobUploadChunkSize: opts.BlobUploadChunkSize,
 	}); err != nil {
 		return PublishResult{}, err
 	}
@@ -214,6 +222,9 @@ type PublishSkeletonOptions struct {
 	Architecture string
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Zero or negative values disable chunking.
+	BlobUploadChunkSize int64
 	// CachePath is used to cache layers from skeleton package pulls
 	CachePath string
 	// Flavor specifies the flavor to use
@@ -305,8 +316,9 @@ func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref
 		return ref.Reference{}, err
 	}
 	err = pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
-		RemoteOptions: opts.RemoteOptions,
-		RegistryTLS:   opts.DestinationRegistryTLS,
+		RemoteOptions:       opts.RemoteOptions,
+		RegistryTLS:         opts.DestinationRegistryTLS,
+		BlobUploadChunkSize: opts.BlobUploadChunkSize,
 	})
 	if err != nil {
 		return ref.Reference{}, err
