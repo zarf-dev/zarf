@@ -52,12 +52,12 @@ func TestPackageDigestOCI(t *testing.T) {
 	pkgLayout, err := layout.LoadFromTar(ctx, testTarball, layout.PackageLayoutOptions{Filter: filters.Empty()})
 	require.NoError(t, err)
 
-	packageRef, err := PublishPackageToRegistry(ctx, pkgLayout, registryRef, PublishPackageOptions{
+	published, err := PublishPackageToRegistry(ctx, pkgLayout, registryRef, PublishPackageOptions{
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
 	require.NoError(t, err)
 
-	digest, err := PackageDigest(ctx, packageRef.String(), PackageDigestOptions{
+	digest, err := PackageDigest(ctx, published.Reference.String(), PackageDigestOptions{
 		Architecture:  pkgLayout.Definition().Build.Architecture,
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
@@ -105,12 +105,12 @@ func TestPackageDigestSignedConsistency(t *testing.T) {
 	require.NoError(t, pkgLayout.SignPackage(ctx, testSignOpts()))
 	localDigest := pkgLayout.Digest()
 
-	packageRef, err := PublishPackageToRegistry(ctx, pkgLayout, registryRef, PublishPackageOptions{
+	published, err := PublishPackageToRegistry(ctx, pkgLayout, registryRef, PublishPackageOptions{
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
 	require.NoError(t, err)
 
-	ociURL := fmt.Sprintf("oci://%s", packageRef.String())
+	ociURL := fmt.Sprintf("oci://%s", published.Reference.String())
 	ociDigest, err := PackageDigest(ctx, ociURL, PackageDigestOptions{
 		Architecture:  pkgLayout.Definition().Build.Architecture,
 		RemoteOptions: defaultTestRemoteOptions(),

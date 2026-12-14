@@ -103,7 +103,7 @@ component:
   import:
     remote:
       - url: oci://%s
-`, published.String())), 0o600))
+`, published.Reference.String())), 0o600))
 	packageYAML := fmt.Sprintf(`apiVersion: zarf.dev/v1beta1
 kind: ZarfPackageConfig
 metadata:
@@ -121,7 +121,7 @@ components:
     import:
       remote:
         - url: oci://%s
-`, published.String(), published.String())
+`, published.Reference.String(), published.Reference.String())
 	require.NoError(t, os.WriteFile(filepath.Join(packageDir, layout.ZarfYAML), []byte(packageYAML), 0o600))
 	cachePath := t.TempDir()
 	loaded, err := load.Package(ctx, packageDir, load.PackageOptions{DefinitionOptions: load.DefinitionOptions{CachePath: cachePath, RemoteOptions: defaultTestRemoteOptions()}})
@@ -200,7 +200,7 @@ func TestPublishComponentChartRevisionOverrides(t *testing.T) {
 	writeConfig(path, parent)
 	published, err := PublishToRegistry(ctx, path, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
-	config, _ := getPublishedComponent(ctx, t, published)
+	config, _ := getPublishedComponent(ctx, t, published.Reference)
 	base.Component.Charts[0].HelmRepository.Version = "2.0.0"
 	base.Component.Charts[1].Git.Ref = v1beta1.GitRef{Branch: "release"}
 	base.Component.Charts[2].OCI.Ref = v1beta1.OCIRef{Tag: "v2"}
@@ -228,7 +228,7 @@ func TestPublishComponent(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	component, manifest := getPublishedComponent(ctx, t, published)
+	component, manifest := getPublishedComponent(ctx, t, published.Reference)
 	require.Equal(t, layout.ZarfComponentConfigMediaType, manifest.Config.MediaType)
 	require.NotEmpty(t, manifest.Layers)
 	require.Equal(t, []string{"resources/0/component-values.yaml"}, component.Values.Files)
@@ -301,7 +301,7 @@ func TestPublishComponentSignsManifest(t *testing.T) {
 
 	verifyOpts := signing.DefaultVerifyManifestOptions()
 	verifyOpts.Key = filepath.Join("..", "signing", "testdata", "cosign.pub")
-	require.NoError(t, signing.VerifyManifest(ctx, published.String(), verifyOpts, defaultTestRemoteOptions()))
+	require.NoError(t, signing.VerifyManifest(ctx, published.Reference.String(), verifyOpts, defaultTestRemoteOptions()))
 }
 
 func TestPublishComponentDoesNotTagOnSigningFailure(t *testing.T) {
@@ -337,9 +337,9 @@ func TestPublishComponentFlavor(t *testing.T) {
 	ctx := context.Background()
 	published, err := PublishToRegistry(ctx, filepath.Join("testdata", "publish-component-v1beta1", "component-flavor.yaml"), createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
-	require.Equal(t, "0.0.1-test", published.Tag())
+	require.Equal(t, "0.0.1-test", published.Reference.Tag())
 
-	component, _ := getPublishedComponent(ctx, t, published)
+	component, _ := getPublishedComponent(ctx, t, published.Reference)
 	require.Equal(t, "test", component.Variant.Flavor)
 }
 
@@ -400,7 +400,7 @@ component:
   import:
     remote:
       - url: oci://%s
-`, remote.String())), 0o600))
+`, remote.Reference.String())), 0o600))
 	componentPath := filepath.Join(root, "component.yaml")
 	require.NoError(t, os.WriteFile(componentPath, []byte(`apiVersion: zarf.dev/v1beta1
 kind: ZarfComponentConfig
@@ -416,7 +416,7 @@ component:
 	published, err := PublishToRegistry(ctx, componentPath, destination, PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
-	component, manifest := getPublishedComponent(ctx, t, published)
+	component, manifest := getPublishedComponent(ctx, t, published.Reference)
 	require.Empty(t, component.Component.Import)
 	require.Equal(t, []v1beta1.File{{Source: "resources/0/remote-file.txt", Destination: "/tmp/remote-file.txt"}}, component.Component.Files)
 	require.Len(t, manifest.Layers, 1)
@@ -448,7 +448,7 @@ component:
 	published, err := PublishToRegistry(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
-	component, manifest := getPublishedComponent(ctx, t, published)
+	component, manifest := getPublishedComponent(ctx, t, published.Reference)
 	require.Equal(t, "images", component.Component.ImageArchives[0].Path)
 	require.Equal(t, "hello", component.Component.ImageArchives[0].Images[0].ID)
 	packagePath := filepath.Join(t.TempDir(), "zarf.yaml")
@@ -461,7 +461,7 @@ components:
     import:
       remote:
         - url: oci://%s
-`, published.String())
+`, published.Reference.String())
 	require.NoError(t, os.WriteFile(packagePath, []byte(packageYAML), 0o600))
 	resolved, err := load.PackageDefinition(ctx, packagePath, load.DefinitionOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
@@ -520,7 +520,7 @@ component:
 	published, err := PublishToRegistry(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
-	component, manifest := getPublishedComponent(ctx, t, published)
+	component, manifest := getPublishedComponent(ctx, t, published.Reference)
 	require.Empty(t, component.Component.Import)
 	require.Equal(t, []string{"resources/0/child-values.yaml", "resources/1/root-values.yaml"}, component.Values.Files)
 	require.Equal(t, []v1beta1.File{{Source: "resources/2/child-file.txt", Destination: "/tmp/child-file.txt"}}, component.Component.Files)
@@ -615,7 +615,7 @@ components:
     import:
       remote:
         - url: oci://%s
-`, published.String()))
+`, published.Reference.String()))
 	loaded, err := load.Package(ctx, packageDir, load.PackageOptions{DefinitionOptions: load.DefinitionOptions{
 		CachePath:     t.TempDir(),
 		RemoteOptions: defaultTestRemoteOptions(),
@@ -669,7 +669,7 @@ component:
 	published, err := PublishToRegistry(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
-	component, _ := getPublishedComponentForArchitecture(ctx, t, published, "arm64")
+	component, _ := getPublishedComponentForArchitecture(ctx, t, published.Reference, "arm64")
 	require.Equal(t, "arm64", component.Variant.Architecture)
 	require.Equal(t, []v1beta1.Image{{Name: "example.com/arm64:latest"}}, component.Component.Images)
 }
@@ -708,7 +708,7 @@ component:
 			RemoteOptions:       defaultTestRemoteOptions(),
 		})
 		require.NoError(t, err)
-		require.Equal(t, "0.0.1-hardened", published.Tag())
+		require.Equal(t, "0.0.1-hardened", published.Reference.Tag())
 	}
 
 	published, err := ref.Parse(fmt.Sprintf("%s/architecture-variant:0.0.1-%s", destination, flavor))
@@ -831,7 +831,7 @@ func TestPublishComponentNormalizesExternalResources(t *testing.T) {
 	published, err := PublishToRegistry(ctx, componentPath, createRegistry(ctx, t), PublishOptions{RemoteOptions: defaultTestRemoteOptions()})
 	require.NoError(t, err)
 
-	publishedComponent, manifest := getPublishedComponent(ctx, t, published)
+	publishedComponent, manifest := getPublishedComponent(ctx, t, published.Reference)
 	require.Equal(t, "resources/0/values.yaml", publishedComponent.Values.Files[0])
 	require.Equal(t, "resources/1/schema.json", publishedComponent.Values.Schema)
 	require.Equal(t, "resources/2/chart", publishedComponent.Component.Charts[0].Local.Path)

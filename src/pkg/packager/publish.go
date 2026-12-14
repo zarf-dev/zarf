@@ -143,16 +143,22 @@ type PublishPackageOptions struct {
 	Tag string
 }
 
+// PublishResult identifies the package published to a registry.
+type PublishResult struct {
+	// Reference is the tagged registry reference for the published package.
+	Reference ref.Reference
+}
+
 // PublishPackageToRegistry publishes a package layout as an OCI artifact.
 // dst identifies a registry or namespace. The returned artifact reference is
 // derived from the package metadata and any tag override in opts.
-func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayout, dst ref.Namespace, opts PublishPackageOptions) (ref.Reference, error) {
+func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayout, dst ref.Namespace, opts PublishPackageOptions) (PublishResult, error) {
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
 	if opts.Retries <= 0 {
 		if opts.Retries < 0 {
-			return ref.Reference{}, fmt.Errorf("retries cannot be negative")
+			return PublishResult{}, fmt.Errorf("retries cannot be negative")
 		}
 		l.Debug("retries set to default", "retries", defaultPublishRetries)
 		opts.Retries = defaultPublishRetries
@@ -161,10 +167,10 @@ func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayo
 	// Validate inputs
 	l.Debug("validating PublishOpts")
 	if err := dst.Validate(); err != nil {
-		return ref.Reference{}, fmt.Errorf("invalid publishing destination: %w", err)
+		return PublishResult{}, fmt.Errorf("invalid publishing destination: %w", err)
 	}
 	if pkgLayout == nil {
-		return ref.Reference{}, fmt.Errorf("package layout must be specified")
+		return PublishResult{}, fmt.Errorf("package layout must be specified")
 	}
 
 	internalv1alpha1.WarnIfDeprecated(ctx, pkgLayout.Definition())
@@ -175,17 +181,17 @@ func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayo
 	// Build Reference for remote from registry location and pkg
 	pkgRef, err := zoci.ReferenceFromMetadata(dst, pkgLayout.Definition(), referenceOptions)
 	if err != nil {
-		return ref.Reference{}, err
+		return PublishResult{}, err
 	}
 
 	if err := pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
 		RemoteOptions: opts.RemoteOptions,
 		RegistryTLS:   opts.RegistryTLS,
 	}); err != nil {
-		return ref.Reference{}, err
+		return PublishResult{}, err
 	}
 
-	return pkgRef, nil
+	return PublishResult{Reference: pkgRef}, nil
 }
 
 // PublishPackage publishes a package to a registry namespace.
@@ -198,8 +204,8 @@ func PublishPackage(ctx context.Context, pkgLayout *layout.PackageLayout, dst re
 	if err != nil {
 		return registry.Reference{}, ocicompat.WithLegacyErrors(err)
 	}
-	ref, err := PublishPackageToRegistry(ctx, pkgLayout, destination, opts)
-	return ocicompat.ToLegacy(ref), ocicompat.WithLegacyErrors(err)
+	published, err := PublishPackageToRegistry(ctx, pkgLayout, destination, opts)
+	return ocicompat.ToLegacy(published.Reference), ocicompat.WithLegacyErrors(err)
 }
 
 // PublishSkeletonOptions declares the parameters to publish a skeleton package.

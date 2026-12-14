@@ -83,7 +83,7 @@ components:
 	require.NoError(t, err)
 
 	registryRef := testutil.OCINamespace(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "granular-resources")
-	packageRef, err := PublishPackageToRegistry(ctx, sourceLayout, registryRef, PublishPackageOptions{
+	published, err := PublishPackageToRegistry(ctx, sourceLayout, registryRef, PublishPackageOptions{
 		OCIConcurrency: 3,
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 	})
@@ -99,7 +99,7 @@ components:
 		}
 	}
 
-	attachmentsLayout, err := LoadPackage(ctx, packageRef.String(), loadOptions(zoci.LayerSelection{
+	attachmentsLayout, err := LoadPackage(ctx, published.Reference.String(), loadOptions(zoci.LayerSelection{
 		Attachments: &zoci.AttachmentSelection{Keys: []string{"first"}},
 	}))
 	require.NoError(t, err)
@@ -116,7 +116,7 @@ components:
 	require.Equal(t, resources[firstAttachmentPath], attachmentsContents)
 	require.NoFileExists(t, filepath.Join(attachmentsOutput, "second-README.md"))
 
-	sbomLayout, err := LoadPackage(ctx, packageRef.String(), loadOptions(zoci.LayerSelection{
+	sbomLayout, err := LoadPackage(ctx, published.Reference.String(), loadOptions(zoci.LayerSelection{
 		SBOMs: &zoci.SBOMSelection{Keys: []string{"metrics"}},
 	}))
 	require.NoError(t, err)
@@ -133,7 +133,7 @@ components:
 	require.Equal(t, resources[sbomResourcePath], sbomContents)
 	require.NoFileExists(t, filepath.Join(sbomOutput, "files", "logs.json"))
 
-	emptyComponentLayout, err := LoadPackage(ctx, packageRef.String(), LoadOptions{
+	emptyComponentLayout, err := LoadPackage(ctx, published.Reference.String(), LoadOptions{
 		Architecture:         "amd64",
 		CachePath:            t.TempDir(),
 		Filter:               nilComponentFilter{},

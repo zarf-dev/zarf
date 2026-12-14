@@ -265,14 +265,14 @@ func TestPublishPackage(t *testing.T) {
 			require.NoError(t, err)
 
 			// Publish test package
-			packageRef, err := PublishPackageToRegistry(ctx, layoutExpected, registryRef, tc.opts)
+			published, err := PublishPackageToRegistry(ctx, layoutExpected, registryRef, tc.opts)
 			require.NoError(t, err)
-			require.Equal(t, tc.expectedTag, packageRef.Tag())
+			require.Equal(t, tc.expectedTag, published.Reference.Tag())
 
 			expectedPkg := layoutExpected.Definition()
 			expectedPkg.Build = api.BuildData{}
 
-			layoutActual := pullFromRemote(ctx, t, packageRef.String(), "amd64", "", t.TempDir(), defaultTestRemoteOptions())
+			layoutActual := pullFromRemote(ctx, t, published.Reference.String(), "amd64", "", t.TempDir(), defaultTestRemoteOptions())
 			actualPkg := layoutActual.Definition()
 			actualPkg.Build = api.BuildData{}
 			require.Equal(t, expectedPkg, actualPkg, "Uploaded package is not identical to downloaded package")
@@ -328,12 +328,12 @@ func TestPublishPackageDeterministic(t *testing.T) {
 			require.NoError(t, err)
 
 			// Publish test package
-			packageRef, err := PublishPackageToRegistry(ctx, layoutExpected, registryRef, tc.opts)
+			published, err := PublishPackageToRegistry(ctx, layoutExpected, registryRef, tc.opts)
 			require.NoError(t, err)
 
 			// Attempt to get the digest
 			platform := zoci.PlatformForArch(layoutExpected.Definition().Build.Architecture)
-			remote, err := zoci.NewRemote(ctx, packageRef, platform, zoci.RemoteClientOptions{
+			remote, err := zoci.NewRemote(ctx, published.Reference, platform, zoci.RemoteClientOptions{
 				RemoteOptions: tc.opts.RemoteOptions,
 			})
 			require.NoError(t, err)
@@ -361,8 +361,9 @@ func TestCopyPackageToRegistryPinnedSourceToTag(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
 
-	src, err := PublishPackageToRegistry(ctx, pkg, createRegistry(ctx, t), PublishPackageOptions{RemoteOptions: remoteOptions})
+	published, err := PublishPackageToRegistry(ctx, pkg, createRegistry(ctx, t), PublishPackageOptions{RemoteOptions: remoteOptions})
 	require.NoError(t, err)
+	src := published.Reference
 	repo := testutil.NewRepo(t, src.Registry()+"/"+src.Repository())
 	index, err := repo.Resolve(ctx, src.Tag())
 	require.NoError(t, err)
@@ -395,11 +396,12 @@ func TestCopyPackageToRegistryTransportNegotiation(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	sourceRef, err := PublishPackageToRegistry(ctx, layoutExpected, testutil.OCINamespace(t, sourceAddress, "my-namespace"), PublishPackageOptions{
+	published, err := PublishPackageToRegistry(ctx, layoutExpected, testutil.OCINamespace(t, sourceAddress, "my-namespace"), PublishPackageOptions{
 		RemoteOptions: types.RemoteOptions{InsecureSkipTLSVerify: true},
 	})
 	require.NoError(t, err)
 
+	sourceRef := published.Reference
 	destinationRef := testutil.OCIReference(t, destinationAddress, sourceRef.Repository(), sourceRef.Tag(), "")
 	remoteOptions := types.RemoteOptions{
 		PlainHTTP:             true,
@@ -423,8 +425,9 @@ func TestCopyPackageToRegistryWithPlainHTTPSourceAndMTLSDestination(t *testing.T
 	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
 
 	remoteOptions := types.RemoteOptions{PlainHTTP: true}
-	sourceRef, err := PublishPackageToRegistry(ctx, pkg, source, PublishPackageOptions{RemoteOptions: remoteOptions})
+	published, err := PublishPackageToRegistry(ctx, pkg, source, PublishPackageOptions{RemoteOptions: remoteOptions})
 	require.NoError(t, err)
+	sourceRef := published.Reference
 	destinationRef := testutil.OCIReference(t, destination, sourceRef.Repository(), sourceRef.Tag(), sourceRef.Digest())
 	opts := PublishFromOCIOptions{
 		Architecture:  pkg.Definition().Build.Architecture,
@@ -458,7 +461,7 @@ func TestSignOCITransportNegotiation(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	sourceRef, err := PublishPackageToRegistry(ctx, layoutExpected, testutil.OCINamespace(t, sourceAddress, "my-namespace"), PublishPackageOptions{
+	source, err := PublishPackageToRegistry(ctx, layoutExpected, testutil.OCINamespace(t, sourceAddress, "my-namespace"), PublishPackageOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)
@@ -467,7 +470,7 @@ func TestSignOCITransportNegotiation(t *testing.T) {
 		PlainHTTP:             true,
 		InsecureSkipTLSVerify: true,
 	}
-	packagePath, err := Pull(ctx, sourceRef.String(), t.TempDir(), PullOptions{
+	packagePath, err := Pull(ctx, source.Reference.String(), t.TempDir(), PullOptions{
 		Architecture:  layoutExpected.Definition().Build.Architecture,
 		RemoteOptions: remoteOptions,
 		CachePath:     t.TempDir(),
@@ -489,12 +492,12 @@ func TestSignOCITransportNegotiation(t *testing.T) {
 	signOpts.Password = "password"
 	require.NoError(t, sourceLayout.SignPackage(ctx, &signOpts))
 
-	destinationRef, err := PublishPackageToRegistry(ctx, sourceLayout, testutil.OCINamespace(t, destinationAddress, sourceRef.Repository()), PublishPackageOptions{
+	destination, err := PublishPackageToRegistry(ctx, sourceLayout, testutil.OCINamespace(t, destinationAddress, source.Reference.Repository()), PublishPackageOptions{
 		RemoteOptions: remoteOptions,
 	})
 	require.NoError(t, err)
 
-	layoutActual := pullFromRemote(ctx, t, destinationRef.String(), layoutExpected.Definition().Build.Architecture, filepath.Join("testdata", "publish", "cosign.pub"), t.TempDir(), types.RemoteOptions{
+	layoutActual := pullFromRemote(ctx, t, destination.Reference.String(), layoutExpected.Definition().Build.Architecture, filepath.Join("testdata", "publish", "cosign.pub"), t.TempDir(), types.RemoteOptions{
 		InsecureSkipTLSVerify: true,
 	})
 	require.Equal(t, sourceLayout.Definition(), layoutActual.Definition(), "signed package must retain metadata and layers")
@@ -528,14 +531,14 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 	layoutExpected, err := layout.LoadFromTar(ctx, tarPath, layout.PackageLayoutOptions{Filter: filters.Empty()})
 	require.NoError(t, err)
 
-	packageRef, err := PublishPackageToRegistry(ctx, layoutExpected, registryRef, PublishPackageOptions{
+	published, err := PublishPackageToRegistry(ctx, layoutExpected, registryRef, PublishPackageOptions{
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
 	require.NoError(t, err)
 
 	// Pull with Connected=true — image layers should be excluded
 	pkgLayout, err := pullOCI(ctx, pullOCIOptions{
-		Source:       packageRef.String(),
+		Source:       published.Reference.String(),
 		Architecture: "amd64",
 		Filter:       filters.Empty(),
 		Connected:    true,
@@ -554,7 +557,7 @@ func TestPullOCIConnectedExcludesImages(t *testing.T) {
 
 	// Pull without Connected — image layers should be present
 	pkgLayoutFull, err := pullOCI(ctx, pullOCIOptions{
-		Source:       packageRef.String(),
+		Source:       published.Reference.String(),
 		Architecture: "amd64",
 		Filter:       filters.Empty(),
 		Connected:    false,
@@ -579,8 +582,9 @@ func TestCopyPackageDestinationPrecedence(t *testing.T) {
 	pkg, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
-	sourceRef, err := PublishPackageToRegistry(ctx, pkg, createRegistry(ctx, t), PublishPackageOptions{RemoteOptions: remoteOptions})
+	published, err := PublishPackageToRegistry(ctx, pkg, createRegistry(ctx, t), PublishPackageOptions{RemoteOptions: remoteOptions})
 	require.NoError(t, err)
+	sourceRef := published.Reference
 	index, err := testutil.NewRepo(t, sourceRef.Registry()+"/"+sourceRef.Repository()).Resolve(ctx, sourceRef.Tag())
 	require.NoError(t, err)
 	// The source tag is intentionally absent from the registry to exercise the digest pin.

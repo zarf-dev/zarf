@@ -142,7 +142,7 @@ func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci
 	pkgLayout, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	packageRef, err := packager.PublishPackageToRegistry(ctx, pkgLayout, registryRef, packager.PublishPackageOptions{
+	published, err := packager.PublishPackageToRegistry(ctx, pkgLayout, registryRef, packager.PublishPackageOptions{
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,
 	})
@@ -150,7 +150,7 @@ func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
 	platform := zoci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
-	remote, err := zoci.NewRemote(ctx, packageRef, platform, zoci.RemoteClientOptions{
+	remote, err := zoci.NewRemote(ctx, published.Reference, platform, zoci.RemoteClientOptions{
 		CachePath:     tmpdir,
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
@@ -241,14 +241,14 @@ func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream str
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
 	dstRef := testutil.OCINamespace(t, upstream, "zarf-packages")
-	packageRef, err := packager.PublishPackageToRegistry(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
+	published, err := packager.PublishPackageToRegistry(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,
 	})
 	require.NoError(t, err)
 
 	platform := zoci.PlatformForArch(pkgLayout.Definition().Build.Architecture)
-	r, err := zoci.NewRemote(ctx, packageRef, platform, zoci.RemoteClientOptions{
+	r, err := zoci.NewRemote(ctx, published.Reference, platform, zoci.RemoteClientOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	require.NoError(t, err)
