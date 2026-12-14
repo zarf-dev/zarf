@@ -146,6 +146,10 @@
           ],
           "type": "string"
         },
+        "skipCRDs": {
+          "description": "Skip installing CRDs from the chart's crds/ directory. Defaults to false.",
+          "type": "boolean"
+        },
         "skipSchemaValidation": {
           "description": "Skip validation of the chart's values against its JSON schema. Defaults to false.",
           "type": "boolean"

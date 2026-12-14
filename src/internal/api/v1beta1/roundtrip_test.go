@@ -134,6 +134,7 @@ func TestConvertGenericRoundTrip(t *testing.T) {
 							ReleaseName:          "rel",
 							SkipWait:             true,
 							ValuesFiles:          []v1beta1.ValuesFile{{Path: "values.yaml", EnableTemplating: true}},
+							SkipCRDs:             true,
 							SkipSchemaValidation: true,
 							ServerSideApply:      v1beta1.ServerSideApplyAuto,
 							HelmRepository:       &v1beta1.HelmRepositorySource{Name: "chart", URL: "https://charts.example.com", Version: "1.0.0"},
@@ -406,6 +407,7 @@ func validV1beta1Repository(rng *rand.Rand) v1beta1.Repository {
 //   - image.id has no v1alpha1 equivalent
 //   - chart.valuesFiles is one ordered v1beta1 list. v1alpha1 separates plain and templated files,
 //     so their relative order is lost when the two kinds are interleaved.
+//   - chart.skipCRDs has no v1alpha1 equivalent.
 //   - actionSet.defaults is a pointer in v1beta1 but a value in v1alpha1, so nil and an explicitly
 //     empty defaults object cannot be distinguished.
 //   - action.wait.cluster.condition defaults from empty to "exists" in v1alpha1, while it defaults
@@ -417,7 +419,7 @@ func v1beta1V1alpha1RoundTripExclusions() cmp.Options {
 		cmpopts.IgnoreFields(v1beta1.ComponentSpec{}, "Import", "Service"),
 		cmpopts.IgnoreFields(v1beta1.Image{}, "ID", "Source"),
 		cmpopts.IgnoreFields(v1beta1.ArchiveImage{}, "ID"),
-		cmpopts.IgnoreFields(v1beta1.Chart{}, "ValuesFiles"),
+		cmpopts.IgnoreFields(v1beta1.Chart{}, "ValuesFiles", "SkipCRDs"),
 		cmpopts.IgnoreFields(v1beta1.ComponentActionSet{}, "Defaults"),
 		cmpopts.IgnoreFields(v1beta1.ComponentActionWaitCluster{}, "Condition"),
 	}

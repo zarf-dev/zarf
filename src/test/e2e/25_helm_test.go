@@ -6,12 +6,50 @@ package test
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
+
+func TestHelmSkipCRDs(t *testing.T) {
+	dir := t.TempDir()
+	chartPath := filepath.Join("src", "test", "packages", "36-health-check-crd", "crd-chart")
+	require.NoError(t, os.CopyFS(filepath.Join(dir, "chart"), os.DirFS(chartPath)))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "zarf.yaml"), []byte(`apiVersion: zarf.dev/v1beta1
+kind: ZarfPackageConfig
+metadata:
+  name: helm-skip-crds
+components:
+  - name: include
+    charts:
+      - name: crd-chart
+        namespace: default
+        local:
+          path: chart
+  - name: skip
+    charts:
+      - name: crd-chart
+        namespace: default
+        local:
+          path: chart
+        skipCRDs: true
+`), 0o600))
+
+	out, stderr, err := e2e.Zarf(t, "package", "create", dir, "-o", dir, "--skip-sbom", "--confirm")
+	require.NoError(t, err, "%s\n%s", out, stderr)
+	pkg := filepath.Join(dir, fmt.Sprintf("zarf-package-helm-skip-crds-%s.tar.zst", e2e.Arch))
+
+	out, stderr, err = e2e.Zarf(t, "package", "inspect", "manifests", pkg, "--components", "include")
+	require.NoError(t, err, stderr)
+	require.Contains(t, out, "kind: CustomResourceDefinition")
+
+	out, stderr, err = e2e.Zarf(t, "package", "inspect", "manifests", pkg, "--components", "skip")
+	require.NoError(t, err, stderr)
+	require.NotContains(t, out, "kind: CustomResourceDefinition")
+}
 
 func TestReleaseHistoryHelm(t *testing.T) {
 	outputPath := t.TempDir()

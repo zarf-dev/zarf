@@ -200,6 +200,8 @@ type Chart struct {
 	ValuesFiles []ValuesFile `json:"valuesFiles,omitempty"`
 	// List of value sources mapped to their Helm override targets.
 	Values []ChartValue `json:"values,omitempty"`
+	// Skip installing CRDs from the chart's crds/ directory. Defaults to false.
+	SkipCRDs bool `json:"skipCRDs,omitempty"`
 	// Skip validation of the chart's values against its JSON schema. Defaults to false.
 	SkipSchemaValidation bool `json:"skipSchemaValidation,omitempty"`
 	// Controls whether Helm uses Server-Side Apply (SSA) or client-side apply (CSA) when deploying this chart. Defaults to "auto" when omitted.
