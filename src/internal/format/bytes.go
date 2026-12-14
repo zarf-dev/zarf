@@ -78,17 +78,11 @@ func ByteFormat(in float64, precision int) string {
 	return vFmt + " " + u
 }
 
-// ParseBytes parses a decimal integer byte count or a Kubernetes quantity such as 8Mi.
-// A trailing B is optional. The quantity must resolve to a whole byte count.
+// ParseBytes parses a Kubernetes quantity such as 1000 or 8Mi as a whole byte count.
+// Decimal exponents are disallowed.
 func ParseBytes(value string) (int64, error) {
-	value = strings.TrimSuffix(value, "B")
 	if bytes, err := strconv.ParseInt(value, 10, 64); err == nil {
 		return bytes, nil
-	}
-
-	unsigned := strings.TrimLeft(value, "+-")
-	if len(unsigned) >= 2 && unsigned[0] == '0' && strings.ContainsRune("bBoOxX", rune(unsigned[1])) {
-		return 0, errors.New("size must use base 10")
 	}
 
 	number := strings.TrimRight(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
