@@ -14,16 +14,13 @@ import (
 	"io/fs"
 	"os"
 	"regexp"
-	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/fatih/color"
 	goyaml "github.com/goccy/go-yaml"
-	"github.com/goccy/go-yaml/ast"
 	"github.com/goccy/go-yaml/lexer"
-	"github.com/goccy/go-yaml/parser"
 	"github.com/goccy/go-yaml/printer"
-	"github.com/goccy/go-yaml/token"
 	"github.com/pterm/pterm"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -143,64 +140,23 @@ func WriteYaml(path string, srcConfig any, perm fs.FileMode) error {
 }
 
 // ReloadYamlTemplate marshals a given config, replaces strings and unmarshals it back.
+//
+// Deprecated: Only supported by deprecated v1alpha1 packages.
 func ReloadYamlTemplate(config any, mappings map[string]string) error {
 	text, err := goyaml.Marshal(config)
 	if err != nil {
 		return err
 	}
 
-	if len(mappings) > 0 {
-		file, err := parser.ParseBytes(text, 0)
-		if err != nil {
-			return err
-		}
-
-		keys := make([]string, 0, len(mappings))
-		for key := range mappings {
-			keys = append(keys, key)
-		}
-		// Prefer the longest placeholder so overlapping keys replace deterministically.
-		slices.SortFunc(keys, func(a, b string) int {
-			if len(a) != len(b) {
-				return len(b) - len(a)
-			}
-			return strings.Compare(a, b)
-		})
-		pairs := make([]string, 0, len(keys)*2)
-		for _, key := range keys {
-			pairs = append(pairs, key, mappings[key])
-		}
-		visitor := &templateVisitor{replacer: strings.NewReplacer(pairs...)}
-		for _, doc := range file.Docs {
-			ast.Walk(visitor, doc)
-		}
-		// Render through the YAML AST so values are escaped by the encoder instead
-		// of being pasted into already-marshaled YAML text.
-		text = []byte(file.String())
+	pairs := make([]string, 0, len(mappings)*2)
+	for template, value := range mappings {
+		// Escape the value for insertion into a double-quoted YAML string.
+		escaped := strconv.Quote(value)
+		pairs = append(pairs, template, escaped[1:len(escaped)-1])
 	}
+	text = []byte(strings.NewReplacer(pairs...).Replace(string(text)))
 
 	return goyaml.Unmarshal(text, config)
-}
-
-type templateVisitor struct {
-	replacer *strings.Replacer
-}
-
-func (v *templateVisitor) Visit(node ast.Node) ast.Visitor {
-	stringNode, ok := node.(*ast.StringNode)
-	if !ok {
-		return v
-	}
-	replaced := v.replacer.Replace(stringNode.Value)
-	if replaced == stringNode.Value {
-		return v
-	}
-	stringNode.Value = replaced
-	// Force double-quoted output for modified scalars so characters that are
-	// special in YAML (backslashes, newlines, quotes, colons) remain safe.
-	stringNode.Token.Type = token.DoubleQuoteType
-	stringNode.Token.Value = replaced
-	return v
 }
 
 // FindYamlTemplates finds strings with a given prefix in a config.
