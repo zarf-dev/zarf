@@ -62,3 +62,33 @@ func TestUpdateGiteaPVC(t *testing.T) {
 	require.Empty(t, pvc.Labels["meta.helm.sh/release-name"])
 	require.Empty(t, pvc.Labels["meta.helm.sh/release-namespace"])
 }
+
+func TestUpdateGiteaPVCWithoutExistingLabelsOrAnnotations(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.TestContext(t)
+	c := &Cluster{Clientset: fake.NewClientset()}
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "data-zarf-gitea-0",
+			Namespace: state.ZarfNamespaceName,
+		},
+	}
+	_, err := c.Clientset.CoreV1().PersistentVolumeClaims(state.ZarfNamespaceName).Create(ctx, pvc, metav1.CreateOptions{})
+	require.NoError(t, err)
+
+	helmShouldCreate, err := c.UpdateGiteaPVC(ctx, pvc.Name, false)
+	require.NoError(t, err)
+	require.False(t, helmShouldCreate)
+
+	updated, err := c.Clientset.CoreV1().PersistentVolumeClaims(state.ZarfNamespaceName).Get(ctx, pvc.Name, metav1.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, "Helm", updated.Labels["app.kubernetes.io/managed-by"])
+	require.Equal(t, "zarf-gitea", updated.Annotations["meta.helm.sh/release-name"])
+	require.Equal(t, "zarf", updated.Annotations["meta.helm.sh/release-namespace"])
+
+	// Rolling back a PVC that never had labels/annotations must not panic either.
+	helmShouldCreate, err = c.UpdateGiteaPVC(ctx, pvc.Name, true)
+	require.NoError(t, err)
+	require.False(t, helmShouldCreate)
+}

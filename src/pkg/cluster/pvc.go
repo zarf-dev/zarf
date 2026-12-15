@@ -50,7 +50,14 @@ func (c *Cluster) UpdateGiteaPVC(ctx context.Context, pvcName string, shouldRoll
 		return false, err
 	}
 
-	// It exists we need to add the required fields
+	// It exists we need to add the required fields. A user-provided PVC may
+	// have no labels or annotations, so initialize the maps before writing.
+	if pvc.Labels == nil {
+		pvc.Labels = make(map[string]string)
+	}
+	if pvc.Annotations == nil {
+		pvc.Annotations = make(map[string]string)
+	}
 	pvc.Labels["app.kubernetes.io/managed-by"] = "Helm"
 	pvc.Annotations["meta.helm.sh/release-name"] = "zarf-gitea"
 	pvc.Annotations["meta.helm.sh/release-namespace"] = "zarf"
