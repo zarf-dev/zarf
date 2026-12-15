@@ -4,12 +4,15 @@
 package variables
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 )
 
 var start = `
@@ -164,4 +167,48 @@ func TestReplaceTextTemplate(t *testing.T) {
 			require.Equal(t, tc.wantContents, string(gotContents))
 		}
 	}
+}
+
+func TestReplaceTextTemplateHandlesLongLines(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "manifest.yaml")
+	longLine := "data: " + strings.Repeat("a", 2*1024*1024)
+	original := "name: ###PREFIX_VAR_NAME###\n" + longLine + "\ntrailing: value\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+
+	vc := VariableConfig{
+		templatePrefix:       "PREFIX",
+		applicationTemplates: map[string]*TextTemplate{},
+		setVariableMap: SetVariableMap{
+			"NAME": {Value: "example"},
+		},
+	}
+	require.NoError(t, vc.ReplaceTextTemplate(path))
+
+	contents, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, "name: example\n"+longLine+"\ntrailing: value\n", string(contents))
+}
+
+func TestReplaceTextTemplatePreservesUnreadableFileVariable(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "manifest.yaml")
+	original := "before ###PREFIX_VAR_CONFIG### after\n"
+	require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+
+	vc := VariableConfig{
+		templatePrefix:       "PREFIX",
+		applicationTemplates: map[string]*TextTemplate{},
+		setVariableMap: SetVariableMap{
+			"CONFIG": {Value: filepath.Join(t.TempDir(), "missing.txt"), Variable: api.Variable{Type: api.FileVariableType}},
+		},
+		logger: logger.From(context.Background()),
+	}
+	require.NoError(t, vc.ReplaceTextTemplate(path))
+
+	contents, err := os.ReadFile(path)
+	require.NoError(t, err)
+	require.Equal(t, original, string(contents))
 }

@@ -8,6 +8,7 @@ import (
 	"bufio"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"regexp"
 	"strings"
@@ -72,76 +73,84 @@ func (vc *VariableConfig) ReplaceTextTemplate(path string) (err error) {
 	// This regex takes a line and parses the text before and after a discovered template: https://regex101.com/r/ilUxAz/1
 	regexTemplateLine := regexp.MustCompile(fmt.Sprintf("(?P<preTemplate>.*?)(?P<template>%s)(?P<postTemplate>.*)", templateRegex))
 
-	fileScanner := bufio.NewScanner(textFile)
+	fileReader := bufio.NewReader(textFile)
 
-	// Set the buffer to 1 MiB to handle long lines (i.e. base64 text in a secret)
-	// 1 MiB is around the documented maximum size for secrets and configmaps
-	const maxCapacity = 1024 * 1024
-	buf := make([]byte, maxCapacity)
-	fileScanner.Buffer(buf, maxCapacity)
+	var text strings.Builder
+	for {
+		rawLine, readErr := fileReader.ReadString('\n')
+		if len(rawLine) > 0 {
+			line := strings.TrimSuffix(rawLine, "\n")
+			line = strings.TrimSuffix(line, "\r")
 
-	// Set the scanner to split on new lines
-	fileScanner.Split(bufio.ScanLines)
+			var lineBuilder strings.Builder
+			for {
+				matches := regexTemplateLine.FindStringSubmatch(line)
 
-	text := ""
-
-	for fileScanner.Scan() {
-		line := fileScanner.Text()
-
-		for {
-			matches := regexTemplateLine.FindStringSubmatch(line)
-
-			// No template left on this line so move on
-			if len(matches) == 0 {
-				text += fmt.Sprintln(line)
-				break
-			}
-
-			preTemplate := matches[regexTemplateLine.SubexpIndex("preTemplate")]
-			templateKey := matches[regexTemplateLine.SubexpIndex("template")]
-
-			template := templateMap[templateKey]
-
-			// Check if the template is nil (present), use the original templateKey if not (so that it is not replaced).
-			value := templateKey
-			if template != nil {
-				value = template.Value
-
-				// Check if the value is a file type and load the value contents from the file
-				if template.Type == api.FileVariableType && value != "" {
-					if isText, err := helpers.IsTextFile(value); err != nil || !isText {
-						nonTextWarning := fmt.Sprintf("Refusing to load a non-text file for templating %s", templateKey)
-						vc.logger.Warn(nonTextWarning)
-						line = matches[regexTemplateLine.SubexpIndex("postTemplate")]
-						continue
-					}
-
-					contents, err := os.ReadFile(value)
-					if err != nil {
-						unableToReadWarning := fmt.Sprintf("Unable to read file for templating - skipping: %s", err.Error())
-						vc.logger.Warn(unableToReadWarning)
-						line = matches[regexTemplateLine.SubexpIndex("postTemplate")]
-						continue
-					}
-
-					value = string(contents)
+				// No template left on this line so move on
+				if len(matches) == 0 {
+					lineBuilder.WriteString(line)
+					break
 				}
 
-				// Check if the value is autoIndented and add the correct spacing
-				if template.AutoIndent {
-					indent := fmt.Sprintf("\n%s", strings.Repeat(" ", len(preTemplate)))
-					value = strings.ReplaceAll(value, "\n", indent)
-				}
-			}
+				preTemplate := matches[regexTemplateLine.SubexpIndex("preTemplate")]
+				templateKey := matches[regexTemplateLine.SubexpIndex("template")]
+				postTemplate := matches[regexTemplateLine.SubexpIndex("postTemplate")]
 
-			// Add the processed text and continue processing the line
-			text += fmt.Sprintf("%s%s", preTemplate, value)
-			line = matches[regexTemplateLine.SubexpIndex("postTemplate")]
+				template := templateMap[templateKey]
+
+				// Check if the template is nil (present), use the original templateKey if not (so that it is not replaced).
+				value := templateKey
+				if template != nil {
+					value = template.Value
+
+					// Check if the value is a file type and load the value contents from the file
+					if template.Type == api.FileVariableType && value != "" {
+						if isText, err := helpers.IsTextFile(value); err != nil || !isText {
+							nonTextWarning := fmt.Sprintf("Refusing to load a non-text file for templating %s", templateKey)
+							vc.logger.Warn(nonTextWarning)
+							lineBuilder.WriteString(preTemplate)
+							lineBuilder.WriteString(templateKey)
+							line = postTemplate
+							continue
+						}
+
+						contents, err := os.ReadFile(value)
+						if err != nil {
+							unableToReadWarning := fmt.Sprintf("Unable to read file for templating - skipping: %s", err.Error())
+							vc.logger.Warn(unableToReadWarning)
+							lineBuilder.WriteString(preTemplate)
+							lineBuilder.WriteString(templateKey)
+							line = postTemplate
+							continue
+						}
+
+						value = string(contents)
+					}
+
+					// Check if the value is autoIndented and add the correct spacing
+					if template.AutoIndent {
+						indent := fmt.Sprintf("\n%s", strings.Repeat(" ", len(preTemplate)))
+						value = strings.ReplaceAll(value, "\n", indent)
+					}
+				}
+
+				// Add the processed text and continue processing the line
+				lineBuilder.WriteString(preTemplate)
+				lineBuilder.WriteString(value)
+				line = postTemplate
+			}
+			text.WriteString(lineBuilder.String())
+			text.WriteByte('\n')
+		}
+		if errors.Is(readErr, io.EOF) {
+			break
+		}
+		if readErr != nil {
+			return fmt.Errorf("reading text template %s: %w", path, readErr)
 		}
 	}
 
-	// NOTE(mkcp): The extra if err != nil is not necessary, but is here to be explicit
-	err = os.WriteFile(path, []byte(text), helpers.ReadWriteUser)
+	err = os.WriteFile(path, []byte(text.String()), helpers.ReadWriteUser)
 	if err != nil {
 		return err
 	}
