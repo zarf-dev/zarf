@@ -319,11 +319,16 @@ func (c remoteReferenceCache) load(ctx context.Context, importURL, arch string, 
 	}, nil
 }
 
-// ValidateRemoteKustomizeRestrictions rejects unrestricted Kustomize builds for remote components.
+// ValidateRemoteKustomizeRestrictions rejects Kustomize builds with unsafe
+// behavior for remote components. Remote components are untrusted input and
+// must not be able to read outside their bundled resources or execute plugins.
 func ValidateRemoteKustomizeRestrictions(spec v1beta1.ComponentSpec) error {
 	for _, manifest := range spec.Manifests {
 		if manifest.Kustomize.AllowAnyDirectory {
 			return fmt.Errorf("manifest %q uses kustomize.allowAnyDirectory, which is not supported for remote components", manifest.Name)
+		}
+		if manifest.Kustomize.EnablePlugins {
+			return fmt.Errorf("manifest %q uses kustomize.enablePlugins, which is not supported for remote components", manifest.Name)
 		}
 	}
 	return nil

@@ -76,7 +76,7 @@ import:
     - url: oci://ghcr.io/example/components/app:1.0.0
 ```
 
-Remote components cannot contain `onCreate` actions or use `kustomize.allowAnyDirectory: true`. Move create actions into the consuming package. Render package templates before publishing, as described below.
+Remote components cannot contain `onCreate` actions or use `kustomize.allowAnyDirectory: true` / `kustomize.enablePlugins: true`. Move create actions into the consuming package. Render package templates before publishing, as described below.
 
 ## Package templates to `zarf dev template`
 
