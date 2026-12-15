@@ -542,7 +542,7 @@ func findCosignArtifacts(ctx context.Context, image string, opts types.RemoteOpt
 
 	remote, err := oci.NewRemote(ctx, source, ocispec.Platform{}, oci.RemoteOptions{
 		PlainHTTP:             plainHTTP,
-		InsecureSkipTLSVerify: new(opts.InsecureSkipTLSVerify),
+		InsecureSkipTLSVerify: opts.InsecureSkipTLSVerify,
 	})
 	if err != nil {
 		return nil, err

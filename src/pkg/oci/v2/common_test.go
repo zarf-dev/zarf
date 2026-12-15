@@ -44,20 +44,19 @@ func TestNewRemoteTLSVerificationOverride(t *testing.T) {
 
 	for _, tt := range []struct {
 		name                 string
-		override             *bool
+		skipVerify           bool
 		transportSkipsVerify bool
 		wantVerificationErr  bool
 	}{
-		{name: "inherits verification from the transport", wantVerificationErr: true},
-		{name: "inherits skipped verification from the transport", transportSkipsVerify: true},
-		{name: "overrides the transport to verify", transportSkipsVerify: true, override: new(false), wantVerificationErr: true},
-		{name: "overrides the transport to skip verification", override: new(true)},
+		{name: "verifies certificates by default", wantVerificationErr: true},
+		{name: "overrides the transport to verify", transportSkipsVerify: true, wantVerificationErr: true},
+		{name: "overrides the transport to skip verification", skipVerify: true},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			transport := &http.Transport{TLSClientConfig: &tls.Config{InsecureSkipVerify: tt.transportSkipsVerify}}
 			remote, err := NewRemote(t.Context(), ref, ocispec.Platform{}, RemoteOptions{
 				Transport:             transport,
-				InsecureSkipTLSVerify: tt.override,
+				InsecureSkipTLSVerify: tt.skipVerify,
 				CredentialFunc:        credentials.StaticCredentialFunc("", credentials.EmptyCredential),
 			})
 			require.NoError(t, err)

@@ -44,8 +44,9 @@ type RemoteOptions struct {
 	// Transport supplies the base HTTP transport. It is cloned before use.
 	// Nil uses http.DefaultTransport.
 	Transport *http.Transport
-	// InsecureSkipTLSVerify overrides the base transport's TLS verification setting when set.
-	InsecureSkipTLSVerify *bool
+	// InsecureSkipTLSVerify overrides the base transport's TLS verification setting.
+	// False enables verification.
+	InsecureSkipTLSVerify bool
 	// RegistryTLS supplies trust roots and a client identity for the registry's HTTPS
 	// origin. The client requires HTTPS for all requests and uses the base transport
 	// for other origins.
@@ -90,12 +91,10 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 		}
 	}
 	transport = transport.Clone()
-	if options.InsecureSkipTLSVerify != nil {
-		if transport.TLSClientConfig == nil {
-			transport.TLSClientConfig = &tls.Config{}
-		}
-		transport.TLSClientConfig.InsecureSkipVerify = *options.InsecureSkipTLSVerify
+	if transport.TLSClientConfig == nil {
+		transport.TLSClientConfig = &tls.Config{}
 	}
+	transport.TLSClientConfig.InsecureSkipVerify = options.InsecureSkipTLSVerify
 
 	retryTransport := retry.NewTransport(transport)
 	if policy := options.RetryPolicy; policy != nil {
@@ -119,6 +118,7 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 			return nil, fmt.Errorf("failed to get credentials: %w", err)
 		}
 		client.CredentialFunc = remote.NewCredentialFunc(credStore)
+		// FIXME: debugcontext
 		logger.From(ctx).DebugContext(ctx, "gathering credentials from default Docker config file", "credentialsConfigured", credStore.IsAuthConfigured())
 	}
 	if options.RegistryTLS != nil {

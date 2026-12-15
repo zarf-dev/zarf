@@ -90,6 +90,8 @@ type PublishOptions struct {
 
 // RemoteClientOptions configures Zarf's OCI remote client.
 // PlainHTTP permits scheme negotiation with a fallback to HTTP.
+// InsecureSkipTLSVerify overrides the transport's TLS verification setting
+// for scheme probes and registry requests. False enables verification.
 type RemoteClientOptions struct {
 	// CachePath stores OCI layers locally when non-empty.
 	CachePath string
@@ -115,7 +117,7 @@ type Remote struct {
 func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
 	remoteOptions := oci.RemoteOptions{
 		UserAgent:             "zarf/" + config.CLIVersion,
-		InsecureSkipTLSVerify: new(options.InsecureSkipTLSVerify),
+		InsecureSkipTLSVerify: options.InsecureSkipTLSVerify,
 		RegistryTLS:           options.RegistryTLS,
 		CredentialFunc:        options.CredentialFunc,
 		Transport:             options.Transport,
@@ -155,16 +157,11 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 // transportForProbe returns a copy of transport with the same TLS verification
 // setting as the remote client.
 func transportForProbe(transport *http.Transport, insecureSkipTLSVerify bool) *http.Transport {
-	if transport == nil {
-		return nil
-	}
 	probeTransport := transport.Clone()
 	if probeTransport.TLSClientConfig == nil {
 		probeTransport.TLSClientConfig = &tls.Config{}
-	} else {
-		probeTransport.TLSClientConfig = probeTransport.TLSClientConfig.Clone()
 	}
-	probeTransport.TLSClientConfig.InsecureSkipVerify = insecureSkipTLSVerify //nolint:gosec // Controlled by --insecure-skip-tls-verify.
+	probeTransport.TLSClientConfig.InsecureSkipVerify = insecureSkipTLSVerify
 	return probeTransport
 }
 
