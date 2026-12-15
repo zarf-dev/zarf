@@ -38,7 +38,7 @@ func ImageTransformHost(targetHost, srcReference string) (string, error) {
 	}
 
 	// check if image has already been transformed
-	if strings.HasPrefix(targetHost, image.Host) {
+	if isAtTarget(image.Name, targetHost) {
 		return srcReference, nil
 	}
 
@@ -58,11 +58,19 @@ func ImageTransformHostWithoutChecksum(targetHost, srcReference string) (string,
 	}
 
 	// check if image has already been transformed
-	if strings.HasPrefix(targetHost, image.Host) {
+	if isAtTarget(image.Name, targetHost) {
 		return srcReference, nil
 	}
 
 	return fmt.Sprintf("%s/%s%s", targetHost, image.Path, image.TagOrDigest), nil
+}
+
+// isAtTarget reports whether imageName already refers to targetHost. Comparing
+// full path prefixes avoids treating a registry host as transformed merely
+// because it is a textual prefix of the target registry address or path.
+func isAtTarget(imageName, targetHost string) bool {
+	targetHost = strings.TrimSuffix(strings.TrimPrefix(targetHost, helpers.OCIURLPrefix), "/")
+	return imageName == targetHost || strings.HasPrefix(imageName, targetHost+"/")
 }
 
 // ParseImageRef parses a source reference into an Image struct

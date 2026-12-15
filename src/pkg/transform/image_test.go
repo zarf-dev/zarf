@@ -5,6 +5,7 @@
 package transform
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -51,6 +52,68 @@ func TestImageTransformHost(t *testing.T) {
 	for _, ref := range badImageRefs {
 		_, err := ImageTransformHost("gitlab.com/project", ref)
 		require.Error(t, err)
+	}
+}
+
+func TestImageTransformHost_AlreadyAtTarget(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name       string
+		targetHost string
+		srcRef     string
+		unchanged  bool
+	}{
+		{
+			name:       "same registry host and port",
+			targetHost: "10.43.130.183:5000",
+			srcRef:     "10.43.130.183:5000/library/nginx:latest-zarf-3793515731",
+			unchanged:  true,
+		},
+		{
+			name:       "registry host without port is not already transformed",
+			targetHost: "10.43.130.183:5000",
+			srcRef:     "10.43.130.183/library/nginx:latest",
+		},
+		{
+			name:       "different repository under host is not already transformed",
+			targetHost: "gitlab.com/project",
+			srcRef:     "gitlab.com/other/nginx:latest",
+		},
+		{
+			name:       "same host and path",
+			targetHost: "gitlab.com/project",
+			srcRef:     "gitlab.com/project/library/nginx:latest-zarf-3793515731",
+			unchanged:  true,
+		},
+		{
+			name:       "same registry target",
+			targetHost: "registry.example.com",
+			srcRef:     "registry.example.com/ns/app:v1",
+			unchanged:  true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			withChecksum, err := ImageTransformHost(tt.targetHost, tt.srcRef)
+			require.NoError(t, err)
+			withoutChecksum, err := ImageTransformHostWithoutChecksum(tt.targetHost, tt.srcRef)
+			require.NoError(t, err)
+			if tt.unchanged {
+				require.Equal(t, tt.srcRef, withChecksum)
+				require.Equal(t, tt.srcRef, withoutChecksum)
+				return
+			}
+			require.NotEqual(t, tt.srcRef, withChecksum)
+			require.NotEqual(t, tt.srcRef, withoutChecksum)
+			img, err := ParseImageRef(tt.srcRef)
+			require.NoError(t, err)
+			require.Equal(t, fmt.Sprintf("%s/%s:%s", tt.targetHost, img.Path, CRCTag(img.Name, img.Tag)), withChecksum)
+			require.Equal(t, fmt.Sprintf("%s/%s:%s", tt.targetHost, img.Path, img.Tag), withoutChecksum)
+		})
 	}
 }
 
