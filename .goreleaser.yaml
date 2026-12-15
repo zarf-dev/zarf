@@ -69,18 +69,18 @@ release:
   footer: |
     ## Verifying Init Packages
 
-    The init packages in this release are signed with keyless Sigstore signing. Verify with:
+    Each init package schema is signed with keyless Sigstore signing by a different workflow. Add `-a arm64` to verify the arm64 package.
 
-    **amd64:**
+    **v1beta1** (fetched by default by `zarf init` and `zarf tools download-init`):
     ```bash
-    zarf package verify zarf-init-amd64-{{ .Tag }}.tar.zst \
-      --certificate-identity "https://github.com/zarf-dev/zarf/.github/workflows/release.yml@refs/tags/{{ .Tag }}" \
+    zarf package verify oci://ghcr.io/zarf-dev/packages/v1beta1/init:{{ .Tag }} \
+      --certificate-identity "https://github.com/zarf-dev/zarf/.github/workflows/publish-v1beta1-init-package.yml@refs/tags/{{ .Tag }}" \
       --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
     ```
 
-    **arm64:**
+    **v1alpha1** (the `zarf-init-*` packages attached to this release):
     ```bash
-    zarf package verify zarf-init-arm64-{{ .Tag }}.tar.zst \
+    zarf package verify oci://ghcr.io/zarf-dev/packages/init:{{ .Tag }} \
       --certificate-identity "https://github.com/zarf-dev/zarf/.github/workflows/release.yml@refs/tags/{{ .Tag }}" \
       --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
     ```

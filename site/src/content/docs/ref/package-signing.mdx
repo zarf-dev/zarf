@@ -208,7 +208,15 @@ zarf package verify zarf-package-example-amd64.tar.zst \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
 ```
 
-Use `--certificate-identity-regexp` to accept only packages from the intended workflow and ref. For example, verify the official Zarf init package with its release workflow identity:
+Use `--certificate-identity-regexp` to accept only packages from the intended workflow and ref. For example, verify the official Zarf init package with the identity of the workflow that signed it. The v1beta1 init package, which `zarf init` and `zarf tools download-init` fetch by default, is signed by the `publish-v1beta1-init-package.yml` workflow:
+
+```bash
+zarf package verify zarf-init-amd64-vX.Y.Z.tar.zst \
+  --certificate-identity-regexp "https://github.com/zarf-dev/zarf/.github/workflows/publish-v1beta1-init-package.yml@refs/tags/" \
+  --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
+```
+
+The v1alpha1 init package, attached to GitHub releases and fetched with `zarf tools download-init --api-version v1alpha1`, is signed by the `release.yml` workflow:
 
 ```bash
 zarf package verify zarf-init-amd64-vX.Y.Z.tar.zst \
