@@ -44,6 +44,10 @@ func mutateHelmRepo(ctx context.Context, r *v1.AdmissionRequest, c *cluster.Clus
 	if err != nil {
 		return nil, err
 	}
+	if !zarfState.RegistryInfo.IsConfigured() {
+		l.Debug("no Zarf registry configured, skipping Flux HelmRepository mutation")
+		return &operations.Result{Allowed: true}, nil
+	}
 
 	// Get the registry service info if this is a NodePort service to use the internal kube-dns
 	registryAddress, clusterIP, err := c.GetServiceInfoFromRegistryAddress(ctx, zarfState.RegistryInfo)

@@ -72,6 +72,10 @@ func mutatePod(ctx context.Context, r *v1.AdmissionRequest, c *cluster.Cluster, 
 	if err != nil {
 		return nil, err
 	}
+	if !state.RegistryInfo.IsConfigured() {
+		l.Debug("no Zarf registry configured, skipping Pod mutation")
+		return &operations.Result{Allowed: true}, nil
+	}
 	registryURL := state.RegistryInfo.Address
 
 	// Pods do not have a metadata.name at the time of admission if from a deployment so we don't log the name
@@ -155,6 +159,10 @@ func mutateEphemeralContainers(ctx context.Context, cluster *cluster.Cluster, po
 	state, err := cluster.LoadState(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if !state.RegistryInfo.IsConfigured() {
+		l.Debug("no Zarf registry configured, skipping ephemeral container mutation")
+		return &operations.Result{Allowed: true}, nil
 	}
 	registryURL := state.RegistryInfo.Address
 
