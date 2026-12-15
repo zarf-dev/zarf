@@ -2421,7 +2421,7 @@
                       "type": "string"
                     },
                     "skipCRDs": {
-                      "description": "Skip installing CRDs from the chart's crds/ directory. Defaults to false.",
+                      "description": "Skip installing CRDs from the chart's crds/ directory.\nWhen omitted, inherits the imported chart's setting or defaults to false.",
                       "type": "boolean"
                     },
                     "skipSchemaValidation": {

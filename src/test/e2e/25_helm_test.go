@@ -18,24 +18,34 @@ func TestHelmSkipCRDs(t *testing.T) {
 	dir := t.TempDir()
 	chartPath := filepath.Join("src", "test", "packages", "36-health-check-crd", "crd-chart")
 	require.NoError(t, os.CopyFS(filepath.Join(dir, "chart"), os.DirFS(chartPath)))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "component.yaml"), []byte(`apiVersion: zarf.dev/v1beta1
+kind: ZarfComponentConfig
+metadata:
+  name: crd-chart
+component:
+  charts:
+    - name: crd-chart
+      namespace: default
+      local:
+        path: chart
+      skipCRDs: true
+`), 0o600))
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "zarf.yaml"), []byte(`apiVersion: zarf.dev/v1beta1
 kind: ZarfPackageConfig
 metadata:
   name: helm-skip-crds
 components:
   - name: include
+    import:
+      local:
+        - path: component.yaml
     charts:
       - name: crd-chart
-        namespace: default
-        local:
-          path: chart
+        skipCRDs: false
   - name: skip
-    charts:
-      - name: crd-chart
-        namespace: default
-        local:
-          path: chart
-        skipCRDs: true
+    import:
+      local:
+        - path: component.yaml
 `), 0o600))
 
 	out, stderr, err := e2e.Zarf(t, "package", "create", dir, "-o", dir, "--skip-sbom", "--confirm")

@@ -124,8 +124,8 @@ func mergeCharts(base, headCharts []v1beta1.Chart) ([]v1beta1.Chart, error) {
 		if headChart.SkipWait {
 			importedChart.SkipWait = true
 		}
-		if headChart.SkipCRDs {
-			importedChart.SkipCRDs = true
+		if headChart.SkipCRDs != nil {
+			importedChart.SkipCRDs = headChart.SkipCRDs
 		}
 		if headChart.SkipSchemaValidation {
 			importedChart.SkipSchemaValidation = true

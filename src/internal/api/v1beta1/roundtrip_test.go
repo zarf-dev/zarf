@@ -134,7 +134,7 @@ func TestConvertGenericRoundTrip(t *testing.T) {
 							ReleaseName:          "rel",
 							SkipWait:             true,
 							ValuesFiles:          []v1beta1.ValuesFile{{Path: "values.yaml", EnableTemplating: true}},
-							SkipCRDs:             true,
+							SkipCRDs:             new(true),
 							SkipSchemaValidation: true,
 							ServerSideApply:      v1beta1.ServerSideApplyAuto,
 							HelmRepository:       &v1beta1.HelmRepositorySource{Name: "chart", URL: "https://charts.example.com", Version: "1.0.0"},
@@ -247,7 +247,12 @@ func TestConvertGenericRoundTripFuzz(t *testing.T) {
 		pkg.Kind = v1beta1.ZarfPackageConfig
 		for ci := range pkg.Components {
 			for chi := range pkg.Components[ci].Charts {
-				keepRandomChartSource(&pkg.Components[ci].Charts[chi], rng)
+				chart := &pkg.Components[ci].Charts[chi]
+				keepRandomChartSource(chart, rng)
+				// An explicit false is equivalent to omission after imports are resolved.
+				if chart.SkipCRDs != nil && !*chart.SkipCRDs {
+					chart.SkipCRDs = nil
+				}
 			}
 		}
 
