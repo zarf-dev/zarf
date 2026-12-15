@@ -19,7 +19,6 @@ import (
 	flux "github.com/fluxcd/source-controller/api/v1"
 	"github.com/goccy/go-yaml"
 	"github.com/google/go-containerregistry/pkg/crane"
-	"github.com/google/go-containerregistry/pkg/name"
 	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/api"
@@ -526,11 +525,6 @@ func findImages(ctx context.Context, pkg api.Package, resourceSet *load.Resource
 }
 
 func findCosignArtifacts(ctx context.Context, image string, opts types.RemoteOptions) ([]string, error) {
-	// FIXME: do we really need name.ParseRefernce too?
-	imageName, err := name.ParseReference(image)
-	if err != nil {
-		return nil, err
-	}
 	source, err := ref.Parse(image)
 	if err != nil {
 		return nil, err
@@ -567,8 +561,7 @@ func findCosignArtifacts(ctx context.Context, image string, opts types.RemoteOpt
 	}
 	references := make([]string, 0, len(artifacts))
 	for _, artifact := range artifacts {
-		// Keep the registry spelling used by find-images for Docker Hub artifacts.
-		references = append(references, imageName.Context().Tag(artifact.Reference.Tag()).String())
+		references = append(references, artifact.Reference.String())
 	}
 	return references, nil
 }
