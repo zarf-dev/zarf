@@ -6,7 +6,6 @@ package test
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -16,49 +15,38 @@ import (
 
 func TestHelmSkipCRDs(t *testing.T) {
 	dir := t.TempDir()
-	chartPath := filepath.Join("src", "test", "packages", "36-health-check-crd", "crd-chart")
-	require.NoError(t, os.CopyFS(filepath.Join(dir, "chart"), os.DirFS(chartPath)))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "component.yaml"), []byte(`apiVersion: zarf.dev/v1beta1
-kind: ZarfComponentConfig
-metadata:
-  name: crd-chart
-component:
-  charts:
-    - name: crd-chart
-      namespace: default
-      local:
-        path: chart
-      skipCRDs: true
-`), 0o600))
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "zarf.yaml"), []byte(`apiVersion: zarf.dev/v1beta1
-kind: ZarfPackageConfig
-metadata:
-  name: helm-skip-crds
-components:
-  - name: include
-    import:
-      local:
-        - path: component.yaml
-    charts:
-      - name: crd-chart
-        skipCRDs: false
-  - name: skip
-    import:
-      local:
-        - path: component.yaml
-`), 0o600))
-
-	out, stderr, err := e2e.Zarf(t, "package", "create", dir, "-o", dir, "--skip-sbom", "--confirm")
+	fixture := filepath.Join("src", "test", "packages", "09-helm-skip-crds")
+	out, stderr, err := e2e.Zarf(t, "package", "create", fixture, "-o", dir, "--skip-sbom", "--confirm")
 	require.NoError(t, err, "%s\n%s", out, stderr)
 	pkg := filepath.Join(dir, fmt.Sprintf("zarf-package-helm-skip-crds-%s.tar.zst", e2e.Arch))
 
-	out, stderr, err = e2e.Zarf(t, "package", "inspect", "manifests", pkg, "--components", "include")
-	require.NoError(t, err, stderr)
-	require.Contains(t, out, "kind: CustomResourceDefinition")
+	const crd = "zarfskipcrdtests.test.zarf.dev"
+	t.Cleanup(func() {
+		out, stderr, err := e2e.Kubectl(t, "delete", "crd", crd, "--ignore-not-found")
+		require.NoError(t, err, "%s\n%s", out, stderr)
+	})
 
-	out, stderr, err = e2e.Zarf(t, "package", "inspect", "manifests", pkg, "--components", "skip")
-	require.NoError(t, err, stderr)
-	require.NotContains(t, out, "kind: CustomResourceDefinition")
+	for _, tc := range []struct {
+		component string
+		wantCRD   string
+	}{
+		{component: "skip"},
+		{component: "include", wantCRD: crd},
+	} {
+		t.Run(tc.component, func(t *testing.T) {
+			// Development and nightly binaries can be versioned below the package requirement.
+			out, stderr, err := e2e.Zarf(t, "package", "deploy", pkg, "--components", tc.component, "--connected", "--skip-version-check", "--confirm")
+			require.NoError(t, err, "%s\n%s", out, stderr)
+			t.Cleanup(func() {
+				out, stderr, err := e2e.Zarf(t, "package", "remove", "helm-skip-crds", "--skip-version-check", "--confirm")
+				require.NoError(t, err, "%s\n%s", out, stderr)
+			})
+
+			out, stderr, err = e2e.Kubectl(t, "get", "crd", crd, "--ignore-not-found", "-o", "jsonpath={.metadata.name}")
+			require.NoError(t, err, "%s\n%s", out, stderr)
+			require.Equal(t, tc.wantCRD, out)
+		})
+	}
 }
 
 func TestReleaseHistoryHelm(t *testing.T) {

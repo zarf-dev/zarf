@@ -58,6 +58,22 @@ func TestComposabilityExample(t *testing.T) {
 	require.YAMLEq(t, expectedYaml, string(b))
 }
 
+func TestHelmSkipCRDsImport(t *testing.T) {
+	dir := t.TempDir()
+	fixture := filepath.Join("src", "test", "packages", "09-helm-skip-crds")
+	out, stderr, err := e2e.Zarf(t, "package", "create", fixture, "-o", dir, "--skip-sbom", "--confirm")
+	require.NoError(t, err, "%s\n%s", out, stderr)
+	pkg := filepath.Join(dir, fmt.Sprintf("zarf-package-helm-skip-crds-%s.tar.zst", e2e.Arch))
+
+	out, stderr, err = e2e.Zarf(t, "package", "inspect", "manifests", pkg, "--components", "include")
+	require.NoError(t, err, stderr)
+	require.Contains(t, out, "kind: CustomResourceDefinition")
+
+	out, stderr, err = e2e.Zarf(t, "package", "inspect", "manifests", pkg, "--components", "skip")
+	require.NoError(t, err, stderr)
+	require.NotContains(t, out, "kind: CustomResourceDefinition")
+}
+
 func TestFullComposability(t *testing.T) {
 	t.Parallel()
 
