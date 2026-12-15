@@ -565,6 +565,40 @@ func TestApplyToFile_InvalidTemplate(t *testing.T) {
 	require.Error(t, err)
 }
 
+func TestApplyToFile_PreservesDestinationOnRenderError(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	dir := t.TempDir()
+	srcFile := filepath.Join(dir, "template.yaml")
+	original := "value: {{ .Values.missing }}"
+	require.NoError(t, os.WriteFile(srcFile, []byte(original), 0o600))
+
+	t.Run("in-place update", func(t *testing.T) {
+		t.Parallel()
+		path := filepath.Join(t.TempDir(), "manifest.yaml")
+		require.NoError(t, os.WriteFile(path, []byte(original), 0o600))
+
+		err := ApplyToFile(ctx, path, path, Objects{objectKeyValues: value.Values{}})
+		require.Error(t, err)
+		contents, readErr := os.ReadFile(path)
+		require.NoError(t, readErr)
+		require.Equal(t, original, string(contents))
+	})
+
+	t.Run("existing destination", func(t *testing.T) {
+		t.Parallel()
+		dst := filepath.Join(t.TempDir(), "output.yaml")
+		require.NoError(t, os.WriteFile(dst, []byte("keep me"), 0o600))
+
+		err := ApplyToFile(ctx, srcFile, dst, Objects{objectKeyValues: value.Values{}})
+		require.Error(t, err)
+		contents, readErr := os.ReadFile(dst)
+		require.NoError(t, readErr)
+		require.Equal(t, "keep me", string(contents))
+	})
+}
+
 func TestApplyToFile_SprigFunctions(t *testing.T) {
 	tests := []struct {
 		name     string

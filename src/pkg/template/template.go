@@ -9,6 +9,7 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -215,21 +216,24 @@ func ApplyToFile(ctx context.Context, src, dst string, objs Objects) error {
 		return err
 	}
 
-	// Create and close destination
+	// Render the template before creating the destination so a template error
+	// cannot truncate or overwrite an existing file (including when src == dst).
+	var rendered bytes.Buffer
+	if err := tmpl.Execute(&rendered, objs); err != nil {
+		return err
+	}
+
 	f, err := os.Create(dst)
 	if err != nil {
 		return err
 	}
-	defer func(f *os.File) {
-		cErr := f.Close()
-		if cErr != nil {
-			err = fmt.Errorf("%w:%w", err, cErr)
-		}
-	}(f)
-
-	// Apply template and write to destination
-	err = tmpl.Execute(f, objs)
-	return err
+	if _, err := f.Write(rendered.Bytes()); err != nil {
+		return errors.Join(err, f.Close())
+	}
+	if err := f.Close(); err != nil {
+		return fmt.Errorf("closing destination %s: %w", dst, err)
+	}
+	return nil
 }
 
 // Source: https://github.com/helm/helm/blob/main/pkg/engine/funcs.go#L45
