@@ -61,24 +61,40 @@ func TestFormatDuration(t *testing.T) {
 func TestOperationErrorPropagation(t *testing.T) {
 	rootOperation := Operation{Name: "test", Scope: "root", Message: "run root"}
 	childOperation := Operation{Name: "test", Scope: "child", Message: "run child"}
-	for _, cause := range []error{
-		context.Canceled,
-		context.DeadlineExceeded,
-		&os.PathError{Op: "open", Path: "manifest.yaml", Err: os.ErrPermission},
+	for _, tc := range []struct {
+		cause error
+		event string
+	}{
+		{context.Canceled, "cancelled"},
+		{context.DeadlineExceeded, "timed_out"},
+		{&os.PathError{Op: "open", Path: "manifest.yaml", Err: os.ErrPermission}, "failed"},
 	} {
-		t.Run(cause.Error(), func(t *testing.T) {
+		t.Run(tc.event, func(t *testing.T) {
+			var output bytes.Buffer
+			l := NewWithHandler(slog.NewJSONHandler(&output, nil), FormatJSON)
+			ctx := WithContext(t.Context(), l)
 			cleanupErr := errors.New("cleanup failed")
-			root := NewScope(t.Context(), rootOperation, "root", "demo")
+			root := NewScope(ctx, rootOperation, "root", "demo")
 			child := NewScope(root.Context(), childOperation, "child", "example")
-			err := root.WrapErr(child.WrapErr(errors.Join(fmt.Errorf("apply resources: %w", cause), cleanupErr)))
-			require.ErrorIs(t, err, cause)
+			err := root.WrapErr(child.WrapErr(errors.Join(fmt.Errorf("apply resources: %w", tc.cause), cleanupErr)))
+			require.ErrorIs(t, err, tc.cause)
 			require.ErrorIs(t, err, cleanupErr)
 			var original *os.PathError
-			if errors.As(cause, &original) {
+			if errors.As(tc.cause, &original) {
 				var pathErr *os.PathError
 				require.ErrorAs(t, err, &pathErr)
 				require.Same(t, original, pathErr)
 			}
+
+			ReportError(ctx, err)
+			var record map[string]any
+			require.NoError(t, json.Unmarshal(output.Bytes(), &record))
+			require.Equal(t, "ERROR", record["level"])
+			require.Equal(t, tc.event, record["event"])
+			require.Equal(t, "root", record["scope"])
+			require.Equal(t, "child", record["failedScope"])
+			require.Equal(t, "demo", record["root"])
+			require.Equal(t, "example", record["child"])
 		})
 	}
 }

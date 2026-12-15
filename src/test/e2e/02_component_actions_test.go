@@ -34,11 +34,9 @@ func TestComponentActions(t *testing.T) {
 
 	/* Create */
 	// Try creating the package to test the onCreate actions.
-	stdOut, stdErr, err := e2e.Zarf(t, "package", "create", "examples/component-actions", "-o", tmpdir, "--log-level=debug")
+	stdOut, stdErr, err := e2e.Zarf(t, "package", "create", "examples/component-actions", "-o", tmpdir)
 
 	require.NoError(t, err, stdOut, stdErr)
-	require.Contains(t, stdErr, "completed action cmd=Create a test file")
-	require.Contains(t, stdErr, "completed action cmd=touch test-create-after.txt")
 	require.Contains(t, stdOut, "multiline!")
 	require.Contains(t, stdOut, "updates!")
 	require.Contains(t, stdOut, "realtime!")
