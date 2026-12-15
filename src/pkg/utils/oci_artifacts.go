@@ -22,7 +22,7 @@ import (
 
 // GetCosignArtifacts returns signatures and attestations for the given image.
 //
-// Deprecated: Use [github.com/zarf-dev/zarf/src/pkg/cosignartifacts.NewFinder].
+// Deprecated: Use [github.com/zarf-dev/zarf/src/pkg/oci/v2.Remote.FindCosignArtifacts].
 //
 // TODO: Delete on or after v1.6.0.
 func GetCosignArtifacts(ctx context.Context, image string, client *auth.Client, remoteOptions types.RemoteOptions) ([]string, error) {
