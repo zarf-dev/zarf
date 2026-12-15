@@ -79,6 +79,55 @@ func TestArgoAppSetWebhook(t *testing.T) {
 			code: http.StatusOK,
 		},
 		{
+			name: "should mutate application template sources without generators",
+			admissionReq: createArgoAppSetAdmissionRequest(t, v1.Create, &ApplicationSet{
+				Spec: ApplicationSetSpec{
+					Template: &ApplicationSetTemplate{
+						Spec: ApplicationSpec{
+							Source: &ApplicationSource{
+								RepoURL: "https://diff-git-server.com/applications",
+							},
+							Sources: []ApplicationSource{
+								{RepoURL: "https://diff-git-server.com/charts"},
+								{RepoURL: ""},
+							},
+						},
+					},
+				},
+			}),
+			patch: []operations.PatchOperation{
+				operations.ReplacePatchOperation(
+					"/spec/template/spec/source/repoURL",
+					"https://git-server.com/a-push-user/applications-1606990993",
+				),
+				operations.ReplacePatchOperation(
+					"/spec/template/spec/sources/0/repoURL",
+					"https://git-server.com/a-push-user/charts-734726953",
+				),
+				operations.ReplacePatchOperation(
+					"/metadata/labels",
+					map[string]string{
+						"zarf-agent": "patched",
+					},
+				),
+			},
+			code: http.StatusOK,
+		},
+		{
+			name: "should return internal server error on bad git URL in application template",
+			admissionReq: createArgoAppSetAdmissionRequest(t, v1.Create, &ApplicationSet{
+				Spec: ApplicationSetSpec{
+					Template: &ApplicationSetTemplate{
+						Spec: ApplicationSpec{
+							Source: &ApplicationSource{RepoURL: "https://bad-url"},
+						},
+					},
+				},
+			}),
+			code:        http.StatusInternalServerError,
+			errContains: AgentErrTransformGitURL,
+		},
+		{
 			name: "should return internal server error on bad git URL",
 			admissionReq: createArgoAppSetAdmissionRequest(t, v1.Create, &ApplicationSet{
 				Spec: ApplicationSetSpec{

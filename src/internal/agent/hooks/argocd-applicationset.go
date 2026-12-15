@@ -32,6 +32,12 @@ type ApplicationSet struct {
 // ApplicationSetSpec represents a class of application set state.
 type ApplicationSetSpec struct {
 	Generators []ApplicationSetGenerator `json:"generators,omitempty"`
+	Template   *ApplicationSetTemplate   `json:"template,omitempty"`
+}
+
+// ApplicationSetTemplate is the Application template rendered by an ApplicationSet.
+type ApplicationSetTemplate struct {
+	Spec ApplicationSpec `json:"spec"`
 }
 
 // ApplicationSetGenerator represents a generator at the top level of an ApplicationSet.
@@ -67,6 +73,17 @@ func mutateApplicationSet(ctx context.Context, r *v1.AdmissionRequest, c *cluste
 			urls = append(urls, generator.Git.RepoURL)
 		}
 	}
+	if appSet.Spec.Template != nil {
+		spec := appSet.Spec.Template.Spec
+		if spec.Source != nil && spec.Source.RepoURL != "" {
+			urls = append(urls, spec.Source.RepoURL)
+		}
+		for _, source := range spec.Sources {
+			if source.RepoURL != "" {
+				urls = append(urls, source.RepoURL)
+			}
+		}
+	}
 	requiresGit, requiresRegistry := classifyURLSchemes(urls)
 
 	if !anyZarfServiceUsable(requiresGit, requiresRegistry, s) {
@@ -95,6 +112,27 @@ func mutateApplicationSet(ctx context.Context, r *v1.AdmissionRequest, c *cluste
 				return nil, err
 			}
 			patches = append(patches, operations.ReplacePatchOperation(fmt.Sprintf("/spec/generators/%d/git/repoURL", genIdx), patchedURL))
+		}
+	}
+
+	if appSet.Spec.Template != nil {
+		spec := appSet.Spec.Template.Spec
+		if spec.Source != nil && spec.Source.RepoURL != "" {
+			patchedURL, err := getPatchedRepoURL(ctx, spec.Source.RepoURL, registryAddress, clusterIP, s.GitServer)
+			if err != nil {
+				return nil, err
+			}
+			patches = append(patches, operations.ReplacePatchOperation("/spec/template/spec/source/repoURL", patchedURL))
+		}
+		for srcIdx, source := range spec.Sources {
+			if source.RepoURL == "" {
+				continue
+			}
+			patchedURL, err := getPatchedRepoURL(ctx, source.RepoURL, registryAddress, clusterIP, s.GitServer)
+			if err != nil {
+				return nil, err
+			}
+			patches = append(patches, operations.ReplacePatchOperation(fmt.Sprintf("/spec/template/spec/sources/%d/repoURL", srcIdx), patchedURL))
 		}
 	}
 
