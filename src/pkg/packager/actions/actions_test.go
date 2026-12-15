@@ -29,9 +29,9 @@ import (
 func TestWaitActionDoesNotLogExpandedCredentials(t *testing.T) {
 	const credential = "test-git-credential"
 	var output bytes.Buffer
-	l, err := logger.NewWithOptions(logger.WithLevel(logger.Debug), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
+	l, err := logger.NewWithOptions(logger.WithLevel(logger.Info), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
 	require.NoError(t, err)
-	ctx := logger.WithContext(t.Context(), l)
+	ctx := WithWaitProgress(logger.WithContext(t.Context(), l))
 	seconds := 1
 	network := api.ActionWaitNetwork{Protocol: "{{ .State.Git.PushPassword }}", Address: "127.0.0.1:1"}
 	action := api.Action{Wait: &api.ActionWait{Network: &network}, EnableTemplating: true, MaxTotalSeconds: &seconds, Description: "Check Git endpoint"}
@@ -45,9 +45,43 @@ func TestWaitActionDoesNotLogExpandedCredentials(t *testing.T) {
 	require.ErrorIs(t, err, context.DeadlineExceeded)
 	require.ErrorContains(t, err, "network wait failed")
 	require.NotContains(t, err.Error(), credential)
-	require.Contains(t, output.String(), "running network wait action")
+	require.Contains(t, output.String(), `"event":"started"`)
+	require.NotContains(t, output.String(), `"event":"completed"`)
 	require.Contains(t, output.String(), "Check Git endpoint")
 	require.NotContains(t, output.String(), credential)
+}
+
+func TestWaitActionProgressIsOptIn(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	wait := &api.ActionWait{Network: &api.ActionWaitNetwork{Protocol: "http", Address: strings.TrimPrefix(server.URL, "http://")}}
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			var output bytes.Buffer
+			l, err := logger.NewWithOptions(logger.WithLevel(logger.Info), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
+			require.NoError(t, err)
+			ctx := logger.WithContext(t.Context(), l)
+			if enabled {
+				ctx = WithWaitProgress(ctx)
+			}
+			require.NoError(t, Run(ctx, t.TempDir(), []api.Action{{Wait: wait}, {Cmd: "exit 0"}}, RunOptions{}))
+
+			if !enabled {
+				require.Empty(t, output.String())
+				return
+			}
+			lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+			require.Len(t, lines, 2)
+			require.Contains(t, lines[0], `"level":"INFO","msg":"verification"`)
+			require.Contains(t, lines[0], `"event":"started"`)
+			require.Contains(t, lines[1], `"level":"INFO","msg":"verification"`)
+			require.Contains(t, lines[1], `"event":"completed"`)
+		})
+	}
 }
 
 func TestHTTPWaitActionFailureShowsOriginAfterTemplating(t *testing.T) {
@@ -216,7 +250,7 @@ func Test_actionCmdMutation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := actionCmdMutation(context.Background(), tt.cmd, tt.shellPref, tt.goos)
+			got, err := actionCmdMutation(tt.cmd, tt.shellPref, tt.goos)
 			require.Equal(t, tt.wantErr, err)
 			require.Equal(t, tt.want, got)
 		})

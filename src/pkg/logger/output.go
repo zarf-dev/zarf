@@ -7,6 +7,7 @@ import (
 	"context"
 	"log/slog"
 	"math"
+	"slices"
 	"strings"
 	"time"
 )
@@ -15,25 +16,25 @@ import (
 // slog.Logger for callers and integrations.
 type outputHandler struct {
 	slog.Handler
-	human bool
+	human        bool
+	console      bool
+	consoleAttrs []slog.Attr
 }
 
 func (h *outputHandler) Handle(ctx context.Context, record slog.Record) error {
-	var event, scope string
+	var event string
 	var duration slog.Attr
 	record.Attrs(func(attr slog.Attr) bool {
 		switch attr.Key {
 		case eventKey:
 			event = attr.Value.String()
-		case scopeKey:
-			scope = attr.Value.String()
 		case durationKey:
 			duration = formatDuration(attr)
 		}
 		return true
 	})
-	lifecycle := h.human && event != "" && scope != ""
-	if !lifecycle && duration.Key == "" {
+	lifecycle := h.human && event != ""
+	if !lifecycle && duration.Key == "" && len(h.consoleAttrs) == 0 {
 		return h.Handler.Handle(ctx, record)
 	}
 	message := record.Message
@@ -41,6 +42,7 @@ func (h *outputHandler) Handle(ctx context.Context, record slog.Record) error {
 		message = strings.ReplaceAll(event, "_", " ") + ": " + message
 	}
 	output := slog.NewRecord(record.Time, record.Level, message, record.PC)
+	output.AddAttrs(h.consoleAttrs...)
 	record.Attrs(func(attr slog.Attr) bool {
 		switch attr.Key {
 		case eventKey, operationKey, scopeKey:
@@ -60,11 +62,28 @@ func (h *outputHandler) Handle(ctx context.Context, record slog.Record) error {
 }
 
 func (h *outputHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
-	return &outputHandler{Handler: h.Handler.WithAttrs(attrs), human: h.human}
+	next := *h
+	if h.console {
+		// Prepend the nearest context while keeping each set of fields in order.
+		next.consoleAttrs = slices.Concat(attrs, h.consoleAttrs)
+	} else {
+		next.Handler = h.Handler.WithAttrs(attrs)
+	}
+	return &next
 }
 
 func (h *outputHandler) WithGroup(name string) slog.Handler {
-	return &outputHandler{Handler: h.Handler.WithGroup(name), human: h.human}
+	if name == "" {
+		return h
+	}
+	next := *h
+	if len(h.consoleAttrs) != 0 {
+		// Keep previously bound attributes in the group they belong to.
+		next.Handler = h.Handler.WithAttrs(slices.Clone(h.consoleAttrs))
+		next.consoleAttrs = nil
+	}
+	next.Handler = next.Handler.WithGroup(name)
+	return &next
 }
 
 func formatDuration(attr slog.Attr) slog.Attr {

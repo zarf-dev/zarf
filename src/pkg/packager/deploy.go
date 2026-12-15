@@ -391,7 +391,7 @@ func (d *deployer) deployComponents(ctx context.Context, pkgLayout *layout.Packa
 	for _, component := range pkg.Components {
 		start := time.Now()
 		l := logger.NewScope(ctx, componentDeployment, logger.String("component", component.Name))
-		ctx := l.Context()
+		ctx := actions.WithWaitProgress(l.Context())
 		l.Info(componentDeployment.Message, logger.Event(logger.Started))
 		if component.RequiresCluster() && !d.isConnectedToCluster() {
 			timeout := cluster.DefaultTimeout

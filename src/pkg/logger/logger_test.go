@@ -37,6 +37,56 @@ func TestNewWithHandlerFormatsScopedRecords(t *testing.T) {
 	require.Equal(t, "3s", record["duration"])
 }
 
+func TestConsoleNearestScopeFieldsFirst(t *testing.T) {
+	t.Parallel()
+
+	var output bytes.Buffer
+	l, err := NewWithOptions(WithFormat(FormatConsole), WithColor(false), WithDestination(&output))
+	require.NoError(t, err)
+	ctx := WithContext(t.Context(), l)
+	pkg := NewScope(ctx, Operation{Name: "deployment", Scope: "package", Message: "deploy package"}, String("package", "demo"))
+	component := NewScope(pkg.Context(), Operation{Name: "deployment", Scope: "component"}, String("component", "app"))
+	images := NewScope(component.Context(), Operation{Name: "push", Scope: "images", Message: "push images"})
+	imageAttrs := []Attr{String("image", "example.test/app:1")}
+	imageCtx := WithAttrs(images.Context(), imageAttrs...)
+	From(imageCtx).Info("push images", Event(Progress), String("progress", "2/2"))
+	ReportError(ctx, pkg.WrapErr(WrapErr(imageCtx, errors.New("upload failed"))))
+
+	lines := bytes.Split(bytes.TrimSpace(output.Bytes()), []byte("\n"))
+	require.Len(t, lines, 2)
+	fields := "image=example.test/app:1 component=app package=demo"
+	require.Contains(t, string(lines[0]), "progress: push images "+fields+" progress=2/2")
+	require.Contains(t, string(lines[1]), "failed: deploy package "+fields)
+}
+
+func TestConsoleFormatsEventsWithoutScope(t *testing.T) {
+	t.Parallel()
+
+	var output bytes.Buffer
+	l, err := NewWithOptions(WithFormat(FormatConsole), WithColor(false), WithDestination(&output))
+	require.NoError(t, err)
+	l.Info("verification", Event(Completed), Duration(9*time.Millisecond))
+
+	require.Contains(t, output.String(), "completed: verification duration=9ms")
+}
+
+func TestConsoleScopedFieldsPreserveGroups(t *testing.T) {
+	t.Parallel()
+
+	var output bytes.Buffer
+	l, err := NewWithOptions(WithFormat(FormatConsole), WithColor(false), WithDestination(&output))
+	require.NoError(t, err)
+
+	app := l.With(String("package", "demo")).WithGroup("target").With(String("component", "app"))
+	app.With(String("image", "example.test/app:1")).Info("copy image")
+	app.Info("component ready")
+
+	lines := bytes.Split(bytes.TrimSpace(output.Bytes()), []byte("\n"))
+	require.Len(t, lines, 2)
+	require.Contains(t, string(lines[0]), "copy image package=demo target.image=example.test/app:1 target.component=app")
+	require.Contains(t, string(lines[1]), "component ready package=demo target.component=app")
+}
+
 func TestFormatDuration(t *testing.T) {
 	t.Parallel()
 

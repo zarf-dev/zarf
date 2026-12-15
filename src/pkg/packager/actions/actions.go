@@ -38,6 +38,13 @@ type RunOptions struct {
 	StateAccess    template.StateAccess
 }
 
+type waitProgressKey struct{}
+
+// WithWaitProgress enables info-level milestones for waits run with ctx.
+func WithWaitProgress(ctx context.Context) context.Context {
+	return context.WithValue(ctx, waitProgressKey{}, true)
+}
+
 // Run runs all provided actions.
 func Run(ctx context.Context, basePath string, actions []api.Action, opts RunOptions) error {
 	if opts.VariableConfig == nil {
@@ -69,24 +76,31 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 	}
 
 	if action.Wait != nil {
-		waitCtx := logger.With(ctx, logger.String("phase", "wait action"))
+		attrs := []logger.Attr{logger.String("phase", "verification")}
 		if action.Description != "" {
-			waitCtx = logger.With(waitCtx, logger.String("description", action.Description))
+			attrs = append(attrs, logger.String("description", action.Description))
 		}
 		if cluster := action.Wait.Cluster; cluster != nil {
 			// Bind the declared target before expanding wait templates, which can reference credentials.
-			waitCtx = logger.With(waitCtx, logger.String("kind", cluster.Kind), logger.String("identifier", cluster.Name))
+			attrs = append(attrs, logger.String("kind", cluster.Kind), logger.String("identifier", cluster.Name))
 			if cluster.Namespace != "" {
-				waitCtx = logger.With(waitCtx, logger.String("namespace", cluster.Namespace))
+				attrs = append(attrs, logger.String("namespace", cluster.Namespace))
 			}
 		} else if network := action.Wait.Network; network != nil {
-			waitCtx = logger.With(waitCtx, logger.String("protocol", network.Protocol))
+			attrs = append(attrs, logger.String("protocol", network.Protocol))
 		}
+		waitCtx := logger.WithAttrs(ctx, attrs...)
+		waitLog := logger.From(waitCtx)
+		logMilestone := waitLog.Debug
+		if ctx.Value(waitProgressKey{}) == true {
+			logMilestone = waitLog.Info
+		}
+		logMilestone("verification", logger.Event(logger.Started))
 		err := runWaitAction(waitCtx, action, variableConfig, tmplObjs)
 		if err != nil {
 			return logger.WrapErr(waitCtx, err)
 		}
-		logger.From(waitCtx).Debug("wait action completed", logger.Duration(time.Since(start)))
+		logMilestone("verification", logger.Event(logger.Completed), logger.Duration(time.Since(start)))
 		return nil
 	}
 
@@ -104,27 +118,28 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 		}
 	}
 
-	l.Debug("running command", logger.String("cmd", cmdEscaped))
-
 	actionDefaults := actionGetCfg(ctx, defaultCfg, action, variableConfig.GetAllTemplates())
 	actionDefaults.Dir = filepath.Join(basePath, actionDefaults.Dir)
 
-	if cmd, err = actionCmdMutation(ctx, cmd, actionDefaults.Shell, runtime.GOOS); err != nil {
+	if cmd, err = actionCmdMutation(cmd, actionDefaults.Shell, runtime.GOOS); err != nil {
 		l.Debug("error mutating command", logger.String("cmd", cmdEscaped), logger.Err(err))
 	}
 
 	runCtx := ctx
+	shell, shellArgs := exec.GetOSShell(actionDefaults.Shell)
+	commandAttrs := []logger.Attr{logger.String("cmd", cmdEscaped), logger.String("shell", shell)}
 	if actionDefaults.MaxTotalSeconds > 0 {
 		var cancel context.CancelFunc
-		runCtx, cancel = context.WithTimeout(ctx, time.Duration(actionDefaults.MaxTotalSeconds)*time.Second)
+		timeout := time.Duration(actionDefaults.MaxTotalSeconds) * time.Second
+		runCtx, cancel = context.WithTimeout(ctx, timeout)
 		defer cancel()
-		l.Debug("waiting for action", logger.String("cmd", cmdEscaped), logger.String("timeout", fmt.Sprintf("%d seconds", actionDefaults.MaxTotalSeconds)))
-	} else {
-		l.Debug("waiting for action (no timeout)", logger.String("cmd", cmdEscaped))
+		commandAttrs = append(commandAttrs, logger.String("timeout", timeout.String()))
 	}
+	logger.From(logger.WithAttrs(ctx, commandAttrs...)).Debug("running command")
 
+	execCfg := exec.Config{Env: actionDefaults.Env, Dir: actionDefaults.Dir, Print: !actionDefaults.Silent}
 	tryCmd := func() error {
-		stdout, _, err := actionRun(runCtx, actionDefaults, cmd)
+		stdout, _, err := exec.CmdWithContext(runCtx, execCfg, shell, append(shellArgs, cmd)...)
 		if err != nil {
 			return err
 		}
@@ -261,8 +276,6 @@ func templateString(s string, templates map[string]*variables.TextTemplate) stri
 }
 
 func runWaitClusterAction(ctx context.Context, cluster *api.ActionWaitCluster, timeout time.Duration) error {
-	logger.From(ctx).Debug("running cluster wait action")
-
 	kind := cluster.Kind
 	identifier := cluster.Name
 	condition := cluster.Condition.Expression
@@ -275,8 +288,6 @@ func runWaitClusterAction(ctx context.Context, cluster *api.ActionWaitCluster, t
 }
 
 func runWaitNetworkAction(ctx context.Context, network *api.ActionWaitNetwork, timeout time.Duration) error {
-	logger.From(ctx).Debug("running network wait action")
-
 	kind := strings.ToLower(network.Protocol)
 	identifier := network.Address
 	var condition string
@@ -290,7 +301,7 @@ func runWaitNetworkAction(ctx context.Context, network *api.ActionWaitNetwork, t
 }
 
 // Perform some basic string mutations to make commands more useful.
-func actionCmdMutation(ctx context.Context, cmd string, shellPref api.Shell, goos string) (string, error) {
+func actionCmdMutation(cmd string, shellPref api.Shell, goos string) (string, error) {
 	zarfCommand, err := utils.GetFinalExecutableCommand()
 	if err != nil {
 		return cmd, err
@@ -312,14 +323,9 @@ func actionCmdMutation(ctx context.Context, cmd string, shellPref api.Shell, goo
 		envVarRegex := regexp.MustCompile(`(?P<envIndicator>\${?(?P<varName>(ZARF|TF)_(VAR|CONST)_([a-zA-Z0-9_-])+)}?)`)
 		getFunctions := MatchAllRegex(envVarRegex, cmd)
 
-		newCmd := cmd
 		for _, get := range getFunctions {
-			newCmd = strings.ReplaceAll(newCmd, get("envIndicator"), fmt.Sprintf("$Env:%s", get("varName")))
+			cmd = strings.ReplaceAll(cmd, get("envIndicator"), fmt.Sprintf("$Env:%s", get("varName")))
 		}
-		if newCmd != cmd {
-			logger.From(ctx).Debug("converted command", "cmd", cmd, "newCmd", newCmd)
-		}
-		cmd = newCmd
 	}
 
 	return cmd, nil
@@ -363,27 +369,6 @@ func actionGetCfg(_ context.Context, cfg api.ActionDefaults, a api.Action, vars 
 	}
 
 	return cfg
-}
-
-func actionRun(ctx context.Context, cfg api.ActionDefaults, cmd string) (string, string, error) {
-	l := logger.From(ctx)
-	start := time.Now()
-	shell, shellArgs := exec.GetOSShell(cfg.Shell)
-
-	l.Debug("running command", "shell", shell, "cmd", cmd)
-
-	execCfg := exec.Config{
-		Env:   cfg.Env,
-		Dir:   cfg.Dir,
-		Print: !cfg.Silent,
-	}
-
-	stdout, stderr, err := exec.CmdWithContext(ctx, execCfg, shell, append(shellArgs, cmd)...)
-	// Dump final complete output (respect mute to prevent sensitive values from hitting the logs).
-	if !cfg.Silent {
-		l.Debug("command complete", logger.String("stdout", stdout), logger.String("stderr", stderr), logger.Duration(time.Since(start)))
-	}
-	return stdout, stderr, err
 }
 
 // MatchAllRegex wraps a get function around each substring match, returning all matches.

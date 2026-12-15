@@ -205,8 +205,11 @@ func newLogger(cfg settings, zarfOutput bool) (*Logger, error) {
 // The format selects human-readable lifecycle messages for console and dev output.
 func NewWithHandler(handler slog.Handler, format Format) *slog.Logger {
 	format = format.ToLower()
-	human := format == FormatConsole || format == FormatDev
-	return slog.New(&outputHandler{Handler: handler, human: human})
+	return slog.New(&outputHandler{
+		Handler: handler,
+		human:   format == FormatConsole || format == FormatDev,
+		console: format == FormatConsole,
+	})
 }
 
 // ctxKey provides a location to store a logger in a context.

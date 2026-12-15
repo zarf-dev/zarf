@@ -8,17 +8,20 @@ import (
 	"time"
 )
 
+// Attr is a structured log field.
+type Attr = slog.Attr
+
 // String adds a string field to a log entry.
-func String(key, value string) slog.Attr { return slog.String(key, value) }
+func String(key, value string) Attr { return slog.String(key, value) }
 
 // Int adds an integer field to a log entry.
-func Int(key string, value int) slog.Attr { return slog.Int(key, value) }
+func Int(key string, value int) Attr { return slog.Int(key, value) }
 
 // Any adds a field with its native logging type.
-func Any(key string, value any) slog.Attr { return slog.Any(key, value) }
+func Any(key string, value any) Attr { return slog.Any(key, value) }
 
 // Err adds an error under the standard error field.
-func Err(err error) slog.Attr { return slog.Any(errorKey, err) }
+func Err(err error) Attr { return slog.Any(errorKey, err) }
 
 const (
 	eventKey           = "event"
@@ -42,11 +45,11 @@ const (
 )
 
 // Event adds a lifecycle event to a log entry.
-func Event(event LifecycleEvent) slog.Attr {
+func Event(event LifecycleEvent) Attr {
 	return slog.String(eventKey, string(event))
 }
 
 // Duration adds elapsed time to a log entry at millisecond precision.
-func Duration(elapsed time.Duration) slog.Attr {
+func Duration(elapsed time.Duration) Attr {
 	return slog.Duration(durationKey, elapsed.Truncate(time.Millisecond))
 }

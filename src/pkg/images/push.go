@@ -19,7 +19,6 @@ import (
 	"oras.land/oras-go/v2/registry/remote/auth"
 
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
-	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
@@ -65,15 +64,19 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 	if cfg.ResponseHeaderTimeout <= 0 {
 		cfg.ResponseHeaderTimeout = 10 * time.Second
 	}
-	imageList = helpers.Unique(imageList)
-	toPush := map[string]struct{}{}
+	refs := make([]string, 0, len(imageList))
+	toPush := make(map[string]struct{}, len(imageList))
 	for _, img := range imageList {
+		if _, seen := toPush[img.Reference]; seen {
+			continue
+		}
 		toPush[img.Reference] = struct{}{}
+		refs = append(refs, img.Reference)
 	}
 	start := time.Now()
-	l := logger.NewScope(ctx, imagePushOperation, logger.Int("count", len(imageList)))
+	l := logger.NewScope(ctx, imagePushOperation)
 	ctx = l.Context()
-	l.Info(imagePushOperation.Message, logger.Event(logger.Started))
+	l.Info(imagePushOperation.Message, logger.Event(logger.Started), logger.Int("count", len(refs)))
 	defer func() { err = l.WrapErr(err) }()
 
 	src, err := oci.NewWithContext(ctx, sourceDirectory)
@@ -171,12 +174,13 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 				delete(toPush, refInfo)
 			}
 		}()
-		total := len(toPush)
-		index := 0
-		for img := range toPush {
-			index++
+		for index, img := range refs {
+			if _, pending := toPush[img]; !pending {
+				continue
+			}
 			pushCtx := logger.With(ctx, logger.String("image", img))
-			logger.From(pushCtx).Info(imagePushOperation.Message, logger.Event(logger.Progress), logger.Int("remaining", total-index+1))
+			logger.From(pushCtx).Info(imagePushOperation.Message, logger.Event(logger.Progress),
+				logger.String("progress", fmt.Sprintf("%d/%d", index+1, len(refs))))
 			// If this is not a no checksum image push it for use with the Zarf agent
 			if !cfg.NoChecksum {
 				offlineNameCRC, err := transform.ImageTransformHost(registryRef.String(), img)
@@ -243,7 +247,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 	if err != nil {
 		return err
 	}
-	l.Info(imagePushOperation.Message, logger.Event(logger.Completed), logger.Duration(time.Since(start)))
+	l.Info(imagePushOperation.Message, logger.Event(logger.Completed), logger.Int("count", len(refs)), logger.Duration(time.Since(start)))
 	return nil
 }
 
@@ -273,7 +277,11 @@ func copyImage(ctx context.Context, src *oci.Store, remote oras.Target, srcName 
 	copyOpts := oras.DefaultCopyOptions
 	copyOpts.Concurrency = concurrency
 
-	trackedRemote := NewTrackedTarget(remote, size, DefaultReport(logger.From(ctx), "image push in progress", srcName))
+	l := logger.From(ctx)
+	trackedRemote := NewTrackedTarget(remote, size, transferReport(l, func(percent, remaining string) {
+		l.Info(imagePushOperation.Message, logger.Event(logger.Progress),
+			logger.String("complete", percent), logger.String("bytesRemaining", remaining))
+	}))
 	trackedRemote.StartReporting(ctx)
 	defer trackedRemote.StopReporting()
 	_, err = oras.Copy(ctx, src, srcName, trackedRemote.CopyTarget(), dstName, copyOpts)

@@ -60,6 +60,12 @@ func With(ctx context.Context, attrs ...any) context.Context {
 	return WithContext(ctx, From(ctx).With(attrs...))
 }
 
+// WithAttrs adds typed fields without creating another operation.
+func WithAttrs(ctx context.Context, attrs ...Attr) context.Context {
+	handler := From(ctx).Handler().WithAttrs(slices.Clone(attrs))
+	return WithContext(ctx, slog.New(handler))
+}
+
 // Context propagates this scope and its attributes to nested operations.
 func (s *Scope) Context() context.Context { return s.ctx }
 
@@ -149,8 +155,9 @@ func (h *scopeHandler) Handle(ctx context.Context, r slog.Record) error {
 }
 
 func (h *scopeHandler) WithAttrs(attrs []slog.Attr) slog.Handler {
+	bound := slices.Concat(attrs, h.attrs)
 	return &scopeHandler{Handler: h.Handler.WithAttrs(attrs), operation: h.operation,
-		attrs: append(slices.Clone(h.attrs), attrs...), started: h.started}
+		attrs: bound, started: h.started}
 }
 
 func (h *scopeHandler) WithGroup(name string) slog.Handler {
