@@ -6,10 +6,7 @@ package oci
 import (
 	"bytes"
 	"context"
-	"errors"
 	"io"
-	"net"
-	"net/http"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -31,8 +28,11 @@ func TestCopyLayersCopiesOnlyRequestedLayers(t *testing.T) {
 	ctx := testutil.TestContext(t)
 	ref := testutil.OCIReference(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "packages", "example", "")
 	cache := memory.New()
-	remote, err := NewRemote(ctx, ref, ocispec.Platform{}, WithPlainHTTP(true),
-		WithCache(cache), WithRetryPolicy(testRetryPolicy(1)))
+	remote, err := NewRemote(ctx, ref, ocispec.Platform{}, RemoteOptions{
+		PlainHTTP:   true,
+		Cache:       cache,
+		RetryPolicy: testRetryPolicy(1),
+	})
 	require.NoError(t, err)
 
 	source := memory.New()
@@ -162,7 +162,7 @@ func TestCopyLayersReportsProgress(t *testing.T) {
 		require.NoError(t, err)
 
 		remote, err := NewRemote(ctx, testutil.OCIReference(t, "example.com", "packages", "latest", ""),
-			ocispec.Platform{}, WithCache(source))
+			ocispec.Platform{}, RemoteOptions{Cache: source})
 		require.NoError(t, err)
 		remote.Repo().Registry.Client = staticResponseClient{body: body, desc: manifest}
 
@@ -197,57 +197,4 @@ func (t *progressCopyTarget) Push(ctx context.Context, desc ocispec.Descriptor, 
 	case <-ctx.Done():
 		return ctx.Err()
 	}
-}
-
-func TestWithCacheDirReusesLayerAcrossRemotes(t *testing.T) {
-	t.Parallel()
-
-	ctx := testutil.TestContext(t)
-	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)
-	repo := testutil.NewRepo(t, address+"/packages")
-	layer := []byte("package layer")
-	layerDesc := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeImageLayer, layer)
-	manifest := testutil.PushSinglePlatformImageWithLayer(ctx, t, repo, "amd64", layerDesc)
-	ref := testutil.OCIReference(t, address, "packages", "untagged", manifest.Digest.String())
-
-	cacheDir := t.TempDir()
-	remote, err := NewRemote(ctx, ref, ocispec.Platform{}, WithCacheDir(cacheDir), WithPlainHTTP(true))
-	require.NoError(t, err)
-	root, err := remote.ResolveRoot(ctx)
-	require.NoError(t, err)
-	require.Equal(t, manifest.Digest, root.Digest)
-	// Use an unreachable registry to verify that the second remote reads the
-	// layer from the same cache directory.
-	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
-		return nil, errors.New("registry unavailable")
-	}}
-	offline, err := NewRemote(ctx, ref, ocispec.Platform{},
-		WithCacheDir(cacheDir), WithPlainHTTP(true), WithTransport(transport))
-	require.NoError(t, err)
-
-	reader, err := remote.Fetch(ctx, layerDesc)
-	require.NoError(t, err)
-	firstByte := make([]byte, 1)
-	_, readErr := io.ReadFull(reader, firstByte)
-	closeErr := reader.Close()
-	require.NoError(t, readErr)
-	require.Equal(t, layer[:1], firstByte)
-	require.ErrorIs(t, closeErr, io.ErrUnexpectedEOF)
-	_, err = offline.FetchLayer(ctx, layerDesc)
-	require.ErrorContains(t, err, "registry unavailable")
-
-	reader, err = remote.Fetch(ctx, layerDesc)
-	require.NoError(t, err)
-	verifier := content.NewVerifyReader(reader, layerDesc)
-	got, readErr := io.ReadAll(verifier)
-	verifyErr := verifier.Verify()
-	closeErr = reader.Close()
-	require.NoError(t, readErr)
-	require.NoError(t, verifyErr)
-	require.NoError(t, closeErr)
-	require.Equal(t, layer, got)
-
-	got, err = offline.FetchLayer(ctx, layerDesc)
-	require.NoError(t, err)
-	require.Equal(t, layer, got)
 }

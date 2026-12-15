@@ -22,6 +22,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/oras-project/oras-go/v3/registry/remote"
+	"github.com/oras-project/oras-go/v3/registry/remote/auth"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/oras-project/oras-go/v3/registry/remote/retry"
 	"github.com/stretchr/testify/assert"
@@ -122,9 +123,12 @@ func TestRetryReader(t *testing.T) {
 			if tt.disabled {
 				policy = nil
 			}
-			remote, err := NewRemote(t.Context(), testutil.OCIReference(t, strings.TrimPrefix(server.URL, "http://"), "source", "", ""), ocispec.Platform{},
-				WithPlainHTTP(true), WithCredentialFunc(credentials.StaticCredentialFunc("", credentials.EmptyCredential)), WithRetryPolicy(policy),
-				WithTransport(&http.Transport{MaxConnsPerHost: tt.maxConns}))
+			remote, err := NewRemote(t.Context(), testutil.OCIReference(t, strings.TrimPrefix(server.URL, "http://"), "source", "", ""), ocispec.Platform{}, RemoteOptions{
+				PlainHTTP:      true,
+				CredentialFunc: credentials.StaticCredentialFunc("", credentials.EmptyCredential),
+				RetryPolicy:    policy,
+				Transport:      &http.Transport{MaxConnsPerHost: tt.maxConns},
+			})
 			require.NoError(t, err)
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -164,13 +168,12 @@ func TestRetryIndependentReaders(t *testing.T) {
 		}
 		return &http.Response{StatusCode: status, ContentLength: int64(size), Header: http.Header{"Accept-Ranges": {"bytes"}}, Body: body, Request: r}, nil
 	})
-	remote, err := NewRemote(t.Context(), testutil.OCIReference(t, "registry.example.com", "source", "", ""), ocispec.Platform{},
-		WithCredentialFunc(credentials.StaticCredentialFunc("", credentials.EmptyCredential)), WithRetryPolicy(testRetryPolicy(1)),
-		func(_ context.Context, o *Remote) error {
-			o.progTransport.Base = transport
-			return nil
-		})
+	remote, err := NewRemote(t.Context(), testutil.OCIReference(t, "registry.example.com", "source", "", ""), ocispec.Platform{}, RemoteOptions{
+		CredentialFunc: credentials.StaticCredentialFunc("", credentials.EmptyCredential),
+		RetryPolicy:    testRetryPolicy(1),
+	})
 	require.NoError(t, err)
+	setRetryTestTransport(t, remote, transport)
 	first, err := remote.Fetch(t.Context(), desc)
 	require.NoError(t, err)
 	defer func() { require.NoError(t, first.Close()) }()
@@ -199,13 +202,12 @@ func TestRetryNativeHTTPPolicy(t *testing.T) {
 		})
 		policy := testRetryPolicy(1)
 		policy.Backoff, policy.MaxWait = retry.DefaultBackoff, time.Minute
-		remote, err := NewRemote(t.Context(), testutil.OCIReference(t, "registry.example.com", "source", "", ""), ocispec.Platform{},
-			WithCredentialFunc(credentials.StaticCredentialFunc("", credentials.EmptyCredential)), WithRetryPolicy(policy),
-			func(_ context.Context, o *Remote) error {
-				o.progTransport.Base = transport
-				return nil
-			})
+		remote, err := NewRemote(t.Context(), testutil.OCIReference(t, "registry.example.com", "source", "", ""), ocispec.Platform{}, RemoteOptions{
+			CredentialFunc: credentials.StaticCredentialFunc("", credentials.EmptyCredential),
+			RetryPolicy:    policy,
+		})
 		require.NoError(t, err)
+		setRetryTestTransport(t, remote, transport)
 		start := time.Now()
 		got, err := content.FetchAll(t.Context(), remote, desc)
 		require.NoError(t, err)
@@ -268,8 +270,11 @@ func TestRetryStreamingSinglePUT(t *testing.T) {
 	defer destination.Close()
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
-	src, err := NewRemote(t.Context(), testutil.OCIReference(t, strings.TrimPrefix(source.URL, "http://"), "source", "", ""), ocispec.Platform{},
-		WithPlainHTTP(true), WithCredentialFunc(credentials.StaticCredentialFunc("", credentials.EmptyCredential)), WithRetryPolicy(testRetryPolicy(1)))
+	src, err := NewRemote(t.Context(), testutil.OCIReference(t, strings.TrimPrefix(source.URL, "http://"), "source", "", ""), ocispec.Platform{}, RemoteOptions{
+		PlainHTTP:      true,
+		CredentialFunc: credentials.StaticCredentialFunc("", credentials.EmptyCredential),
+		RetryPolicy:    testRetryPolicy(1),
+	})
 	require.NoError(t, err)
 	dst, err := remote.NewRepository(strings.TrimPrefix(destination.URL, "http://") + "/destination")
 	require.NoError(t, err)
@@ -308,8 +313,11 @@ func TestRetryCancellation(t *testing.T) {
 				policy.Backoff = func(int, *http.Response) time.Duration { close(blocked); return time.Hour }
 				policy.MaxWait = time.Hour
 			}
-			remote, err := NewRemote(t.Context(), testutil.OCIReference(t, strings.TrimPrefix(server.URL, "http://"), "source", "", ""), ocispec.Platform{},
-				WithPlainHTTP(true), WithCredentialFunc(credentials.StaticCredentialFunc("", credentials.EmptyCredential)), WithRetryPolicy(policy))
+			remote, err := NewRemote(t.Context(), testutil.OCIReference(t, strings.TrimPrefix(server.URL, "http://"), "source", "", ""), ocispec.Platform{}, RemoteOptions{
+				PlainHTTP:      true,
+				CredentialFunc: credentials.StaticCredentialFunc("", credentials.EmptyCredential),
+				RetryPolicy:    policy,
+			})
 			require.NoError(t, err)
 			reader, err := remote.Fetch(ctx, content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, make([]byte, 20)))
 			require.NoError(t, err)
@@ -334,6 +342,15 @@ func TestRetryCancellation(t *testing.T) {
 			}
 		})
 	}
+}
+
+func setRetryTestTransport(t *testing.T, remote *Remote, base http.RoundTripper) {
+	t.Helper()
+	client, ok := remote.Repo().Registry.Client.(*auth.Client)
+	require.True(t, ok)
+	transport, ok := client.Client.Transport.(*retry.Transport)
+	require.True(t, ok)
+	transport.Base = base
 }
 
 func testRetryPolicy(retries int) *retry.GenericPolicy {

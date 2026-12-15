@@ -22,7 +22,7 @@ func TestFindCosignArtifactsWithRegistryTLS(t *testing.T) {
 	ctx := t.Context()
 	address, registryTLS := testutil.SetupInMemoryRegistryMTLS(ctx, t)
 	source := testutil.OCIReference(t, address, "example", "v1", "")
-	remote, err := oci.NewRemote(ctx, source, ocispec.Platform{}, oci.WithRegistryTLS(&registryTLS))
+	remote, err := oci.NewRemote(ctx, source, ocispec.Platform{}, oci.RemoteOptions{RegistryTLS: &registryTLS})
 	require.NoError(t, err)
 
 	repo := remote.Repo()
@@ -60,7 +60,7 @@ func TestFindCosignArtifactsReturnsRegistryError(t *testing.T) {
 	}))
 	t.Cleanup(server.Close)
 	address := strings.TrimPrefix(server.URL, "http://")
-	remote, err := oci.NewRemote(ctx, testutil.OCIReference(t, address, "example", "", ""), ocispec.Platform{}, oci.WithPlainHTTP(true))
+	remote, err := oci.NewRemote(ctx, testutil.OCIReference(t, address, "example", "", ""), ocispec.Platform{}, oci.RemoteOptions{PlainHTTP: true})
 	require.NoError(t, err)
 	_, err = remote.FindCosignArtifacts(ctx, digest.FromString("subject"), oci.CosignSignature)
 	require.ErrorContains(t, err, "403")
@@ -69,7 +69,7 @@ func TestFindCosignArtifactsReturnsRegistryError(t *testing.T) {
 func TestFindCosignArtifactsRejectsInvalidInput(t *testing.T) {
 	t.Parallel()
 	ctx := t.Context()
-	remote, err := oci.NewRemote(ctx, testutil.OCIReference(t, "registry.example", "example", "v1", ""), ocispec.Platform{})
+	remote, err := oci.NewRemote(ctx, testutil.OCIReference(t, "registry.example", "example", "v1", ""), ocispec.Platform{}, oci.RemoteOptions{})
 	require.NoError(t, err)
 	_, err = remote.FindCosignArtifacts(ctx, "", oci.CosignSignature)
 	require.ErrorContains(t, err, "invalid subject digest")

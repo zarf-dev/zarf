@@ -56,59 +56,54 @@ func TestNewRemoteCredentialFunc(t *testing.T) {
 		writeCredentialTestDockerConfig(t, config)
 	}
 	tests := []struct {
-		name      string
-		setup     func(*testing.T, string)
-		modifiers []Modifier
-		anonymous bool
-		wantErr   error
+		name           string
+		setup          func(*testing.T, string)
+		credentialFunc credentials.CredentialFunc
+		anonymous      bool
+		wantErr        error
 	}{
 		{
-			name:      "uses explicit credentials without a home directory",
-			setup:     withoutHome,
-			modifiers: []Modifier{WithCredentialFunc(basicCredential)},
+			name:           "uses explicit credentials without a home directory",
+			setup:          withoutHome,
+			credentialFunc: basicCredential,
 		},
 		{
-			name:      "acquires an anonymous bearer token without a home directory",
-			setup:     withoutHome,
-			modifiers: []Modifier{WithCredentialFunc(emptyCredential)},
-			anonymous: true,
+			name:           "acquires an anonymous bearer token without a home directory",
+			setup:          withoutHome,
+			credentialFunc: emptyCredential,
+			anonymous:      true,
 		},
 		{
 			name: "ignores malformed Docker configuration for explicit credentials",
 			setup: func(t *testing.T, _ string) {
 				writeCredentialTestDockerConfig(t, []byte("{invalid Docker configuration"))
 			},
-			modifiers: []Modifier{WithCredentialFunc(basicCredential)},
+			credentialFunc: basicCredential,
 		},
 		{
 			name: "ignores an unavailable Docker credential helper for anonymous access",
 			setup: func(t *testing.T, _ string) {
 				writeCredentialTestDockerConfig(t, []byte(`{"credsStore":"zarf-test-helper-does-not-exist"}`))
 			},
-			modifiers: []Modifier{WithCredentialFunc(emptyCredential)},
-			anonymous: true,
+			credentialFunc: emptyCredential,
+			anonymous:      true,
 		},
 		{
 			name:  "uses Docker credentials when no provider is supplied",
 			setup: withDockerCredentials,
 		},
 		{
-			name:      "uses Docker credentials when the provider is nil",
-			setup:     withDockerCredentials,
-			modifiers: []Modifier{WithCredentialFunc(nil)},
-		},
-		{
-			name:      "does not fall back to Docker when the provider returns empty credentials",
-			setup:     withDockerCredentials,
-			modifiers: []Modifier{WithCredentialFunc(emptyCredential)},
-			wantErr:   auth.ErrBasicCredentialNotFound,
+			name:           "does not fall back to Docker when the provider returns empty credentials",
+			setup:          withDockerCredentials,
+			credentialFunc: emptyCredential,
+			wantErr:        auth.ErrBasicCredentialNotFound,
 		},
 		{
 			name:  "does not fall back to Docker when the provider fails",
 			setup: withDockerCredentials,
-			modifiers: []Modifier{WithCredentialFunc(func(_ context.Context, _ properties.Resource) (credentials.Credential, error) {
+			credentialFunc: func(_ context.Context, _ properties.Resource) (credentials.Credential, error) {
 				return credentials.EmptyCredential, providerErr
-			})},
+			},
 			wantErr: providerErr,
 		},
 	}
@@ -117,9 +112,10 @@ func TestNewRemoteCredentialFunc(t *testing.T) {
 			server, descriptor := newCredentialTestRegistry(t, credential, tc.anonymous)
 			host := strings.TrimPrefix(server.URL, "http://")
 			tc.setup(t, host)
-			modifiers := append([]Modifier{WithPlainHTTP(true)}, tc.modifiers...)
-
-			remote, err := NewRemote(t.Context(), testutil.OCIReference(t, host, "credential-tests", "latest", ""), ocispec.Platform{}, modifiers...)
+			remote, err := NewRemote(t.Context(), testutil.OCIReference(t, host, "credential-tests", "latest", ""), ocispec.Platform{}, RemoteOptions{
+				PlainHTTP:      true,
+				CredentialFunc: tc.credentialFunc,
+			})
 			require.NoError(t, err)
 			resolved, err := remote.Repo().Resolve(context.Background(), "latest")
 			if tc.wantErr != nil {
@@ -147,12 +143,14 @@ func TestNewRemoteCredentialFuncUsesNormalizedRegistry(t *testing.T) {
 	}
 	t.Cleanup(transport.CloseIdleConnections)
 	var credentialHost string
-	remote, err := NewRemote(t.Context(), testutil.OCIReference(t, "docker.io", "credential-tests", "latest", ""), ocispec.Platform{},
-		WithPlainHTTP(true), WithTransport(transport),
-		WithCredentialFunc(func(_ context.Context, resource properties.Resource) (credentials.Credential, error) {
+	remote, err := NewRemote(t.Context(), testutil.OCIReference(t, "docker.io", "credential-tests", "latest", ""), ocispec.Platform{}, RemoteOptions{
+		PlainHTTP: true,
+		Transport: transport,
+		CredentialFunc: func(_ context.Context, resource properties.Resource) (credentials.Credential, error) {
 			credentialHost = resource.Registry
 			return credential, nil
-		}))
+		},
+	})
 	require.NoError(t, err)
 
 	resolved, err := remote.Repo().Resolve(context.Background(), "latest")

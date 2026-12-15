@@ -12,6 +12,7 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	ocistore "github.com/oras-project/oras-go/v3/content/oci"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/config"
@@ -88,6 +89,7 @@ type PublishOptions struct {
 }
 
 // RemoteClientOptions configures Zarf's OCI remote client.
+// PlainHTTP permits scheme negotiation with a fallback to HTTP.
 type RemoteClientOptions struct {
 	// CachePath stores OCI layers locally when non-empty.
 	CachePath string
@@ -111,22 +113,22 @@ type Remote struct {
 // NewRemote returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
 func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
-	modifiers := []oci.Modifier{
-		oci.WithUserAgent("zarf/" + config.CLIVersion),
-		oci.WithInsecureSkipVerify(options.InsecureSkipTLSVerify),
-		oci.WithRegistryTLS(options.RegistryTLS),
-	}
-	if options.CredentialFunc != nil {
-		modifiers = append(modifiers, oci.WithCredentialFunc(options.CredentialFunc))
-	}
-	if options.Transport != nil {
-		modifiers = append(modifiers, oci.WithTransport(options.Transport))
+	remoteOptions := oci.RemoteOptions{
+		UserAgent:             "zarf/" + config.CLIVersion,
+		InsecureSkipTLSVerify: new(options.InsecureSkipTLSVerify),
+		RegistryTLS:           options.RegistryTLS,
+		CredentialFunc:        options.CredentialFunc,
+		Transport:             options.Transport,
 	}
 	if options.CachePath != "" {
-		modifiers = append(modifiers, oci.WithCacheDir(filepath.Join(options.CachePath, ImageCacheDirectory)))
+		cache, err := ocistore.NewStorage(filepath.Join(options.CachePath, ImageCacheDirectory))
+		if err != nil {
+			return nil, fmt.Errorf("failed to open OCI cache: %w", err)
+		}
+		remoteOptions.Cache = cache
 	}
 
-	orasRemote, err := oci.NewRemote(ctx, ref, platform, modifiers...)
+	orasRemote, err := oci.NewRemote(ctx, ref, platform, remoteOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -151,7 +153,7 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 }
 
 // transportForProbe returns a copy of transport with the same TLS verification
-// setting that oci.WithInsecureSkipVerify applies to the remote client.
+// setting as the remote client.
 func transportForProbe(transport *http.Transport, insecureSkipTLSVerify bool) *http.Transport {
 	if transport == nil {
 		return nil

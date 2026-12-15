@@ -8,8 +8,11 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/http/httputil"
@@ -23,6 +26,7 @@ import (
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/content"
 	"github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
@@ -38,6 +42,64 @@ import (
 	"github.com/zarf-dev/zarf/src/types"
 	_ "modernc.org/sqlite"
 )
+
+func TestNewRemoteReusesCachedLayers(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.TestContext(t)
+	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+	repo := testutil.NewRepo(t, address+"/packages")
+	layer := []byte("package layer")
+	layerDesc := testutil.PushBlob(ctx, t, repo, ocispec.MediaTypeImageLayer, layer)
+	manifest := testutil.PushSinglePlatformImageWithLayer(ctx, t, repo, "amd64", layerDesc)
+	ref := testutil.OCIReference(t, address, "packages", "untagged", manifest.Digest.String())
+
+	cacheDir := t.TempDir()
+	remote, err := zoci.NewRemote(ctx, ref, ocispec.Platform{}, zoci.RemoteClientOptions{
+		CachePath:     cacheDir,
+		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
+	})
+	require.NoError(t, err)
+	root, err := remote.ResolveRoot(ctx)
+	require.NoError(t, err)
+	require.Equal(t, manifest.Digest, root.Digest)
+	// Use an unreachable registry to verify that the second remote reads the
+	// layer from the same cache directory.
+	transport := &http.Transport{DialContext: func(context.Context, string, string) (net.Conn, error) {
+		return nil, errors.New("registry unavailable")
+	}}
+	offline, err := zoci.NewRemote(ctx, ref, ocispec.Platform{}, zoci.RemoteClientOptions{
+		CachePath: cacheDir,
+		Transport: transport,
+	})
+	require.NoError(t, err)
+
+	reader, err := remote.Fetch(ctx, layerDesc)
+	require.NoError(t, err)
+	firstByte := make([]byte, 1)
+	_, readErr := io.ReadFull(reader, firstByte)
+	closeErr := reader.Close()
+	require.NoError(t, readErr)
+	require.Equal(t, layer[:1], firstByte)
+	require.ErrorIs(t, closeErr, io.ErrUnexpectedEOF)
+	_, err = offline.FetchLayer(ctx, layerDesc)
+	require.ErrorContains(t, err, "registry unavailable")
+
+	reader, err = remote.Fetch(ctx, layerDesc)
+	require.NoError(t, err)
+	verifier := content.NewVerifyReader(reader, layerDesc)
+	got, readErr := io.ReadAll(verifier)
+	verifyErr := verifier.Verify()
+	closeErr = reader.Close()
+	require.NoError(t, readErr)
+	require.NoError(t, verifyErr)
+	require.NoError(t, closeErr)
+	require.Equal(t, layer, got)
+
+	got, err = offline.FetchLayer(ctx, layerDesc)
+	require.NoError(t, err)
+	require.Equal(t, layer, got)
+}
 
 func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 	ctx := testutil.TestContext(t)
@@ -65,7 +127,7 @@ func TestPullPackageTransfersSharedAttachmentOnce(t *testing.T) {
 	t.Cleanup(server.Close)
 	ref = testutil.OCIReference(t, server.Listener.Addr().String(), ref.Repository(), ref.Tag(), ref.Digest())
 	// A cache could hide the second GET even when both files are copied independently.
-	orasRemote, err := oci.NewRemote(ctx, ref, ocispec.Platform{}, oci.WithPlainHTTP(true))
+	orasRemote, err := oci.NewRemote(ctx, ref, ocispec.Platform{}, oci.RemoteOptions{PlainHTTP: true})
 	require.NoError(t, err)
 	remote := &zoci.Remote{Remote: orasRemote}
 

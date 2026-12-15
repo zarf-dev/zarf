@@ -88,7 +88,7 @@ func TestLoadPackagePinsManifestWhenTagMoves(t *testing.T) {
 	first, firstIndex, firstName := publish(ref.Tag(), "compressed/zarf-package-test-amd64-0.0.1.tar.zst")
 	_, nextIndex, _ := publish("next", "uncompressed/zarf-package-test-uncompressed-amd64-0.0.1.tar")
 	require.NotEqual(t, firstIndex.Digest, nextIndex.Digest)
-	remote, err := oci.NewRemote(ctx, ref, platform, oci.WithPlainHTTP(true))
+	remote, err := oci.NewRemote(ctx, ref, platform, oci.RemoteOptions{PlainHTTP: true})
 	require.NoError(t, err)
 	manifest, err := remote.FetchManifest(ctx, first)
 	require.NoError(t, err)

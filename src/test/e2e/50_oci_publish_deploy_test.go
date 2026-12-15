@@ -112,7 +112,7 @@ func TestPublishPackageMTLS(t *testing.T) {
 	}
 	ref, err := ref.Parse(sourceNamespace + packageRef)
 	require.NoError(t, err)
-	remote, err := oci.NewRemote(ctx, ref, zoci.PlatformForArch("amd64"), oci.WithRegistryTLS(&sourceTLS))
+	remote, err := oci.NewRemote(ctx, ref, zoci.PlatformForArch("amd64"), oci.RemoteOptions{RegistryTLS: &sourceTLS})
 	require.NoError(t, err)
 	index, err := remote.Repo().Resolve(ctx, ref.Tag())
 	require.NoError(t, err)

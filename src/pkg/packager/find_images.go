@@ -540,7 +540,10 @@ func findCosignArtifacts(ctx context.Context, image string, opts types.RemoteOpt
 		}
 	}
 
-	remote, err := oci.NewRemote(ctx, source, ocispec.Platform{}, oci.WithPlainHTTP(plainHTTP), oci.WithInsecureSkipVerify(opts.InsecureSkipTLSVerify))
+	remote, err := oci.NewRemote(ctx, source, ocispec.Platform{}, oci.RemoteOptions{
+		PlainHTTP:             plainHTTP,
+		InsecureSkipTLSVerify: new(opts.InsecureSkipTLSVerify),
+	})
 	if err != nil {
 		return nil, err
 	}
