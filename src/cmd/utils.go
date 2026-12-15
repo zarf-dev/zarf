@@ -5,18 +5,25 @@
 package cmd
 
 import (
+	"regexp"
 	"strings"
 
 	"github.com/spf13/cobra"
 )
 
-// ReplaceCommandName recursively replaces all references of one string with another in the Example string
-// code credit, deckhouse/deckhouse-cli
-// https://github.com/deckhouse/deckhouse-cli/blob/7e0c1e743b16c82134a062985dde161178bd45f6/cmd/commands/utils.go#L25
+// ReplaceCommandName replaces executable names in examples throughout the command tree.
 func ReplaceCommandName(from, to string, c *cobra.Command) *cobra.Command {
-	c.Example = strings.ReplaceAll(c.Example, from, to)
-	for _, sub := range c.Commands() {
-		ReplaceCommandName(from, to, sub)
-	}
+	// Commands can follow indentation, a shell prompt, a pipeline, or environment assignments.
+	prefix := `(?m)((?:^[ \t]*(?:\$[ \t]+)?|[|;&][ \t]*)(?:[A-Za-z_][A-Za-z0-9_]*=(?:'[^'\r\n]*'|"[^"\r\n]*"|[^ \t\r\n]+)[ \t]+)*)`
+	pattern := regexp.MustCompile(prefix + regexp.QuoteMeta(from) + `([ \t]|$)`)
+	replacement := "${1}" + strings.ReplaceAll(to, "$", "$$") + "${2}"
+	replaceCommandExamples(c, pattern, replacement)
 	return c
+}
+
+func replaceCommandExamples(c *cobra.Command, pattern *regexp.Regexp, replacement string) {
+	c.Example = pattern.ReplaceAllString(c.Example, replacement)
+	for _, sub := range c.Commands() {
+		replaceCommandExamples(sub, pattern, replacement)
+	}
 }

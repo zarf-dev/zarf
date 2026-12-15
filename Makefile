@@ -82,9 +82,9 @@ destroy: ## Run `zarf destroy` on the current cluster
 
 # Note: the path to the main.go file is not used due to https://github.com/golang/go/issues/51831#issuecomment-1074188363
 .PHONY: vendor
-vendor: vendor/modules.txt ## Update vendored Go dependencies when module metadata changes
+vendor: vendor/modules.txt ## Update vendored Go dependencies when module metadata or local registry helpers change
 
-vendor/modules.txt: go.mod go.sum
+vendor/modules.txt: go.mod go.sum $(shell find third_party/registry-credential-helpers)
 	go mod vendor
 
 .PHONY: build

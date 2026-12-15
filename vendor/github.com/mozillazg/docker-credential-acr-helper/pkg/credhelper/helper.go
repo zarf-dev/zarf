@@ -1,58 +1,44 @@
+// SPDX-License-Identifier: Apache-2.0
+// SPDX-FileCopyrightText: 2021-Present The Zarf Authors
+
+// Package credhelper replaces github.com/mozillazg/docker-credential-acr-helper in Zarf builds.
+// Zarf never enables Cosign's Kubernetes keychain, the only consumer of this helper,
+// so credential lookups always report credentials not found and no cloud SDK is linked.
 package credhelper
 
 import (
 	"errors"
-	"fmt"
 	"io"
 
 	"github.com/docker/docker-credential-helpers/credentials"
-	"github.com/mozillazg/docker-credential-acr-helper/pkg/acr"
-	"github.com/mozillazg/docker-credential-acr-helper/pkg/version"
-	"github.com/sirupsen/logrus"
 )
 
 var errNotImplemented = errors.New("not implemented")
 
-type ACRHelper struct {
-	client *acr.Client
-	logger *logrus.Logger
-}
+var _ credentials.Helper = (*ACRHelper)(nil)
+
+type ACRHelper struct{}
 
 func NewACRHelper() *ACRHelper {
-	return &ACRHelper{
-		client: &acr.Client{},
-		logger: logrus.StandardLogger(),
-	}
+	return &ACRHelper{}
 }
 
-func (a *ACRHelper) WithLoggerOut(w io.Writer) *ACRHelper {
-	logger := logrus.New()
-	logger.Out = w
-	a.logger = logger
+func (a *ACRHelper) WithLoggerOut(io.Writer) *ACRHelper {
 	return a
 }
 
-func (a *ACRHelper) Get(serverURL string) (string, string, error) {
-	// TODO: add cache
-	cred, err := a.client.GetCredentials(serverURL, a.logger)
-	if err != nil {
-		a.logger.WithField("name", version.ProjectName).
-			WithField("serverURL", serverURL).
-			WithError(err).Error("get credentials failed")
-		return "", "", fmt.Errorf("%s: get credentials for %q failed: %s",
-			version.ProjectName, serverURL, err)
-	}
-	return cred.UserName, cred.Password, nil
+func (*ACRHelper) Get(string) (string, string, error) {
+	return "", "", credentials.NewErrCredentialsNotFound()
 }
 
-func (a *ACRHelper) Add(creds *credentials.Credentials) error {
+func (*ACRHelper) Add(*credentials.Credentials) error {
 	return errNotImplemented
 }
 
-func (a *ACRHelper) Delete(serverURL string) error {
+func (*ACRHelper) Delete(string) error {
 	return errNotImplemented
 }
 
-func (a *ACRHelper) List() (map[string]string, error) {
+func (*ACRHelper) List() (map[string]string, error) {
 	return nil, errNotImplemented
 }
