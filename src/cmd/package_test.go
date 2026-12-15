@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	goyaml "github.com/goccy/go-yaml"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"github.com/stretchr/testify/require"
@@ -27,12 +28,18 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/feature"
 	"github.com/zarf-dev/zarf/src/pkg/images"
+	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
+	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/test/testutil"
+	"github.com/zarf-dev/zarf/src/types"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
+	"oras.land/oras-go/v2/content"
 	"oras.land/oras-go/v2/registry"
 )
 
@@ -1020,4 +1027,90 @@ func TestSkeletonImportExample(t *testing.T) {
     url: oci://localhost:5000/skeletons/test:0.0.1
 `
 	require.Equal(t, expected, string(data))
+}
+
+func TestPackageVerifyChecksAllOCILayers(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	registryAddress := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+
+	oldPlainHTTP := plainHTTP
+	oldCachePath := cachePath
+	plainHTTP = true
+	cachePath = t.TempDir()
+	t.Cleanup(func() {
+		plainHTTP = oldPlainHTTP
+		cachePath = oldCachePath
+	})
+
+	sourceDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "file.txt"), []byte("package content"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(sourceDir, "zarf.yaml"), []byte(`apiVersion: zarf.dev/v1beta1
+kind: ZarfPackageConfig
+metadata:
+  name: verify-test
+  version: 0.0.1
+components:
+  - name: test
+    files:
+      - source: file.txt
+        destination: /file.txt
+`), 0o600))
+
+	signOpts := signing.DefaultSignBlobOptions()
+	signOpts.Key = filepath.Join("..", "pkg", "packager", "testdata", "publish", "cosign.key")
+	signOpts.Password = "password"
+	publicKeyPath := filepath.Join("..", "pkg", "packager", "testdata", "publish", "cosign.pub")
+
+	packageRef, err := packager.Create(ctx, sourceDir, "oci://"+registryAddress+"/packages", packager.CreateOptions{
+		Architecture:    "amd64",
+		CachePath:       t.TempDir(),
+		SignBlobOptions: &signOpts,
+		SkipSBOM:        true,
+		RemoteOptions:   types.RemoteOptions{PlainHTTP: true},
+	})
+	require.NoError(t, err)
+
+	runVerify := func() error {
+		v := newTestViper()
+		cmd := newPackageVerifyCommand(v, &architectureOptions{architecture: "amd64"})
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		cmd.SetArgs([]string{packageRef, "--key", publicKeyPath})
+		return cmd.ExecuteContext(ctx)
+	}
+	require.NoError(t, runVerify())
+
+	// Replace the component layer in the registry with different bytes while
+	// keeping zarf.yaml and checksums.txt unchanged.
+	remote, err := zoci.NewRemote(ctx, packageRef, oci.PlatformForArch("amd64"), zoci.RemoteClientOptions{
+		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
+	})
+	require.NoError(t, err)
+	root, err := remote.FetchRoot(ctx)
+	require.NoError(t, err)
+
+	componentDesc := root.Locate("components/test.tar")
+	require.False(t, oci.IsEmptyDescriptor(componentDesc))
+	componentBytes, err := remote.FetchLayer(ctx, componentDesc)
+	require.NoError(t, err)
+	tamperedBytes := append(append([]byte{}, componentBytes...), []byte("tampered")...)
+	newComponentDesc := content.NewDescriptorFromBytes(componentDesc.MediaType, tamperedBytes)
+	newComponentDesc.Annotations = componentDesc.Annotations
+	require.NoError(t, remote.Repo().Push(ctx, newComponentDesc, bytes.NewReader(tamperedBytes)))
+
+	rootManifest := root.Manifest
+	for i := range rootManifest.Layers {
+		if rootManifest.Layers[i].Digest == componentDesc.Digest {
+			rootManifest.Layers[i] = newComponentDesc
+		}
+	}
+	rootBytes, err := json.Marshal(rootManifest)
+	require.NoError(t, err)
+	rootDesc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, rootBytes)
+	require.NoError(t, remote.Repo().Push(ctx, rootDesc, bytes.NewReader(rootBytes)))
+	require.NoError(t, remote.UpdateIndex(ctx, remote.Repo().Reference.Reference, rootDesc))
+
+	err = runVerify()
+	require.Error(t, err)
+	require.ErrorContains(t, err, "expected sha256")
 }

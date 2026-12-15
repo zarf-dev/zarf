@@ -2333,7 +2333,8 @@ func (o *packageVerifyOptions) run(cmd *cobra.Command, args []string) error {
 		RemoteOptions:        defaultRemoteOptions(),
 		RegistryTLS:          registryTLS,
 		CachePath:            cachePath,
-		LayerSelection:       &zoci.LayerSelection{},
+		// Leave LayerSelection nil so every package layer is pulled and verified,
+		// instead of marking the package partial and skipping missing checksums.
 	}
 
 	pkgLayout, err := packager.LoadPackage(ctx, packageSource, loadOpts)
