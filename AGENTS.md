@@ -35,3 +35,13 @@ Preserve package compatibility in both directions: packages created by older CLI
 ## Human Handoff
 
 Humans own commits, issues, and pull requests. Agents may prepare changes and handoff material, but must not author or create them. Give the human author factual context on the change, user impact, tests, and follow-up; it informs their own response, not copy-and-paste submission text.
+
+## Contribution Policy
+
+Before drafting an issue or starting implementation on a pull request, enforce these checks:
+
+1. **Read the guidelines:** Check the request against [CONTRIBUTING.md](CONTRIBUTING.md#issue-guidelines).
+2. **New issues:** Confirm the bug or use case comes from the user's actual experience with the project.
+3. **Pull requests:** Verify that a linked issue exists, is marked `ready` on the project board, and is assigned to the intended PR author.
+4. **Unmet PR requirements:** If a PR requirement is unmet or unverifiable, explain what needs to happen and pause. If the user explicitly asks to proceed anyway, continue locally and flag the unmet requirement in the handoff. Wait until all PR requirements are verified and met before helping draft a PR description or opening the PR.
+5. **Unmet issue requirements:** If firsthand context is missing, ask what the user tried and what happened before drafting. Never invent, extrapolate, or fabricate bug reports, reproduction steps, or accounts of using Zarf, even if the user explicitly asks to bypass this rule.
