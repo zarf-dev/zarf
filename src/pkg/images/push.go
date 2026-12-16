@@ -19,7 +19,6 @@ import (
 	"oras.land/oras-go/v2/registry/remote/auth"
 
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
-	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
@@ -31,6 +30,8 @@ const (
 	defaultComponentPushAttempts = 3
 	imagePushAttempts            = 2
 )
+
+var imagePushOperation = logger.Operation{Name: "push", Scope: "images", Message: "push images"}
 
 // PushOptions is the configuration for pushing images.
 type PushOptions struct {
@@ -44,8 +45,7 @@ type PushOptions struct {
 }
 
 // Push pushes images to a registry.
-func Push(ctx context.Context, imageList []transform.Image, sourceDirectory string, registryInfo state.RegistryInfo, cfg PushOptions) error {
-	start := time.Now()
+func Push(ctx context.Context, imageList []transform.Image, sourceDirectory string, registryInfo state.RegistryInfo, cfg PushOptions) (err error) {
 	if len(imageList) == 0 {
 		return fmt.Errorf("image list cannot be empty")
 	}
@@ -64,12 +64,20 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 	if cfg.ResponseHeaderTimeout <= 0 {
 		cfg.ResponseHeaderTimeout = 10 * time.Second
 	}
-	imageList = helpers.Unique(imageList)
-	toPush := map[string]struct{}{}
+	refs := make([]string, 0, len(imageList))
+	toPush := make(map[string]struct{}, len(imageList))
 	for _, img := range imageList {
+		if _, seen := toPush[img.Reference]; seen {
+			continue
+		}
 		toPush[img.Reference] = struct{}{}
+		refs = append(refs, img.Reference)
 	}
-	l := logger.From(ctx)
+	start := time.Now()
+	l := logger.NewScope(ctx, imagePushOperation)
+	ctx = l.Context()
+	l.Info(imagePushOperation.Message, logger.Event(logger.Started), logger.Int("count", len(refs)))
+	defer func() { err = l.WrapErr(err) }()
 
 	src, err := oci.NewWithContext(ctx, sourceDirectory)
 	if err != nil {
@@ -143,7 +151,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 			return err
 		}
 
-		pushImage := func(srcName, dstName string) error {
+		pushImage := func(pushCtx context.Context, srcName, dstName string) error {
 			remoteRepo := &orasRemote.Repository{
 				PlainHTTP: plainHTTP,
 				Client:    client,
@@ -154,10 +162,10 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 			}
 			if tunnel != nil {
 				return tunnel.Wrap(func() error {
-					return copyImage(ctx, src, remoteRepo, srcName, dstName, ociConcurrency)
+					return copyImage(pushCtx, src, remoteRepo, srcName, dstName, ociConcurrency)
 				})
 			}
-			return copyImage(ctx, src, remoteRepo, srcName, dstName, ociConcurrency)
+			return copyImage(pushCtx, src, remoteRepo, srcName, dstName, ociConcurrency)
 		}
 		pushed := []string{}
 		// Delete the images that were already successfully pushed so that they aren't attempted on the next retry
@@ -166,26 +174,28 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 				delete(toPush, refInfo)
 			}
 		}()
-		total := len(toPush)
-		index := 0
-		for img := range toPush {
-			index++
-			l.Info("pushing image", "name", img, "count", fmt.Sprintf("%d/%d", index, total))
+		for index, img := range refs {
+			if _, pending := toPush[img]; !pending {
+				continue
+			}
+			pushCtx := logger.With(ctx, logger.String("image", img))
+			logger.From(pushCtx).Info(imagePushOperation.Message, logger.Event(logger.Progress),
+				logger.String("progress", fmt.Sprintf("%d/%d", index+1, len(refs))))
 			// If this is not a no checksum image push it for use with the Zarf agent
 			if !cfg.NoChecksum {
 				offlineNameCRC, err := transform.ImageTransformHost(registryRef.String(), img)
 				if err != nil {
-					return err
+					return logger.WrapErr(pushCtx, err)
 				}
 
 				err = retry.Do(
-					func() error { return pushImage(img, offlineNameCRC) },
+					func() error { return pushImage(pushCtx, img, offlineNameCRC) },
 					retry.OnRetry(func(attempt uint, err error) {
 						if attempt == imagePushAttempts-1 {
 							return
 						}
 						ociConcurrency = 1
-						l.Warn("retrying image push", "error", err, "concurrency", ociConcurrency)
+						l.Warn("retrying image push", logger.Err(err), logger.Int("concurrency", ociConcurrency))
 					}),
 					retry.Context(ctx),
 					retry.Attempts(imagePushAttempts),
@@ -193,7 +203,7 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 					retry.LastErrorOnly(true),
 				)
 				if err != nil {
-					return err
+					return logger.WrapErr(pushCtx, err)
 				}
 			}
 
@@ -201,17 +211,17 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 			// (this may result in collisions but this is acceptable for this use case)
 			offlineName, err := transform.ImageTransformHostWithoutChecksum(registryRef.String(), img)
 			if err != nil {
-				return err
+				return logger.WrapErr(pushCtx, err)
 			}
 
 			err = retry.Do(
-				func() error { return pushImage(img, offlineName) },
+				func() error { return pushImage(pushCtx, img, offlineName) },
 				retry.OnRetry(func(attempt uint, err error) {
 					if attempt == imagePushAttempts-1 {
 						return
 					}
 					ociConcurrency = 1
-					l.Warn("retrying image push", "error", err, "concurrency", ociConcurrency)
+					l.Warn("retrying image push", logger.Err(err), logger.Int("concurrency", ociConcurrency))
 				}),
 				retry.Context(ctx),
 				retry.Attempts(imagePushAttempts),
@@ -219,10 +229,11 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 				retry.LastErrorOnly(true),
 			)
 			if err != nil {
-				return err
+				return logger.WrapErr(pushCtx, err)
 			}
 
 			pushed = append(pushed, img)
+			logger.From(pushCtx).Debug("image pushed")
 		}
 		return nil
 	}, retry.Context(ctx), retry.Attempts(uint(cfg.Retries)), retry.Delay(500*time.Millisecond), retry.LastErrorOnly(true), retry.OnRetry(func(attempt uint, err error) {
@@ -231,12 +242,12 @@ func Push(ctx context.Context, imageList []transform.Image, sourceDirectory stri
 		}
 		// S3-backed registries may take longer to finalize an upload and respond.
 		cfg.ResponseHeaderTimeout = 60 * time.Second
-		l.Warn("retrying component image(s) push", "error", err, "responseTimeout", cfg.ResponseHeaderTimeout)
+		l.Warn("retrying component image(s) push", logger.Err(err), logger.Any("responseTimeout", cfg.ResponseHeaderTimeout))
 	}))
 	if err != nil {
 		return err
 	}
-	l.Info("done pushing images", "count", len(imageList), "duration", time.Since(start).Round(time.Millisecond*100))
+	l.Info(imagePushOperation.Message, logger.Event(logger.Completed), logger.Int("count", len(refs)), logger.Duration(time.Since(start)))
 	return nil
 }
 
@@ -266,7 +277,11 @@ func copyImage(ctx context.Context, src *oci.Store, remote oras.Target, srcName 
 	copyOpts := oras.DefaultCopyOptions
 	copyOpts.Concurrency = concurrency
 
-	trackedRemote := NewTrackedTarget(remote, size, DefaultReport(logger.From(ctx), "image push in progress", srcName))
+	l := logger.From(ctx)
+	trackedRemote := NewTrackedTarget(remote, size, transferReport(l, func(percent, remaining string) {
+		l.Info(imagePushOperation.Message, logger.Event(logger.Progress),
+			logger.String("complete", percent), logger.String("bytesRemaining", remaining))
+	}))
 	trackedRemote.StartReporting(ctx)
 	defer trackedRemote.StopReporting()
 	_, err = oras.Copy(ctx, src, srcName, trackedRemote.CopyTarget(), dstName, copyOpts)

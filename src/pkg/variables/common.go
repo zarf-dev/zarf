@@ -7,9 +7,8 @@
 package variables
 
 import (
-	"log/slog"
-
 	"github.com/zarf-dev/zarf/src/api"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 )
 
 // VariableConfig represents a value to be templated into a text file.
@@ -21,19 +20,19 @@ type VariableConfig struct {
 	constants            []api.Constant
 
 	prompt func(variable api.InteractiveVariable) (value string, err error)
-	logger *slog.Logger
+	logger *logger.Logger
 }
 
 // New creates a new VariableConfig
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
-func New(templatePrefix string, prompt func(variable api.InteractiveVariable) (value string, err error), logger *slog.Logger) *VariableConfig {
+func New(templatePrefix string, prompt func(variable api.InteractiveVariable) (value string, err error), l *logger.Logger) *VariableConfig {
 	return &VariableConfig{
 		templatePrefix:       templatePrefix,
 		applicationTemplates: make(map[string]*TextTemplate),
 		setVariableMap:       make(SetVariableMap),
 		prompt:               prompt,
-		logger:               logger,
+		logger:               l,
 	}
 }
 

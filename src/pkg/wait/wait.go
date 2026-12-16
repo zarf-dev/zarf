@@ -60,17 +60,17 @@ func ForResource(ctx context.Context, kind, identifier, condition, namespace str
 		clientCfg = clientcmd.NewNonInteractiveDeferredLoadingClientConfig(loader, nil)
 		_, restConfig, err = cluster.ClientAndConfig()
 		if err != nil {
-			l.Debug("failed to get REST config, retrying", "error", err)
+			l.Debug("failed to get REST config, retrying", logger.Err(err))
 			return false, nil
 		}
 		discoveryClient, err = discovery.NewDiscoveryClientForConfig(restConfig)
 		if err != nil {
-			l.Debug("failed to get discovery client, retrying", "error", err)
+			l.Debug("failed to get discovery client, retrying", logger.Err(err))
 			return false, nil
 		}
 		_, err = discoveryClient.ServerVersion()
 		if err != nil {
-			l.Debug("cluster not reachable, retrying", "error", err)
+			l.Debug("cluster not reachable, retrying", logger.Err(err))
 			return false, nil
 		}
 		return true, nil
@@ -127,7 +127,7 @@ func waitFor(ctx context.Context, restConfig *rest.Config, clientCfg clientcmd.C
 		restMapper := restmapper.NewShortcutExpander(restmapper.NewDiscoveryRESTMapper(groupResources), discoveryClient, nil)
 		mapping, err = resolveResourceKind(restMapper, kind)
 		if err != nil {
-			l.Debug("failed to resolve resource kind, retrying", "kind", kind, "error", err)
+			l.Debug("failed to resolve resource kind, retrying")
 			return false, nil
 		}
 		return true, nil
@@ -135,6 +135,8 @@ func waitFor(ctx context.Context, restConfig *rest.Config, clientCfg clientcmd.C
 	if err != nil {
 		return fmt.Errorf("timed out waiting to resolve resource kind %q: %w", kind, err)
 	}
+	// Log the resource name from discovery because the requested kind can contain template values.
+	ctx = logger.With(ctx, logger.String("resource", mapping.Resource.Resource))
 
 	dynamicClient, err := dynamic.NewForConfig(restConfig)
 	if err != nil {
@@ -147,13 +149,16 @@ func waitFor(ctx context.Context, restConfig *rest.Config, clientCfg clientcmd.C
 			return fmt.Errorf("failed to get users' default namespace: %w", err)
 		}
 		namespace = ns
+		ctx = logger.With(ctx, logger.String("namespace", ns))
 	}
 
 	if identifier == "" {
+		ctx = logger.With(ctx, logger.String("conditionType", "exists"))
 		return waitForSingleResourceMatchingCriteria(ctx, dynamicClient, mapping.Resource, namespace, deadline)
 	}
 
 	if condition == "" {
+		ctx = logger.With(ctx, logger.String("conditionType", "readiness"))
 		return waitForReconciled(ctx, restConfig, dynamicClient, mapping, identifier, namespace, deadline)
 	}
 
@@ -164,7 +169,7 @@ func waitFor(ctx context.Context, restConfig *rest.Config, clientCfg clientcmd.C
 func waitForSingleResourceMatchingCriteria(ctx context.Context, dynamicClient dynamic.Interface, resource schema.GroupVersionResource, namespace string, deadline time.Time) error {
 	l := logger.From(ctx)
 	waitInterval := time.Second
-	l.Info("waiting for any resource of kind to exist", "kind", resource.Resource, "namespace", namespace)
+	l.Debug("waiting for any matching resource to exist")
 
 	var resourceClient dynamic.ResourceInterface
 	resourceClient = dynamicClient.Resource(resource)
@@ -179,16 +184,16 @@ func waitForSingleResourceMatchingCriteria(ctx context.Context, dynamicClient dy
 		if len(list.Items) > 0 {
 			return true, nil
 		}
-		l.Debug("retrying wait for any resource of kind", "kind", resource.Resource, "namespace", namespace)
+		l.Debug("retrying resource existence check")
 		return false, nil
 	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("timed out waiting for resource of kind %s", resource)
+			return fmt.Errorf("timed out waiting for resource of kind %s: %w", resource, err)
 		}
 		return err
 	}
-	l.Info("found resource", "kind", resource.Resource, "namespace", namespace)
+	l.Debug("found resource")
 	return nil
 }
 
@@ -255,13 +260,13 @@ func waitForReconciled(ctx context.Context, restConfig *rest.Config, dynamicClie
 			if len(objs) > 0 {
 				return true, nil
 			}
-			l.Debug("did not find resources matching selector", "kind", mapping.GroupVersionKind.Kind, "selector", identifier)
+			l.Debug("did not find resources matching selector")
 			return false, nil
 		})
 		if err != nil {
 			return err
 		}
-		l.Info("waiting for resources to be reconciled", "kind", mapping.GroupVersionKind.Kind, "selector", identifier, "count", len(objs))
+		l.Debug("waiting for resources to be reconciled")
 	} else {
 		objs = []object.ObjMetadata{
 			{
@@ -270,7 +275,7 @@ func waitForReconciled(ctx context.Context, restConfig *rest.Config, dynamicClie
 				Name:      identifier,
 			},
 		}
-		l.Info("waiting for resource to be reconciled", "kind", mapping.GroupVersionKind.Kind, "name", identifier, "namespace", namespace)
+		l.Debug("waiting for resource to be reconciled")
 	}
 
 	timeoutCtx, cancel := context.WithTimeout(ctx, time.Until(deadline))
@@ -281,7 +286,7 @@ func waitForReconciled(ctx context.Context, restConfig *rest.Config, dynamicClie
 		return err
 	}
 
-	l.Info("resource(s) are fully reconciled", "kind", mapping.GroupVersionKind.Kind, "identifier", identifier)
+	l.Debug("resource(s) are fully reconciled")
 	return nil
 }
 
@@ -324,7 +329,6 @@ func isExistsCondition(condition string) bool {
 }
 
 func waitForResourceCondition(ctx context.Context, dynamicClient dynamic.Interface, condition, groupKind, identifier, namespace string, deadline time.Time) error {
-	l := logger.From(ctx)
 	var args []string
 	var labelSelector string
 	if strings.ContainsRune(identifier, '=') {
@@ -334,20 +338,24 @@ func waitForResourceCondition(ctx context.Context, dynamicClient dynamic.Interfa
 		args = []string{fmt.Sprintf("%s/%s", groupKind, identifier)}
 	}
 
-	forCondition := "create" // default: wait for existence
-	if condition != "" && condition != "delete" && !isExistsCondition(condition) {
-		if isJSONPathWaitType(condition) {
-			forCondition = fmt.Sprintf("jsonpath=%s", condition)
-		} else {
-			forCondition = fmt.Sprintf("condition=%s", condition)
-		}
-	}
-
-	if condition == "delete" {
+	var conditionType, forCondition string
+	switch {
+	case condition == "delete":
+		conditionType = "delete"
 		forCondition = "delete"
+	case condition == "" || isExistsCondition(condition):
+		conditionType = "exists"
+		forCondition = "create"
+	case isJSONPathWaitType(condition):
+		conditionType = "jsonpath"
+		forCondition = fmt.Sprintf("jsonpath=%s", condition)
+	default:
+		conditionType = "condition"
+		forCondition = fmt.Sprintf("condition=%s", condition)
 	}
 
-	l.Info("waiting for resource", "kind", groupKind, "identifier", identifier, "condition", forCondition, "namespace", namespace)
+	l := logger.From(ctx).With(logger.String("conditionType", conditionType))
+	l.Debug("waiting for resource")
 
 	configFlags := genericclioptions.NewConfigFlags(true)
 	if namespace != "" {
@@ -379,16 +387,16 @@ func waitForResourceCondition(ctx context.Context, dynamicClient dynamic.Interfa
 		if err == nil {
 			return true, nil
 		}
-		l.Debug("retrying wait", "err", err)
+		l.Debug("retrying resource wait")
 		return false, nil
 	})
 	if err != nil {
 		if errors.Is(err, context.DeadlineExceeded) {
-			return fmt.Errorf("timed out waiting for %s/%s to be %s", groupKind, identifier, forCondition)
+			return fmt.Errorf("timed out waiting for %s/%s to be %s: %w", groupKind, identifier, forCondition, err)
 		}
 		return err
 	}
-	l.Info("wait-for condition met", "kind", groupKind, "identifier", identifier, "condition", forCondition, "namespace", namespace)
+	l.Debug("wait-for condition met")
 	return nil
 }
 
@@ -421,11 +429,18 @@ func waitForNetwork(
 	if condition == "" {
 		condition = "success"
 	}
+	if protocol == "http" || protocol == "https" {
+		if condition == "success" {
+			l = l.With(logger.String("expectedStatus", "2xx"))
+		} else if code, err := strconv.Atoi(condition); err == nil && http.StatusText(code) != "" {
+			l = l.With(logger.Int("expectedStatus", code))
+		}
+	}
+	l.Debug("waiting for network endpoint")
 
 	err := retry.Do(func() error {
 		ok, err := probe(timeoutCtx, protocol, address, condition, waitInterval)
 		if err != nil {
-			l.Debug(err.Error())
 			return err
 		}
 		if !ok {
@@ -440,20 +455,22 @@ func waitForNetwork(
 		retry.Context(timeoutCtx),
 		retry.OnRetry(func(_ uint, err error) {
 			if !errors.Is(err, errNetworkNotReady) {
-				l.Debug("retrying network wait", "err", err)
+				l.Debug("retrying network wait")
 			}
 		}),
 	)
 	if err == nil {
+		l.Debug("network endpoint condition met")
 		return nil
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		if ctx.Err() != nil {
-			return fmt.Errorf("wait cancelled: %w", ctx.Err())
+			err = fmt.Errorf("wait cancelled: %w", ctx.Err())
+		} else {
+			err = fmt.Errorf("wait timed out: %w", context.DeadlineExceeded)
 		}
-		return errors.New("wait timed out")
 	}
-	return err
+	return logger.CleanURLError(err, protocol+"://"+address)
 }
 
 func probeNetwork(ctx context.Context, protocol string, address string, condition string, waitInterval time.Duration) (bool, error) {

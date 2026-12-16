@@ -5,18 +5,124 @@
 package wait
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/avast/retry-go/v4"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"k8s.io/apimachinery/pkg/api/meta"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime"
+	"k8s.io/apimachinery/pkg/runtime/schema"
+	dynamicfake "k8s.io/client-go/dynamic/fake"
+	k8stesting "k8s.io/client-go/testing"
 )
+
+func TestWaitForSingleResourceMatchingCriteria(t *testing.T) {
+	t.Parallel()
+
+	resource := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	configMap := &unstructured.Unstructured{Object: map[string]any{
+		"apiVersion": "v1",
+		"kind":       "ConfigMap",
+		"metadata":   map[string]any{"name": "settings", "namespace": "demo"},
+	}}
+	newClient := func() *dynamicfake.FakeDynamicClient {
+		return dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(),
+			map[schema.GroupVersionResource]string{resource: "ConfigMapList"}, configMap.DeepCopy())
+	}
+	t.Run("existing resource", func(t *testing.T) {
+		require.NoError(t, waitForSingleResourceMatchingCriteria(t.Context(), newClient(), resource, "demo", time.Now().Add(time.Second)))
+	})
+	t.Run("different namespace", func(t *testing.T) {
+		err := waitForSingleResourceMatchingCriteria(t.Context(), newClient(), resource, "other", time.Now().Add(25*time.Millisecond))
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+	})
+	t.Run("list failure", func(t *testing.T) {
+		listErr := errors.New("list unavailable")
+		client := newClient()
+		client.PrependReactor("list", "configmaps", func(k8stesting.Action) (bool, runtime.Object, error) {
+			return true, nil, listErr
+		})
+		err := waitForSingleResourceMatchingCriteria(t.Context(), client, resource, "demo", time.Now().Add(time.Second))
+		require.ErrorIs(t, err, listErr)
+	})
+}
+
+func TestListResourcesWithSelector(t *testing.T) {
+	t.Parallel()
+
+	resource := schema.GroupVersionResource{Version: "v1", Resource: "configmaps"}
+	kind := schema.GroupVersionKind{Version: "v1", Kind: "ConfigMap"}
+	configMap := func(name, namespace, app string) *unstructured.Unstructured {
+		item := &unstructured.Unstructured{}
+		item.SetGroupVersionKind(kind)
+		item.SetName(name)
+		item.SetNamespace(namespace)
+		item.SetLabels(map[string]string{"app": app})
+		return item
+	}
+	client := dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(),
+		configMap("matched", "demo", "zarf"), configMap("other-label", "demo", "other"), configMap("other-namespace", "other", "zarf"))
+	mapping := &meta.RESTMapping{Resource: resource, GroupVersionKind: kind, Scope: meta.RESTScopeNamespace}
+
+	items, err := listResourcesWithSelector(t.Context(), client, mapping, "app=zarf", "demo")
+	require.NoError(t, err)
+	require.Len(t, items, 1)
+	require.Equal(t, "matched", items[0].Name)
+	require.Equal(t, "demo", items[0].Namespace)
+	require.Equal(t, kind.GroupKind(), items[0].GroupKind)
+
+	err = client.Resource(resource).Namespace("demo").Delete(t.Context(), "matched", metav1.DeleteOptions{})
+	require.NoError(t, err)
+	items, err = listResourcesWithSelector(t.Context(), client, mapping, "app=zarf", "demo")
+	require.NoError(t, err)
+	require.Empty(t, items)
+}
+
+func TestNetworkWaitLogsStatusWithoutAddress(t *testing.T) {
+	const address = "user:password@example.test:8443/private-path?token=private-query"
+	var output bytes.Buffer
+	l, err := logger.NewWithOptions(logger.WithLevel(logger.Debug), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
+	require.NoError(t, err)
+	ctx := logger.WithContext(t.Context(), l)
+	probe := func(_ context.Context, _, target, status string, _ time.Duration) (bool, error) {
+		require.Equal(t, address, target)
+		require.Equal(t, "204", status)
+		return true, nil
+	}
+	require.NoError(t, waitForNetwork(ctx, "https", address, "204", time.Second, time.Millisecond, probe))
+	logs := output.String()
+	require.Contains(t, logs, `"expectedStatus":204`)
+	for _, value := range []string{"password", "example.test", "private-path", "private-query"} {
+		require.NotContains(t, logs, value)
+	}
+}
+
+func TestHTTPWaitFailureIncludesSafeOrigin(t *testing.T) {
+	const address = "test-user:test-password@example.test:8443/private-path?token=private-query#private-fragment"
+	probeErr := &url.Error{Op: "Get", URL: "https://" + address, Err: errors.New("private redirect target")}
+	probe := func(context.Context, string, string, string, time.Duration) (bool, error) {
+		return false, retry.Unrecoverable(probeErr)
+	}
+
+	err := waitForNetwork(t.Context(), "https", address, "204", time.Second, time.Millisecond, probe)
+	require.ErrorIs(t, err, probeErr)
+	require.ErrorContains(t, err, "https://example.test:8443")
+	for _, value := range []string{"test-user", "test-password", "private-path", "private-query", "private-fragment", "private redirect target"} {
+		require.NotContains(t, err.Error(), value)
+	}
+}
 
 func TestIsJSONPathWaitType(t *testing.T) {
 	t.Parallel()
@@ -240,7 +346,7 @@ func TestWaitForNetwork(t *testing.T) {
 			probe:    neverReadyProbe,
 			timeout:  100 * time.Millisecond,
 			interval: 10 * time.Millisecond,
-			wantErr:  "wait timed out",
+			wantErr:  "wait timed out: context deadline exceeded",
 		},
 		{
 			name: "retryable probe errors are retried",

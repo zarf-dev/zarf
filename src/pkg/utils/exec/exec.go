@@ -92,8 +92,8 @@ func CmdWithContext(ctx context.Context, cfg Config, command string, args ...str
 	if cfg.Print {
 		if config.CommonOptions.PreferLogger {
 			l := logger.From(ctx)
-			stdoutWriters = append(stdoutWriters, &logger.LogWriter{Logger: l, Level: logger.Info})
-			stdErrWriters = append(stdErrWriters, &logger.LogWriter{Logger: l, Level: logger.Error})
+			stdoutWriters = append(stdoutWriters, logger.Writer(l, logger.Info))
+			stdErrWriters = append(stdErrWriters, logger.Writer(l, logger.Error))
 		} else {
 			stdoutWriters = append(stdoutWriters, os.Stdout)
 			stdErrWriters = append(stdErrWriters, os.Stderr)

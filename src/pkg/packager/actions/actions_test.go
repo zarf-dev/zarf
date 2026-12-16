@@ -4,17 +4,169 @@
 package actions
 
 import (
+	"bytes"
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"strings"
 	"testing"
+	texttemplate "text/template"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/zarf-dev/zarf/src/api"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/state"
+	"github.com/zarf-dev/zarf/src/pkg/template"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/pkg/value"
 	"github.com/zarf-dev/zarf/src/pkg/variables"
 )
+
+func TestWaitActionDoesNotLogExpandedCredentials(t *testing.T) {
+	const credential = "test-git-credential"
+	var output bytes.Buffer
+	l, err := logger.NewWithOptions(logger.WithLevel(logger.Info), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
+	require.NoError(t, err)
+	ctx := WithWaitProgress(logger.WithContext(t.Context(), l))
+	seconds := 1
+	network := api.ActionWaitNetwork{Protocol: "{{ .State.Git.PushPassword }}", Address: "127.0.0.1:1"}
+	action := api.Action{Wait: &api.ActionWait{Network: &network}, EnableTemplating: true, MaxTotalSeconds: &seconds, Description: "Check Git endpoint"}
+	err = Run(ctx, t.TempDir(), []api.Action{action}, RunOptions{
+		VariableConfig: &variables.VariableConfig{},
+		StateAccess: template.StateAccess{
+			State:      &state.State{GitServer: state.GitServerInfo{PushPassword: credential}},
+			AccessKeys: []api.StateAccessKey{api.StateAccessGitCredentials},
+		},
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, "network wait failed")
+	require.NotContains(t, err.Error(), credential)
+	require.Contains(t, output.String(), `"event":"started"`)
+	require.NotContains(t, output.String(), `"event":"completed"`)
+	require.Contains(t, output.String(), "Check Git endpoint")
+	require.NotContains(t, output.String(), credential)
+}
+
+func TestWaitActionProgressIsOptIn(t *testing.T) {
+	t.Parallel()
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(server.Close)
+	wait := &api.ActionWait{Network: &api.ActionWaitNetwork{Protocol: "http", Address: strings.TrimPrefix(server.URL, "http://")}}
+	for _, enabled := range []bool{false, true} {
+		t.Run(fmt.Sprintf("enabled=%t", enabled), func(t *testing.T) {
+			var output bytes.Buffer
+			l, err := logger.NewWithOptions(logger.WithLevel(logger.Info), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
+			require.NoError(t, err)
+			ctx := logger.WithContext(t.Context(), l)
+			if enabled {
+				ctx = WithWaitProgress(ctx)
+			}
+			require.NoError(t, Run(ctx, t.TempDir(), []api.Action{{Wait: wait}, {Cmd: "exit 0"}}, RunOptions{}))
+
+			if !enabled {
+				require.Empty(t, output.String())
+				return
+			}
+			lines := strings.Split(strings.TrimSpace(output.String()), "\n")
+			require.Len(t, lines, 2)
+			require.Contains(t, lines[0], `"level":"INFO","msg":"verification"`)
+			require.Contains(t, lines[0], `"event":"started"`)
+			require.Contains(t, lines[1], `"level":"INFO","msg":"verification"`)
+			require.Contains(t, lines[1], `"event":"completed"`)
+		})
+	}
+}
+
+func TestHTTPWaitActionFailureShowsOriginAfterTemplating(t *testing.T) {
+	const credential = "test-git-credential"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	defer server.Close()
+	seconds := 1
+	address := strings.TrimPrefix(server.URL, "http://") + "/health?token={{ .State.Git.PushPassword }}"
+	action := api.Action{
+		Wait:             &api.ActionWait{Network: &api.ActionWaitNetwork{Protocol: "http", Address: address}},
+		EnableTemplating: true,
+		MaxTotalSeconds:  &seconds,
+	}
+	err := Run(t.Context(), t.TempDir(), []api.Action{action}, RunOptions{
+		VariableConfig: &variables.VariableConfig{},
+		StateAccess: template.StateAccess{
+			State:      &state.State{GitServer: state.GitServerInfo{PushPassword: credential}},
+			AccessKeys: []api.StateAccessKey{api.StateAccessGitCredentials},
+		},
+	})
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.ErrorContains(t, err, server.URL)
+	require.NotContains(t, err.Error(), "/health")
+	require.NotContains(t, err.Error(), credential)
+}
+
+func TestRunActionPreservesFailureCause(t *testing.T) {
+	for _, seconds := range []int{0, 5} {
+		t.Run(fmt.Sprintf("timeout=%d", seconds), func(t *testing.T) {
+			err := Run(t.Context(), t.TempDir(), []api.Action{{Cmd: "echo hello"}}, RunOptions{
+				DefaultConfig:  api.ActionDefaults{Dir: "missing", MaxTotalSeconds: seconds, Retries: 1, Silent: true},
+				VariableConfig: &variables.VariableConfig{},
+			})
+			require.ErrorIs(t, err, os.ErrNotExist)
+			require.ErrorContains(t, err, "failed after 1 retries")
+		})
+	}
+}
+
+func TestRunActionRedactsTemplateError(t *testing.T) {
+	action := api.Action{
+		Cmd:              "{{ .UnknownField }}",
+		Description:      "Render command",
+		EnableTemplating: true,
+	}
+	err := Run(t.Context(), t.TempDir(), []api.Action{action}, RunOptions{
+		VariableConfig: &variables.VariableConfig{},
+	})
+	require.EqualError(t, err, "could not template cmd Render command")
+	var cause texttemplate.ExecError
+	require.ErrorAs(t, err, &cause)
+}
+
+func TestRunActionLogsRetryError(t *testing.T) {
+	var output bytes.Buffer
+	l, err := logger.NewWithOptions(logger.WithLevel(logger.Debug), logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
+	require.NoError(t, err)
+	ctx := logger.WithContext(t.Context(), l)
+	err = Run(ctx, t.TempDir(), []api.Action{{Cmd: "exit 7"}}, RunOptions{
+		DefaultConfig:  api.ActionDefaults{Retries: 1, Silent: true},
+		VariableConfig: &variables.VariableConfig{},
+	})
+	require.Error(t, err)
+	require.Contains(t, output.String(), `"retriesRemaining":1`)
+	require.Contains(t, output.String(), `"error":"exit status 7"`)
+	require.NotContains(t, output.String(), `"retriesRemaining":0`)
+}
+
+func TestRunActionPreservesContextError(t *testing.T) {
+	run := func(ctx context.Context) error {
+		return Run(ctx, t.TempDir(), []api.Action{{Cmd: "echo hello"}}, RunOptions{
+			DefaultConfig:  api.ActionDefaults{MaxTotalSeconds: 5, Silent: true},
+			VariableConfig: &variables.VariableConfig{},
+		})
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, run(ctx), context.Canceled)
+
+	ctx, cancel = context.WithTimeout(t.Context(), -time.Second)
+	defer cancel()
+	require.ErrorIs(t, run(ctx), context.DeadlineExceeded)
+}
 
 func Test_actionCmdMutation(t *testing.T) {
 	zarfCmd, err := utils.GetFinalExecutableCommand()
@@ -98,7 +250,7 @@ func Test_actionCmdMutation(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, err := actionCmdMutation(context.Background(), tt.cmd, tt.shellPref, tt.goos)
+			got, err := actionCmdMutation(tt.cmd, tt.shellPref, tt.goos)
 			require.Equal(t, tt.wantErr, err)
 			require.Equal(t, tt.want, got)
 		})

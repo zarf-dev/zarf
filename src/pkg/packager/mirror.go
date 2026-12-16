@@ -27,6 +27,8 @@ import (
 	"github.com/zarf-dev/zarf/src/types"
 )
 
+var repositoryPush = logger.Operation{Name: "push", Scope: "repository", Message: "push repository"}
+
 // ImagePushOptions are optional parameters to push images in a zarf package to a registry
 type ImagePushOptions struct {
 	Cluster         *cluster.Cluster
@@ -103,7 +105,6 @@ func PushReposToRepository(ctx context.Context, pkgLayout *layout.PackageLayout,
 
 func pushComponentReposToRegistry(ctx context.Context, component api.Component,
 	pkgLayout *layout.PackageLayout, gitInfo state.GitServerInfo, c *cluster.Cluster, retries int) (err error) {
-	l := logger.From(ctx)
 	for _, repo := range component.Repositories {
 		tmpDir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)
 		if err != nil {
@@ -120,10 +121,14 @@ func pushComponentReposToRegistry(ctx context.Context, component api.Component,
 		if err != nil {
 			return err
 		}
+		start := time.Now()
+		l := logger.NewScope(ctx, repositoryPush, logger.String("repo", repo.URL), logger.String("server", gitInfo.Address))
+		repoCtx := l.Context()
+		l.Info(repositoryPush.Message, logger.Event(logger.Started))
 		err = retry.Do(func() error {
 			if !dns.IsServiceURL(gitInfo.Address) {
-				l.Info("pushing repository to server", "repo", repo.URL, "server", gitInfo.Address)
-				err = repository.Push(ctx, gitInfo.Address, gitInfo.PushUsername, gitInfo.PushPassword)
+				l.Debug("pushing repository to server")
+				err = repository.Push(repoCtx, gitInfo.Address, gitInfo.PushUsername, gitInfo.PushPassword)
 				if err != nil {
 					return err
 				}
@@ -141,7 +146,7 @@ func pushComponentReposToRegistry(ctx context.Context, component api.Component,
 			if err != nil {
 				return err
 			}
-			_, err = tunnel.Connect(ctx)
+			_, err = tunnel.Connect(repoCtx)
 			if err != nil {
 				return err
 			}
@@ -156,8 +161,8 @@ func pushComponentReposToRegistry(ctx context.Context, component api.Component,
 				return err
 			}
 			return tunnel.Wrap(func() error {
-				l.Info("pushing repository to server", "repo", repo.URL, "server", endpoints[0])
-				err = repository.Push(ctx, endpoints[0], gitInfo.PushUsername, gitInfo.PushPassword)
+				l.Debug("pushing repository to server", logger.String("endpoint", endpoints[0]))
+				err = repository.Push(repoCtx, endpoints[0], gitInfo.PushUsername, gitInfo.PushPassword)
 				if err != nil {
 					return err
 				}
@@ -167,16 +172,17 @@ func pushComponentReposToRegistry(ctx context.Context, component api.Component,
 				if err != nil {
 					return retry.Unrecoverable(err)
 				}
-				err = giteaClient.AddReadOnlyUserToRepository(ctx, repoName, gitInfo.PullUsername)
+				err = giteaClient.AddReadOnlyUserToRepository(repoCtx, repoName, gitInfo.PullUsername)
 				if err != nil {
 					return fmt.Errorf("unable to add the read only user to the repo %s: %w", repoName, err)
 				}
 				return nil
 			})
-		}, retry.Context(ctx), retry.Attempts(uint(retries)), retry.Delay(500*time.Millisecond))
+		}, retry.Context(repoCtx), retry.Attempts(uint(retries)), retry.Delay(500*time.Millisecond))
 		if err != nil {
-			return fmt.Errorf("unable to push repo %s to the Git Server: %w", repo.URL, err)
+			return l.WrapErr(fmt.Errorf("unable to push repo %s to the Git Server: %w", repo.URL, err))
 		}
+		l.Info(repositoryPush.Message, logger.Event(logger.Completed), logger.Duration(time.Since(start)))
 	}
 	return nil
 }

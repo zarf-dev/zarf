@@ -358,7 +358,7 @@ components:
 		require.Error(t, err)
 	})
 
-	t.Run("zarf deploy should return a warning when no components are deployed", func(t *testing.T) {
+	t.Run("zarf deploy reports a skip when no components are selected", func(t *testing.T) {
 		t.Parallel()
 		tmpdir := t.TempDir()
 		_, _, err := e2e.Zarf(t, "package", "create", "src/test/packages/00-no-components", "-o", tmpdir, "--confirm")
@@ -366,10 +366,10 @@ components:
 		packageName := fmt.Sprintf("zarf-package-no-components-%s.tar.zst", e2e.Arch)
 		path := filepath.Join(tmpdir, packageName)
 
-		// Test that excluding all components with a leading dash results in a warning
+		// Excluding all components is a successful skip.
 		_, stdErr, err := e2e.Zarf(t, "package", "deploy", path, "--components=-deselect-me", "--confirm")
 		require.NoError(t, err)
-		require.Contains(t, stdErr, "no components were selected for deployment")
+		require.Contains(t, stdErr, "skipped: deploy package package=no-components reason=no components selected")
 
 		// Test that excluding still works even if a wildcard is given
 		_, stdErr, err = e2e.Zarf(t, "package", "deploy", path, "--components=*,-deselect-me", "--confirm")

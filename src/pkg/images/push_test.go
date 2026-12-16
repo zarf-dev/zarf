@@ -5,12 +5,15 @@
 package images
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"os"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/test/testutil"
@@ -101,6 +104,39 @@ func TestPushRequiresClusterForZarfManagedMTLS(t *testing.T) {
 		MTLSStrategy: state.MTLSStrategyZarfManaged,
 	}, PushOptions{})
 	require.EqualError(t, err, "registry uses Zarf-managed mTLS, but no cluster is available to obtain its client certificate")
+}
+
+func TestPushLogsBatchPositions(t *testing.T) {
+	t.Parallel()
+
+	dir := t.TempDir()
+	require.NoError(t, os.CopyFS(dir, os.DirFS("testdata/oras-oci-layout/images")))
+	address := testutil.SetupInMemoryRegistryDynamic(t.Context(), t)
+	first, err := transform.ParseImageRef("local-test:1.0.0")
+	require.NoError(t, err)
+	second, err := transform.ParseImageRef("localhost:9999/local-test:1.0.0")
+	require.NoError(t, err)
+
+	var output bytes.Buffer
+	l, err := logger.NewWithOptions(logger.WithFormat(logger.FormatJSON), logger.WithDestination(&output))
+	require.NoError(t, err)
+	ctx := logger.WithContext(t.Context(), l)
+	require.NoError(t, Push(ctx, []transform.Image{first, first, second}, dir, state.RegistryInfo{Address: address},
+		PushOptions{PlainHTTP: true, NoChecksum: true}))
+
+	positions := map[string]string{}
+	for _, line := range bytes.Split(bytes.TrimSpace(output.Bytes()), []byte("\n")) {
+		var entry struct {
+			Event    string
+			Image    string
+			Progress string
+		}
+		require.NoError(t, json.Unmarshal(line, &entry))
+		if entry.Event == string(logger.Progress) && entry.Progress != "" {
+			positions[entry.Image] = entry.Progress
+		}
+	}
+	require.Equal(t, map[string]string{first.Reference: "1/2", second.Reference: "2/2"}, positions)
 }
 
 func verifyImageExists(ctx context.Context, t *testing.T, ref string) {
