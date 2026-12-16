@@ -1,0 +1,18 @@
+# Package import paths or prefixes forbidden in the CLI's production dependency graph.
+# Each entry matches exactly or below a / boundary, on all six release targets.
+# This is not a ban on module requirements, test dependencies, or SDK consumers.
+# See zarf-dev/zarf#4894 for the dependency verification policy.
+
+# Native registry helpers used only by Cosign's opt-in Kubernetes keychain,
+# which Zarf never enables (zarf-dev/zarf#5756). Keep unrelated cloud SDKs allowed.
+github.com/mozillazg/docker-credential-acr-helper/pkg/acr
+github.com/alibabacloud-go
+github.com/aliyun/credentials-go
+github.com/AliyunContainerService/ack-ram-tool
+github.com/awslabs/amazon-ecr-credential-helper/ecr-login/api
+github.com/aws/aws-sdk-go-v2/service/ecr
+github.com/aws/aws-sdk-go-v2/service/ecrpublic
+github.com/chrismellard/docker-credential-acr-env/pkg/registry
+github.com/chrismellard/docker-credential-acr-env/pkg/token
+github.com/Azure/go-autorest
+github.com/Azure/azure-sdk-for-go/services/preview/containerregistry

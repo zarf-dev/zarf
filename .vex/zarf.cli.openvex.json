@@ -2,7 +2,7 @@
   "@context": "https://openvex.dev/ns/v0.2.0",
   "@id": "https://github.com/zarf-dev/zarf/blob/main/.vex/zarf.cli.openvex.json",
   "author": "zarf-dev/zarf maintainers",
-  "version": 1,
+  "version": 2,
   "statements": [
     {
       "vulnerability": {
@@ -17,7 +17,26 @@
       "justification": "vulnerable_code_not_in_execute_path",
       "impact_statement": "golang.org/x/crypto/openpgp is unmaintained and flagged unsafe by design regardless of usage. govulncheck's reported call chain shows Zarf's signing path (src/pkg/signing/cosign.go CosignSignBlobWithOptions -\u003e cosign's SignBlobCmd -\u003e sigstore-go pkg/sign.Bundle/GetTransparencyLogEntry) reaching rekor's PGP public-key parser (pkg/pki/pgp.NewPublicKey -\u003e golang.org/x/crypto/openpgp ReadKeyRing/ReadEntity/addUserID/VerifyUserIdSignature). This is a static-analysis over-approximation: rekor's pki.NewArtifactFactory dispatches to one PKI implementation via an explicit Format argument (pkg/pki/factory.go), and sigstore-go hardcodes that format to x509 for every hashedrekord transparency-log entry it creates (pkg/sign/transparency.go: artifactProperties.PKIFormat = string(pki.X509)). Zarf never supplies or accepts PGP-format keys in its signing flags, so the PGP branch of rekor's format dispatch, and therefore the vulnerable openpgp code, is never exercised at runtime.",
       "timestamp": "2026-08-19T23:56:29Z"
+    },
+    {
+      "vulnerability": {
+        "name": "GHSA-8r27-mm5g-38ww",
+        "aliases": [
+          "GO-2026-6905",
+          "GO-2026-7043"
+        ]
+      },
+      "products": [
+        {
+          "@id": "pkg:golang/github.com/blakesmith/ar@v0.0.0-20190502131153-809d4375e1fb"
+        }
+      ],
+      "status": "not_affected",
+      "justification": "inline_mitigations_already_exist",
+      "impact_statement": "github.com/blakesmith/ar (unmaintained, no fixed version) is linked only through syft's deb-archive-cataloger (syft/pkg/cataloger/debian/parse_deb_archive.go, syft v1.57.2), which reads **/*.deb and **/*.ipk files. Reader.Next accepts a negative member size and the next Reader.Read panics with a slice-bounds error. The cataloger is selected only for file and directory sources (DirectoryTag), not image sources, so Zarf reaches it in two places: file and data-injection SBOMs during package create (src/pkg/packager/assemble/sbom.go createFileSBOMAtPath -\u003e syft.CreateSBOM on a filesource), and the embedded syft CLI (zarf tools sbom, src/cmd/syft.go). In both paths syft's generic cataloger wraps every parser in a recover (syft/pkg/cataloger/generic/cataloger.go) and turns the panic into a per-file unknown, so the process neither crashes nor hangs. Verified by feeding a crafted .deb with a control.tar.gz member size of -100 through 'zarf tools sbom dir:\u003cdir\u003e' and 'zarf package create' with that file as a component file: both exit 0, and the SBOM records 'deb-archive-cataloger: recovered from panic while parsing file: runtime error: slice bounds out of range [:-100]'. The only effect is that the malformed archive has no package entry in the SBOM. The govulncheck traces through images.Pull and oci.retryReader.Read are over-approximations from io.Reader interface dispatch (retryReader.body is a registry blob io.ReadCloser) and from GO-2026-7043 having no symbol data. Remove this statement once syft drops the dependency (anchore/syft#5669).",
+      "timestamp": "2026-12-10T23:26:54.761049268Z"
     }
   ],
-  "timestamp": "2026-08-19T23:56:29Z"
+  "timestamp": "2026-08-19T23:56:29Z",
+  "last_updated": "2026-12-10T23:26:54Z"
 }
