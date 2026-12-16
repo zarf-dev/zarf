@@ -959,7 +959,7 @@ func collectVersionRequirements(pkg api.Package, hasIndex bool) []api.VersionReq
 			hasImageArchives = true
 		}
 		for _, chart := range comp.Charts {
-			if isBeta && chart.SkipCRDs {
+			if isBeta && chart.ShouldSkipCRDs() {
 				hasSkipCRDs = true
 			}
 			for _, valuesFile := range chart.ValuesFiles {

@@ -170,7 +170,7 @@ func chartToGeneric(ch v1beta1.Chart) api.Chart {
 		Namespace:            ch.Namespace,
 		ReleaseName:          ch.ReleaseName,
 		ValuesFiles:          valuesFilesToGeneric(ch.ValuesFiles),
-		SkipCRDs:             ch.SkipCRDs != nil && *ch.SkipCRDs,
+		SkipCRDs:             ch.SkipCRDs,
 		SkipSchemaValidation: ch.SkipSchemaValidation,
 		ServerSideApply:      api.ServerSideApplyMode(ch.ServerSideApply),
 		SkipWait:             ch.SkipWait,
@@ -504,14 +504,11 @@ func chartFromGeneric(ch api.Chart) v1beta1.Chart {
 		Namespace:            ch.Namespace,
 		ReleaseName:          ch.ReleaseName,
 		ValuesFiles:          valuesFilesFromGeneric(ch.ValuesFiles),
+		SkipCRDs:             ch.SkipCRDs,
 		SkipSchemaValidation: ch.SkipSchemaValidation,
 		ServerSideApply:      v1beta1.ServerSideApplyMode(ch.ServerSideApply),
 		SkipWait:             ch.SkipWait,
 		Values:               chartValuesFromGeneric(ch.Values),
-	}
-
-	if ch.SkipCRDs {
-		bc.SkipCRDs = new(true)
 	}
 
 	// The operational model has a single structured chart source.

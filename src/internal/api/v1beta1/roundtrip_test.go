@@ -145,8 +145,9 @@ func TestConvertGenericRoundTrip(t *testing.T) {
 							Git:  &v1beta1.GitSource{URL: "https://github.com/example/repo.git", Path: "charts/app", Ref: v1beta1.GitRef{Tag: "1.0.0"}},
 						},
 						{
-							Name:  "local-chart",
-							Local: &v1beta1.LocalSource{Path: "chart"},
+							Name:     "local-chart",
+							Local:    &v1beta1.LocalSource{Path: "chart"},
+							SkipCRDs: new(false),
 						},
 						{
 							Name: "oci-chart",
@@ -247,12 +248,7 @@ func TestConvertGenericRoundTripFuzz(t *testing.T) {
 		pkg.Kind = v1beta1.ZarfPackageConfig
 		for ci := range pkg.Components {
 			for chi := range pkg.Components[ci].Charts {
-				chart := &pkg.Components[ci].Charts[chi]
-				keepRandomChartSource(chart, rng)
-				// An explicit false is equivalent to omission after imports are resolved.
-				if chart.SkipCRDs != nil && !*chart.SkipCRDs {
-					chart.SkipCRDs = nil
-				}
+				keepRandomChartSource(&pkg.Components[ci].Charts[chi], rng)
 			}
 		}
 

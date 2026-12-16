@@ -86,6 +86,11 @@ func (c Component) GetImages() []string {
 	return images
 }
 
+// ShouldSkipCRDs reports whether to skip installing CRDs from the chart.
+func (c Chart) ShouldSkipCRDs() bool {
+	return c.SkipCRDs != nil && *c.SkipCRDs
+}
+
 // GetServerSideApply returns the configured apply strategy, defaulting to auto.
 func (c Chart) GetServerSideApply() ServerSideApplyMode {
 	if c.ServerSideApply == "" {
