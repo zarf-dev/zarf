@@ -22,6 +22,37 @@ import (
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
 
+func TestResourceSetPathRejectsPathsOutsidePackageRoot(t *testing.T) {
+	root := t.TempDir()
+	resources := NewResourceSet(root)
+
+	tests := []struct {
+		name string
+		path string
+	}{
+		{name: "unix absolute", path: filepath.Join(string(filepath.Separator), "etc", "passwd")},
+		{name: "parent traversal", path: filepath.Join("..", "outside.txt")},
+		{name: "windows drive", path: `C:\\Users\\builder\\secret.txt`},
+		{name: "windows rooted", path: `\\server\\share\\secret.txt`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := resources.Path(tt.path)
+			require.Error(t, err)
+		})
+	}
+}
+
+func TestResourceSetPathAllowsRelativeResource(t *testing.T) {
+	root := t.TempDir()
+	resources := NewResourceSet(root)
+
+	path, err := resources.Path("component/manifest.yaml")
+	require.NoError(t, err)
+	require.Equal(t, filepath.Join(root, "component", "manifest.yaml"), path)
+}
+
 func TestPackageDefinitionArchitecturePrecedence(t *testing.T) {
 	metadataArch := "arm64"
 	if runtime.GOARCH == metadataArch {
