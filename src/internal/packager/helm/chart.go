@@ -350,8 +350,7 @@ func installChart(ctx context.Context, zarfChart api.Chart, chart *chartv2.Chart
 		client.WaitStrategy = kube.LegacyStrategy
 	}
 
-	// We need to include CRDs or operator installations will fail spectacularly.
-	client.SkipCRDs = false
+	client.SkipCRDs = zarfChart.ShouldSkipCRDs()
 
 	// Must be unique per-namespace and < 53 characters. @todo: restrict helm loadedChart name to this.
 	client.ReleaseName = zarfChart.ReleaseName

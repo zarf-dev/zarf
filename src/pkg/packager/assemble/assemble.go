@@ -952,13 +952,16 @@ func collectVersionRequirements(pkg api.Package, hasIndex bool) []api.VersionReq
 	var reqs []api.VersionRequirement
 	var hasImageArchives, hasTemplatedValuesFiles, hasVersionlessChart bool
 	var hasVersionedBetaChart, hasDefaultReadinessWait bool
-	var hasBetaDeploySuccessActions bool
+	var hasBetaDeploySuccessActions, hasSkipCRDs bool
 	isBeta := pkg.GetAPIVersion() == v1beta1.APIVersion
 	for _, comp := range pkg.Components {
 		if !hasImageArchives && len(comp.ImageArchives) > 0 {
 			hasImageArchives = true
 		}
 		for _, chart := range comp.Charts {
+			if isBeta && chart.ShouldSkipCRDs() {
+				hasSkipCRDs = true
+			}
 			for _, valuesFile := range chart.ValuesFiles {
 				if valuesFile.EnableTemplating {
 					hasTemplatedValuesFiles = true
@@ -1033,6 +1036,12 @@ func collectVersionRequirements(pkg api.Package, hasIndex bool) []api.VersionReq
 		reqs = append(reqs, api.VersionRequirement{
 			Version: "v0.88.0",
 			Reason:  "This package uses v1beta1 deployment success hooks which require v0.88.0+ to run before saving successful state",
+		})
+	}
+	if hasSkipCRDs {
+		reqs = append(reqs, api.VersionRequirement{
+			Version: "v1.2.0",
+			Reason:  "This package uses v1beta1 Helm chart skipCRDs which requires v1.2.0+",
 		})
 	}
 	return reqs

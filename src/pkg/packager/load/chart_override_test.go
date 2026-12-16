@@ -74,6 +74,37 @@ func TestChartOverridesInheritSource(t *testing.T) {
 	}
 }
 
+func TestChartSkipCRDsOverride(t *testing.T) {
+	t.Parallel()
+
+	for _, tc := range []struct {
+		name     string
+		base     *bool
+		override *bool
+		want     *bool
+	}{
+		{name: "inherit true", base: new(true), want: new(true)},
+		{name: "enable skipping", override: new(true), want: new(true)},
+		{name: "disable skipping", base: new(true), override: new(false), want: new(false)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			writeChartComponent(t, filepath.Join(dir, "base.yaml"), v1beta1.ComponentSpec{
+				Charts: []v1beta1.Chart{{Name: "app", Namespace: "app", Local: &v1beta1.LocalSource{Path: "chart"}, SkipCRDs: tc.base}},
+			})
+			spec := v1beta1.ComponentSpec{
+				Import: v1beta1.ComponentImport{Local: []v1beta1.ComponentImportLocal{{Path: "base.yaml"}}},
+				Charts: []v1beta1.Chart{{Name: "app", SkipCRDs: tc.override}},
+			}
+			charts, err := loadChartDefinition(t, dir, true, spec)
+			require.NoError(t, err)
+			require.Len(t, charts, 1)
+			require.Equal(t, tc.want, charts[0].SkipCRDs)
+		})
+	}
+}
+
 func TestChartSourceOverrides(t *testing.T) {
 	t.Parallel()
 	helm := func(url, version, name string) v1beta1.Chart {

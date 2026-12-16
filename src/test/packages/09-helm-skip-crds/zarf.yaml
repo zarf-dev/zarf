@@ -1,0 +1,22 @@
+apiVersion: zarf.dev/v1beta1
+kind: ZarfPackageConfig
+metadata:
+  name: helm-skip-crds
+components:
+  - name: include
+    optional: true
+    import:
+      local:
+        - path: component.yaml
+    charts:
+      - name: crd-chart
+        releaseName: helm-skip-crds-include
+        skipCRDs: false
+  - name: skip
+    optional: true
+    import:
+      local:
+        - path: component.yaml
+    charts:
+      - name: crd-chart
+        releaseName: helm-skip-crds-skip
