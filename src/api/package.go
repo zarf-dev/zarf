@@ -251,6 +251,7 @@ type Chart struct {
 	ReleaseName          string
 	ValuesFiles          []ValuesFile
 	Values               []ChartValue
+	SkipCRDs             *bool
 	SkipSchemaValidation bool
 	ServerSideApply      ServerSideApplyMode
 	SkipWait             bool

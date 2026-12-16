@@ -2420,6 +2420,10 @@
                       ],
                       "type": "string"
                     },
+                    "skipCRDs": {
+                      "description": "Skip installing CRDs from the chart's crds/ directory.\nWhen omitted, inherits the imported chart's setting or defaults to false.",
+                      "type": "boolean"
+                    },
                     "skipSchemaValidation": {
                       "description": "Skip validation of the chart's values against its JSON schema. Defaults to false.",
                       "type": "boolean"

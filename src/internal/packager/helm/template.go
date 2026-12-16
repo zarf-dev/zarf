@@ -48,7 +48,7 @@ func TemplateChart(ctx context.Context, zarfChart api.Chart, chart *chartv2.Char
 
 	client.DryRunStrategy = action.DryRunClient
 	client.Replace = true // Skip the name check.
-	client.IncludeCRDs = true
+	client.IncludeCRDs = !zarfChart.ShouldSkipCRDs()
 	// TODO: Further research this with regular/OCI charts
 	client.Verify = false
 	// client.PlainHTTP is intentionally left unset: RunWithContext (below) never

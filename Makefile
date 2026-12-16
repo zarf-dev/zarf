@@ -47,16 +47,10 @@ K8S_MODULES_MAJOR_VER=$(shell echo $$(($(firstword $(K8S_MODULES_VER)) + 1)))
 K8S_MODULES_MINOR_VER=$(word 2,$(K8S_MODULES_VER))
 K8S_MODULES_PATCH_VER=$(word 3,$(K8S_MODULES_VER))
 K9S_VERSION=$(shell go list -f '{{.Version}}' -m github.com/derailed/k9s)
-CRANE_VERSION=$(shell go list -f '{{.Version}}' -m github.com/google/go-containerregistry)
-SYFT_VERSION=$(shell go list -f '{{.Version}}' -m github.com/anchore/syft)
-ARCHIVES_VERSION=$(shell go list -f '{{.Version}}' -m github.com/mholt/archives)
 HELM_VERSION=$(shell go list -f '{{.Version}}' -m helm.sh/helm/v4)
 
 BUILD_ARGS += -X k8s.io/component-base/version.gitVersion=v$(K8S_MODULES_MAJOR_VER).$(K8S_MODULES_MINOR_VER).$(K8S_MODULES_PATCH_VER)
 BUILD_ARGS += -X github.com/derailed/k9s/cmd.version=$(K9S_VERSION)
-BUILD_ARGS += -X github.com/google/go-containerregistry/cmd/crane/cmd.Version=$(CRANE_VERSION)
-BUILD_ARGS += -X github.com/zarf-dev/zarf/src/cmd.syftVersion=$(SYFT_VERSION)
-BUILD_ARGS += -X github.com/zarf-dev/zarf/src/cmd.archivesVersion=$(ARCHIVES_VERSION)
 BUILD_ARGS += -X helm.sh/helm/v4/internal/version.version=${HELM_VERSION}
 
 GIT_SHA := $(if $(shell git rev-parse HEAD),$(shell git rev-parse HEAD),"")
@@ -82,9 +76,9 @@ destroy: ## Run `zarf destroy` on the current cluster
 
 # Note: the path to the main.go file is not used due to https://github.com/golang/go/issues/51831#issuecomment-1074188363
 .PHONY: vendor
-vendor: vendor/modules.txt ## Update vendored Go dependencies when module metadata changes
+vendor: vendor/modules.txt ## Update vendored Go dependencies when module metadata or local registry helpers change
 
-vendor/modules.txt: go.mod go.sum
+vendor/modules.txt: go.mod go.sum $(shell find third_party/registry-credential-helpers)
 	go mod vendor
 
 .PHONY: build
@@ -184,9 +178,6 @@ goreleaser-build:
 	K8S_MODULES_MINOR_VER="$(K8S_MODULES_MINOR_VER)" \
 	K8S_MODULES_PATCH_VER="$(K8S_MODULES_PATCH_VER)" \
 	K9S_VERSION="$(K9S_VERSION)" \
-	CRANE_VERSION="$(CRANE_VERSION)" \
-	SYFT_VERSION="$(SYFT_VERSION)" \
-	ARCHIVES_VERSION="$(ARCHIVES_VERSION)" \
 	HELM_VERSION="$(HELM_VERSION)" \
 	goreleaser build --clean --skip=validate
 

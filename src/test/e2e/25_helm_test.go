@@ -13,6 +13,42 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestHelmSkipCRDs(t *testing.T) {
+	dir := t.TempDir()
+	fixture := filepath.Join("src", "test", "packages", "09-helm-skip-crds")
+	out, stderr, err := e2e.Zarf(t, "package", "create", fixture, "-o", dir, "--skip-sbom", "--confirm")
+	require.NoError(t, err, "%s\n%s", out, stderr)
+	pkg := filepath.Join(dir, fmt.Sprintf("zarf-package-helm-skip-crds-%s.tar.zst", e2e.Arch))
+
+	const crd = "zarfskipcrdtests.test.zarf.dev"
+	t.Cleanup(func() {
+		out, stderr, err := e2e.Kubectl(t, "delete", "crd", crd, "--ignore-not-found")
+		require.NoError(t, err, "%s\n%s", out, stderr)
+	})
+
+	for _, tc := range []struct {
+		component string
+		wantCRD   string
+	}{
+		{component: "skip"},
+		{component: "include", wantCRD: crd},
+	} {
+		t.Run(tc.component, func(t *testing.T) {
+			// Development and nightly binaries can be versioned below the package requirement.
+			out, stderr, err := e2e.Zarf(t, "package", "deploy", pkg, "--components", tc.component, "--connected", "--skip-version-check", "--confirm")
+			require.NoError(t, err, "%s\n%s", out, stderr)
+			t.Cleanup(func() {
+				out, stderr, err := e2e.Zarf(t, "package", "remove", "helm-skip-crds", "--skip-version-check", "--confirm")
+				require.NoError(t, err, "%s\n%s", out, stderr)
+			})
+
+			out, stderr, err = e2e.Kubectl(t, "get", "crd", crd, "--ignore-not-found", "-o", "jsonpath={.metadata.name}")
+			require.NoError(t, err, "%s\n%s", out, stderr)
+			require.Equal(t, tc.wantCRD, out)
+		})
+	}
+}
+
 func TestReleaseHistoryHelm(t *testing.T) {
 	outputPath := t.TempDir()
 	localTgzChartPath := filepath.Join("src", "test", "packages", "25-helm-release-history")
