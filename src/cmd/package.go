@@ -222,6 +222,7 @@ type packageCreateOptions struct {
 	maxPackageSizeMB        int
 	registryOverrides       []string
 	flavor                  string
+	imageOS                 string
 	ociConcurrency          int
 	skipVersionCheck        bool
 	withBuildMachineInfo    bool
@@ -257,6 +258,10 @@ func newPackageCreateCommand(v *viper.Viper, architecture *architectureOptions) 
 	cmd.Flags().IntVarP(&o.maxPackageSizeMB, "max-package-size", "m", v.GetInt(VPkgCreateMaxPackageSize), lang.CmdPackageCreateFlagMaxPackageSize)
 	cmd.Flags().StringSliceVar(&o.registryOverrides, "registry-override", GetStringSlice(v, VPkgCreateRegistryOverride), lang.CmdPackageCreateFlagRegistryOverride)
 	cmd.Flags().StringVarP(&o.flavor, "flavor", "f", v.GetString(VPkgCreateFlavor), lang.CmdPackageCreateFlagFlavor)
+	cmd.Flags().StringVar(&o.imageOS, "os", v.GetString(VPkgCreateOS), lang.CmdPackageCreateFlagOS)
+	if err := cmd.RegisterFlagCompletionFunc("os", cobra.FixedCompletions(images.SuggestedImageOSList, cobra.ShellCompDirectiveNoFileComp)); err != nil {
+		logger.Default().Debug("unable to register os flag completion", "error", err)
+	}
 	cmd.Flags().BoolVar(&o.skipVersionCheck, "skip-version-check", false, "Ignore version requirements when deploying the package")
 	_ = cmd.Flags().MarkHidden("skip-version-check")
 
@@ -364,6 +369,7 @@ func (o *packageCreateOptions) run(cmd *cobra.Command, args []string) error {
 		SourceRegistryTLS:       sourceTLS,
 		DestinationRegistryTLS:  destinationTLS,
 		Architecture:            o.selectedArchitecture(),
+		OS:                      o.imageOS,
 		Flavor:                  o.flavor,
 		RegistryOverrides:       overrides,
 		SignBlobOptions:         signOpts,

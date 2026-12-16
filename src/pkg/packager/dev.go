@@ -35,6 +35,9 @@ type DevDeployOptions struct {
 	RegistryURL string
 	// RegistryOverrides overrides the basepath of an OCI image with a path to a different registry during package assembly
 	RegistryOverrides []images.RegistryOverride
+	// OS overrides the image OS used when resolving multi-platform images
+	// (e.g. "linux", "windows"); empty defaults to "linux".
+	OS string
 	// CreateSetVariables are for package templates
 	CreateSetVariables map[string]string
 	// DeploySetVariables are for package variables
@@ -117,6 +120,7 @@ func DevDeploy(ctx context.Context, packagePath string, opts DevDeployOptions) (
 	createOpts := assemble.AssembleOptions{
 		Flavor:            opts.Flavor,
 		RegistryOverrides: opts.RegistryOverrides,
+		OS:                opts.OS,
 		SkipSBOM:          true,
 		OCIConcurrency:    opts.OCIConcurrency,
 		CachePath:         opts.CachePath,

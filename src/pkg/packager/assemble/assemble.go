@@ -60,6 +60,9 @@ type AssembleOptions struct {
 	// When DifferentialPackage is set the zarf package created only includes images and repos not in the differential package.
 	DifferentialPackage api.Package
 	OCIConcurrency      int
+	// OS overrides the image OS used when resolving multi-platform images
+	// (e.g. "linux", "windows"); empty defaults to "linux".
+	OS string
 	// CachePath is the path to the Zarf cache, used to cache images and charts.
 	CachePath string
 	// WithBuildMachineInfo includes build machine information (hostname and username) in the package metadata.
@@ -176,6 +179,7 @@ func AssemblePackage(ctx context.Context, resolvedPackage *load.ResolvedPackage,
 		pullOpts := images.PullOptions{
 			OCIConcurrency:        opts.OCIConcurrency,
 			Arch:                  pkg.Metadata.Architecture,
+			OS:                    opts.OS,
 			RegistryOverrides:     opts.RegistryOverrides,
 			CacheDirectory:        filepath.Join(opts.CachePath, layout.ImagesDir),
 			InsecureSkipTLSVerify: opts.RemoteOptions.InsecureSkipTLSVerify,

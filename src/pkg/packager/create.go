@@ -33,7 +33,10 @@ import (
 // CreateOptions are the optional parameters to create.
 type CreateOptions struct {
 	// Architecture overrides package metadata. Empty falls back to metadata, then the host.
-	Architecture      string
+	Architecture string
+	// OS overrides the image OS used when resolving multi-platform images
+	// (e.g. "linux", "windows"); empty defaults to "linux".
+	OS                string
 	Flavor            string
 	RegistryOverrides []images.RegistryOverride
 	// A nil value leaves the package unsigned; a non-nil value requests signing.
@@ -116,6 +119,7 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 	assembleOpt := assemble.AssembleOptions{
 		SkipSBOM:             opts.SkipSBOM,
 		OCIConcurrency:       opts.OCIConcurrency,
+		OS:                   opts.OS,
 		DifferentialPackage:  differentialPkg,
 		Flavor:               opts.Flavor,
 		RegistryOverrides:    opts.RegistryOverrides,

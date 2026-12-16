@@ -180,6 +180,69 @@ func TestCheckForIndex(t *testing.T) {
 	}
 }
 
+func TestPullOSOverride(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	upstream := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+
+	platforms := []ocispec.Platform{
+		{OS: "linux", Architecture: "amd64"},
+		{OS: "windows", Architecture: "arm64"},
+	}
+	repo := testutil.NewRepo(t, upstream+"/fixtures/os-idx")
+	children := make([]ocispec.Descriptor, 0, len(platforms))
+	for _, p := range platforms {
+		desc := testutil.PushSinglePlatformImage(ctx, t, repo, p.Architecture)
+		desc.Platform = &p
+		children = append(children, desc)
+	}
+	idx := testutil.PushIndex(ctx, t, repo, children)
+	require.NoError(t, repo.Tag(ctx, idx, "v1"))
+	refInfo, err := transform.ParseImageRef(fmt.Sprintf("%s/fixtures/os-idx:v1", upstream))
+	require.NoError(t, err)
+
+	pull := func(t *testing.T, opts PullOptions) ocispec.Descriptor {
+		t.Helper()
+		opts.CacheDirectory = t.TempDir()
+		opts.PlainHTTP = true
+		dstDir := t.TempDir()
+		_, err := Pull(ctx, []ImageRequest{{Image: refInfo}}, dstDir, opts)
+		require.NoError(t, err)
+		layoutIdx, err := getIndexFromOCILayout(dstDir)
+		require.NoError(t, err)
+		var top *ocispec.Descriptor
+		for i := range layoutIdx.Manifests {
+			if layoutIdx.Manifests[i].Annotations[ocispec.AnnotationRefName] == refInfo.Reference {
+				top = &layoutIdx.Manifests[i]
+				break
+			}
+		}
+		require.NotNil(t, top)
+		if IsIndex(top.MediaType) {
+			requireIndexBlobs(t, dstDir, top.Digest.String())
+		} else {
+			requireManifestBlobs(t, dstDir, top.Digest.String())
+		}
+		return *top
+	}
+
+	// "multi" is intentionally not user-facing yet; this test shows the pull path can
+	// already preserve a full multi-platform index, e.g. for pulling zarf packages.
+	t.Run("multi pulls every platform", func(t *testing.T) {
+		t.Parallel()
+		top := pull(t, PullOptions{Arch: "amd64", OS: "multi"})
+		require.True(t, IsIndex(top.MediaType))
+		require.Equal(t, idx.Digest, top.Digest)
+	})
+
+	t.Run("windows selects the windows manifest", func(t *testing.T) {
+		t.Parallel()
+		top := pull(t, PullOptions{Arch: "arm64", OS: "windows"})
+		require.True(t, IsManifest(top.MediaType))
+		require.Equal(t, children[1].Digest, top.Digest)
+	})
+}
+
 func TestPull(t *testing.T) {
 	t.Parallel()
 	ctx := testutil.TestContext(t)
