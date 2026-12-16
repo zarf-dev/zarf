@@ -419,6 +419,12 @@ func doPruneImagesForPackages(ctx context.Context, options []crane.Option, s *st
 		imageRef := fmt.Sprintf("%s/%s", registryEndpoint, image)
 		tags, err := crane.ListTags(imageRef, options...)
 		if err != nil {
+			// A repository holding only digest-pushed manifests is cataloged but has no tag listing.
+			// Prune candidates come from tags alone, so skipping it preserves its contents.
+			if isNameUnknownError(err) {
+				l.Warn("unable to list tags for repository, preserving it and skipping", "repository", imageRef)
+				continue
+			}
 			return err
 		}
 		for _, tag := range tags {
@@ -592,4 +598,18 @@ func newRegistryLogoutCommand() *cobra.Command {
 
 func (o *registryLogoutOptions) run(cmd *cobra.Command, args []string) error {
 	return o.originalRunFn(cmd, args)
+}
+
+// isNameUnknownError checks if the error is a NAME_UNKNOWN error from the registry.
+// Distribution returns this when listing tags of a repository that only contains digest-pushed manifests.
+func isNameUnknownError(err error) bool {
+	var transportErr *transport.Error
+	if errors.As(err, &transportErr) {
+		for _, diagnostic := range transportErr.Errors {
+			if diagnostic.Code == transport.NameUnknownErrorCode {
+				return true
+			}
+		}
+	}
+	return false
 }
