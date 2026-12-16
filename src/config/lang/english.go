@@ -673,50 +673,6 @@ $ zarf tools registry manifest ghcr.io/stefanprodan/podinfo:6.4.0
 	CmdToolsRegistryFlagNonDist  = "Allow pushing non-distributable (foreign) layers"
 	CmdToolsRegistryFlagPlatform = "Specifies the platform in the form os/arch[/variant][:osversion] (e.g. linux/amd64)."
 
-	CmdToolsYqExample = `
-# yq defaults to 'eval' command if no command is specified. See "zarf tools yq eval --help" for more examples.
-
-# read the "stuff" node from "myfile.yml"
-zarf tools yq '.stuff' < myfile.yml
-
-# update myfile.yml in place
-zarf tools yq -i '.stuff = "foo"' myfile.yml
-
-# print contents of sample.json as idiomatic YAML
-zarf tools yq -P sample.json
-`
-	CmdToolsYqEvalAllExample = `
-# Merge f2.yml into f1.yml (inplace)
-zarf tools yq eval-all --inplace 'select(fileIndex == 0) * select(fileIndex == 1)' f1.yml f2.yml
-## the same command and expression using shortened names:
-zarf tools yq ea -i 'select(fi == 0) * select(fi == 1)' f1.yml f2.yml
-
-
-# Merge all given files
-zarf tools yq ea '. as $item ireduce ({}; . * $item )' file1.yml file2.yml ...
-
-# Pipe from STDIN
-## use '-' as a filename to pipe from STDIN
-cat file2.yml | zarf tools yq ea '.a.b' file1.yml - file3.yml
-`
-	CmdToolsYqEvalExample = `
-# Reads field under the given path for each file
-zarf tools yq e '.a.b' f1.yml f2.yml
-
-# Prints out the file
-zarf tools yq e sample.yaml
-
-# Pipe from STDIN
-## use '-' as a filename to pipe from STDIN
-cat file2.yml | zarf tools yq e '.a.b' file1.yml - file3.yml
-
-# Creates a new yaml document
-## Note that editing an empty file does not work.
-zarf tools yq e -n '.a.b.c = "cat"'
-
-# Update a file in place
-zarf tools yq e '.a.b = "cool"' -i file.yaml
-`
 	CmdToolsMonitorShort = "Launches a terminal UI to monitor the connected cluster using K9s."
 
 	CmdToolsClearCacheShort         = "Clears the configured git and image cache directory"

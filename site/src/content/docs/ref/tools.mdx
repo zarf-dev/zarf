@@ -4,9 +4,17 @@ sidebar:
   order: 90
 ---
 
-{/*
-TODO: finish this page for all embedded CLIs
-*/}
+Use `zarf tools <tool> --help` for an embedded tool's options and subcommands.
+
+Zarf global flags passed before `tools` are deprecated for embedded tools. Zarf warns and ignores them. Remove them from embedded-tool invocations and pass the tool's own flags after its name.
+
+## helm
+
+Use [`zarf tools helm`](/commands/zarf_tools_helm) to run the embedded [Helm CLI](https://helm.sh/).
+
+## kubectl
+
+Use [`zarf tools kubectl`](/commands/zarf_tools_kubectl), or `zarf tools k`, to run the embedded [kubectl CLI](https://kubernetes.io/docs/reference/kubectl/).
 
 ## yq
 
