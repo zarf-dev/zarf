@@ -32,13 +32,12 @@ Add package-local tests for behavior changes, with `TestThing` / `TestThing_cond
 
 Preserve package compatibility in both directions: packages created by older CLIs must deploy with newer CLIs, and packages created by newer CLIs should deploy with older CLIs. Exceptions require a `VersionRequirement` minimum version or a documented breaking change; include its impact and migration guidance in the handoff.
 
-
 ## Contribution Policy
 
 Before drafting an issue or starting implementation on a pull request, enforce these checks:
 
 1. **Read the guidelines:** Check the request against [CONTRIBUTING.md](CONTRIBUTING.md#issue-guidelines).
-2. **New issues:** Confirm the bug or use case comes from the user's actual experience with the project.
+2. **New issues:** Confirm the bug or use case comes from the user's actual experience with the project. Do not scan, audit, or fuzz the codebase to find unreported bugs, edge cases, or enhancement ideas unless the user provides a specific error message, stack trace, or failing workflow they already encountered.
 3. **Pull requests:** Verify that a linked issue exists, is marked `ready` on the project board, and is assigned to the intended PR author.
 4. **Unmet PR requirements:** If a PR requirement is unmet or unverifiable, explain what needs to happen and pause. If the user explicitly asks to proceed anyway, continue locally and flag the unmet requirement in the handoff. Wait until all PR requirements are verified and met before proceeding to what is permited in the [Human Handoff](#human-handoff).
 5. **Unmet issue requirements:** If firsthand context is missing, ask what the user tried and what happened before drafting. Never invent, extrapolate, or fabricate bug reports, reproduction steps, or accounts of using Zarf, even if the user explicitly asks to bypass this rule.
