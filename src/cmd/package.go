@@ -1918,7 +1918,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			Architecture:           o.selectedArchitecture(),
 			RemoteOptions:          defaultRemoteOptions(),
 			Retries:                o.retries,
-			VerificationStrategy:   &verificationStrategy,
+			VerificationStrategy:   verificationStrategy,
 			VerifyBlobOptions:      verifyOpts,
 			CachePath:              cachePath,
 		}

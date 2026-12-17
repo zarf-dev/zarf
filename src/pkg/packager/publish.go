@@ -44,8 +44,8 @@ type PublishFromOCIOptions struct {
 	SourceRegistryTLS *pki.GeneratedPKI
 	// DestinationRegistryTLS configures TLS for the destination registry.
 	DestinationRegistryTLS *pki.GeneratedPKI
-	// VerificationStrategy controls source signature verification. A nil value skips verification.
-	VerificationStrategy *layout.VerificationStrategy
+	// VerificationStrategy controls source signature verification.
+	layout.VerificationStrategy
 	// VerifyBlobOptions configures the signer and trust settings.
 	VerifyBlobOptions *signing.VerifyBlobOptions
 	// CachePath is used to cache OCI layers fetched during verification.
@@ -55,7 +55,7 @@ type PublishFromOCIOptions struct {
 // CopyPackageToRegistry copies a package between OCI repositories. It publishes
 // under the destination selector when present, then falls back to the source tag
 // or digest. A tag copies the selected architecture.
-// Copying an index by digest requires verification to be disabled.
+// An index can be copied by digest in if-possible mode without verification material.
 func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Reference, opts PublishFromOCIOptions) (err error) {
 	l := logger.From(ctx)
 	start := time.Now()
@@ -97,7 +97,7 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 	}
 
 	arch := helpers.ResolveArch(opts.Architecture)
-	if strategy := opts.VerificationStrategy; strategy != nil && *strategy != layout.VerifyNever {
+	if opts.VerificationStrategy != layout.VerifyNever {
 		cachePath, err := utils.ResolveCachePath(opts.CachePath)
 		if err != nil {
 			return err
@@ -107,7 +107,7 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 			Architecture:         arch,
 			LayerSelection:       &zoci.LayerSelection{},
 			OCIConcurrency:       opts.OCIConcurrency,
-			VerificationStrategy: *strategy,
+			VerificationStrategy: opts.VerificationStrategy,
 			VerifyBlobOptions:    opts.VerifyBlobOptions,
 			RemoteClientOptions: zoci.RemoteClientOptions{
 				CachePath:     cachePath,
@@ -169,6 +169,9 @@ func verifyCopySource(ctx context.Context, src, dst ref.Reference, opts pullOCIO
 			return "", err
 		}
 		if images.IsIndex(root.MediaType) {
+			if opts.VerificationStrategy == layout.VerifyIfPossible && !hasCopyVerificationMaterial(opts.VerifyBlobOptions) {
+				return src.Digest(), nil
+			}
 			return "", errors.New("signature verification is unavailable when copying an OCI index by digest")
 		}
 	}
@@ -178,6 +181,12 @@ func verifyCopySource(ctx context.Context, src, dst ref.Reference, opts pullOCIO
 		return "", err
 	}
 	return pkg.Digest(), pkg.Cleanup()
+}
+
+func hasCopyVerificationMaterial(opts *signing.VerifyBlobOptions) bool {
+	return opts != nil && (opts.Key != "" || opts.SecurityKey.Use || opts.CertVerify.Cert != "" ||
+		opts.CertVerify.CertIdentity != "" || opts.CertVerify.CertIdentityRegexp != "" ||
+		opts.CertVerify.CertOidcIssuer != "" || opts.CertVerify.CertOidcIssuerRegexp != "")
 }
 
 // PublishFromOCI copies a package between OCI registries.

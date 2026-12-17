@@ -167,16 +167,32 @@ func TestPackageSigning(t *testing.T) {
 		require.NoError(t, err)
 		pinnedSource := registryURL + "/implicit-sign-source/simple-package@" + index.Digest.String()
 		digestDestination := "oci://" + registryURL + "/copied-by-digest"
-		for _, flags := range [][]string{nil, {"--verify=always", "--key", publicKey}, {"--verify=if-possible"}, {"--key", publicKey}} {
+		// FIXME: this is a mess to read
+		for _, flags := range [][]string{
+			{"--verify=always"},
+			{"--key", publicKey},
+			{"--certificate-identity", "signer@example.com", "--certificate-oidc-issuer", "https://accounts.google.com"},
+		} {
 			args := append([]string{"package", "publish", pinnedSource, digestDestination, "--plain-http"}, flags...)
 			_, stdErr, err := e2e.Zarf(t, args...)
 			require.Error(t, err)
 			require.Contains(t, stdErr, "signature verification is unavailable when copying an OCI index by digest")
 		}
-		stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", pinnedSource, digestDestination, "--verify=never", "--plain-http")
-		require.NoError(t, err, stdOut, stdErr)
-		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", digestDestination+"/simple-package@"+index.Digest.String(), "--key", publicKey, "--plain-http")
-		require.NoError(t, err, stdOut, stdErr)
+		for _, tc := range []struct {
+			name  string
+			flags []string
+		}{
+			{name: "default"},
+			{name: "if-possible", flags: []string{"--verify=if-possible"}},
+			{name: "never", flags: []string{"--verify=never"}},
+		} {
+			dst := digestDestination + "/" + tc.name
+			args := append([]string{"package", "publish", pinnedSource, dst, "--plain-http"}, tc.flags...)
+			stdOut, stdErr, err := e2e.Zarf(t, args...)
+			require.NoError(t, err, stdOut, stdErr)
+			stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", dst+"/simple-package@"+index.Digest.String(), "--key", publicKey, "--plain-http")
+			require.NoError(t, err, stdOut, stdErr)
+		}
 		stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", pinnedSource, destination, "--verify=always", "--key", publicKey, "--tag", "verified", "--plain-http")
 		require.NoError(t, err, stdOut, stdErr)
 		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", destination+"/simple-package:verified", "--key", publicKey, "--plain-http")
