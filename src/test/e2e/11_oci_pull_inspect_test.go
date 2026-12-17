@@ -6,14 +6,23 @@ package test
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
+	"github.com/zarf-dev/zarf/src/types"
 )
 
 type PullInspectTestSuite struct {
@@ -130,4 +139,94 @@ func (suite *PullInspectTestSuite) Test_2_Remote_Inspect() {
 
 func TestPullInspectSuite(t *testing.T) {
 	suite.Run(t, new(PullInspectTestSuite))
+}
+
+func TestPublishTransferLimits(t *testing.T) {
+	ctx := testutil.TestContext(t)
+
+	packageDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(packageDir, "data.bin"), testutil.RandomBytes(t, 2*1024*1024), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(packageDir, "zarf.yaml"), []byte(`kind: ZarfPackageConfig
+metadata:
+  name: large-package
+  version: 0.0.1
+components:
+  - name: data
+    required: true
+    files:
+      - source: data.bin
+        target: data.bin
+`), 0o600))
+	outputPath := t.TempDir()
+	stdOut, stdErr, err := e2e.Zarf(t, "package", "create", packageDir, "-o", outputPath, "--skip-sbom", "--confirm")
+	require.NoError(t, err, stdOut, stdErr)
+	tarball := filepath.Join(outputPath, fmt.Sprintf("zarf-package-large-package-%s-0.0.1.tar.zst", e2e.Arch))
+	stdOut, stdErr, err = e2e.Zarf(t, "package", "inspect", "digest", tarball)
+	require.NoError(t, err, stdOut, stdErr)
+	tarballDigest := strings.TrimSpace(stdOut)
+
+	// Record blob upload PATCH sizes between Zarf and the registry.
+	var mu sync.Mutex
+	var patchSizes []int64
+	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: testutil.SetupInMemoryRegistryDynamic(ctx, t)})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch && strings.Contains(r.URL.Path, "/blobs/uploads/") {
+			mu.Lock()
+			patchSizes = append(patchSizes, r.ContentLength)
+			mu.Unlock()
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	registry := strings.TrimPrefix(server.URL, "http://")
+
+	t.Run("max chunk size uploads in chunks without changing the package", func(t *testing.T) {
+		stdOut, stdErr, err := e2e.Zarf(t, "package", "publish", tarball, "oci://"+registry+"/chunked", "--plain-http", "--max-chunk-size=1")
+		require.NoError(t, err, stdOut, stdErr)
+		mu.Lock()
+		require.NotEmpty(t, patchSizes, "expected the component archive to be uploaded in chunks")
+		for _, size := range patchSizes {
+			require.LessOrEqual(t, size, int64(1024*1024))
+		}
+		mu.Unlock()
+
+		packageRef := fmt.Sprintf("oci://%s/chunked/large-package:0.0.1", registry)
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "inspect", "digest", packageRef, "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+		require.Equal(t, tarballDigest, strings.TrimSpace(stdOut))
+	})
+
+	t.Run("max layer size splits the component archive and pulls back the same package", func(t *testing.T) {
+		stdOut, stdErr, err := e2e.Zarf(t, "package", "publish", tarball, "oci://"+registry+"/split", "--plain-http", "--max-layer-size=1")
+		require.NoError(t, err, stdOut, stdErr)
+
+		packageRef := fmt.Sprintf("oci://%s/split/large-package:0.0.1", registry)
+		remote, err := zoci.NewRemote(ctx, testutil.OCIReference(t, registry, "split/large-package", "0.0.1", ""), zoci.PlatformForArch(e2e.Arch),
+			zoci.RemoteClientOptions{RemoteOptions: types.RemoteOptions{PlainHTTP: true}})
+		require.NoError(t, err)
+		root, err := remote.FetchRoot(ctx)
+		require.NoError(t, err)
+		files, err := layout.IndexPackageFiles(root)
+		require.NoError(t, err)
+		component, found := files.Find(layout.ComponentsDir + "/data.tar")
+		require.True(t, found)
+		require.True(t, component.Chunked())
+		for _, chunk := range component.Layers {
+			require.LessOrEqual(t, chunk.Size, int64(1024*1024))
+		}
+
+		pullPath := t.TempDir()
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "pull", packageRef, "--plain-http", "-o", pullPath)
+		require.NoError(t, err, stdOut, stdErr)
+		pulled := filepath.Join(pullPath, filepath.Base(tarball))
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "inspect", "digest", pulled)
+		require.NoError(t, err, stdOut, stdErr)
+		require.Equal(t, tarballDigest, strings.TrimSpace(stdOut), "the pulled package must match the original")
+	})
+
+	t.Run("max layer size is rejected for OCI sources", func(t *testing.T) {
+		_, stdErr, err := e2e.Zarf(t, "package", "publish", fmt.Sprintf("oci://%s/chunked/large-package:0.0.1", registry), "oci://"+registry+"/copy", "--plain-http", "--max-layer-size=1")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "--max-layer-size cannot be used when publishing from an OCI source")
+	})
 }

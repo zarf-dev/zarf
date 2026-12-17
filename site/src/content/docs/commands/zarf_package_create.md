@@ -34,6 +34,7 @@ zarf package create [ PATH ] [flags]
   -h, --help                          help for create
       --identity-token string         Pre-acquired OIDC identity token (or path to a file containing one) for non-interactive keyless signing
       --keyless                       Sign without a private key using Sigstore's keyless flow (Fulcio/OIDC)
+      --max-chunk-size int            For oci:// output, upload blobs larger than this many MiB in chunks of at most this size. Each chunk is buffered in memory per concurrent upload. Registries without chunked upload support receive single-request uploads. 0 disables chunking
   -m, --max-package-size int          Specify the maximum size of the package in megabytes, packages larger than this will be split into multiple parts to be loaded onto smaller media (i.e. DVDs). Use 0 to disable splitting.
       --oci-concurrency int           Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries. (default 6)
       --oidc-client-id string         OIDC client ID used when requesting an identity token. Override for private Sigstore deployments. (default "sigstore")
