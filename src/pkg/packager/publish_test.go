@@ -156,7 +156,6 @@ func TestCopyPackageToRegistryVerifiesSource(t *testing.T) {
 		RemoteOptions:        remoteOptions,
 		VerificationStrategy: layout.VerifyAlways,
 		VerifyBlobOptions:    &verifyOpts,
-		CachePath:            t.TempDir(),
 	}
 
 	err = CopyPackageToRegistry(ctx, published.Reference, dst, copyOpts)
@@ -175,7 +174,7 @@ func TestCopyPackageToRegistryVerifiesSource(t *testing.T) {
 
 	copied, err := LoadPackage(ctx, dst.String(), LoadOptions{
 		Architecture:         copyOpts.Architecture,
-		CachePath:            copyOpts.CachePath,
+		CachePath:            t.TempDir(),
 		RemoteOptions:        remoteOptions,
 		VerificationStrategy: layout.VerifyAlways,
 		VerifyBlobOptions:    &verifyOpts,

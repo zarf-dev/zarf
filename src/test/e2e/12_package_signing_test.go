@@ -167,12 +167,13 @@ func TestPackageSigning(t *testing.T) {
 		require.NoError(t, err)
 		pinnedSource := registryURL + "/implicit-sign-source/simple-package@" + index.Digest.String()
 		for _, tc := range []struct {
-			name      string
-			flags     []string
-			wantError bool
+			name        string
+			flags       []string
+			wantError   bool
+			wantWarning bool
 		}{
-			{name: "default"},
-			{name: "if-possible", flags: []string{"--verify=if-possible"}},
+			{name: "default", wantWarning: true},
+			{name: "if-possible", flags: []string{"--verify=if-possible"}, wantWarning: true},
 			{name: "never", flags: []string{"--verify=never"}},
 			{name: "always", flags: []string{"--verify=always"}, wantError: true},
 			{name: "public-key", flags: []string{"--key", publicKey}, wantError: true},
@@ -196,6 +197,12 @@ func TestPackageSigning(t *testing.T) {
 				}
 
 				require.NoError(t, err, stdOut, stdErr)
+				if tc.wantWarning {
+					require.Contains(t, stdErr, "package signature not verified; continuing")
+					require.Contains(t, stdErr, "signature verification is unavailable when copying an OCI index by digest")
+				} else {
+					require.NotContains(t, stdErr, "package signature not verified; continuing")
+				}
 				copiedIndex := dst + "/simple-package@" + index.Digest.String()
 				stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", copiedIndex, "--key", publicKey, "--plain-http")
 				require.NoError(t, err, stdOut, stdErr)

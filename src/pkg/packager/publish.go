@@ -48,14 +48,12 @@ type PublishFromOCIOptions struct {
 	layout.VerificationStrategy
 	// VerifyBlobOptions configures the signer and trust settings.
 	VerifyBlobOptions *signing.VerifyBlobOptions
-	// CachePath is used to cache OCI layers fetched during verification.
-	CachePath string
 }
 
 // CopyPackageToRegistry copies a package between OCI repositories. It publishes
 // under the destination selector when present, then falls back to the source tag
 // or digest. A tag copies the selected architecture.
-// An index can be copied by digest in if-possible mode without verification material.
+// Copying a full index by digest requires VerifyNever or VerifyIfPossible without verification material.
 func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Reference, opts PublishFromOCIOptions) (err error) {
 	l := logger.From(ctx)
 	start := time.Now()
@@ -98,10 +96,6 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 
 	arch := helpers.ResolveArch(opts.Architecture)
 	if opts.VerificationStrategy != layout.VerifyNever {
-		cachePath, err := utils.ResolveCachePath(opts.CachePath)
-		if err != nil {
-			return err
-		}
 		copyDigest, err := verifyCopySource(ctx, src, dst, pullOCIOptions{
 			Source:               src.String(),
 			Architecture:         arch,
@@ -110,7 +104,6 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 			VerificationStrategy: opts.VerificationStrategy,
 			VerifyBlobOptions:    opts.VerifyBlobOptions,
 			RemoteClientOptions: zoci.RemoteClientOptions{
-				CachePath:     cachePath,
 				RegistryTLS:   opts.SourceRegistryTLS,
 				RemoteOptions: opts.RemoteOptions,
 			},
@@ -169,10 +162,12 @@ func verifyCopySource(ctx context.Context, src, dst ref.Reference, opts pullOCIO
 			return "", err
 		}
 		if images.IsIndex(root.MediaType) {
+			const reason = "signature verification is unavailable when copying an OCI index by digest"
 			if opts.VerificationStrategy == layout.VerifyIfPossible && !opts.VerifyBlobOptions.HasVerificationMaterial() {
+				logger.From(ctx).Warn("package signature not verified; continuing", "reason", reason)
 				return src.Digest(), nil
 			}
-			return "", errors.New("signature verification is unavailable when copying an OCI index by digest")
+			return "", errors.New(reason)
 		}
 	}
 
