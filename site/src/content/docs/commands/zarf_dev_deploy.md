@@ -27,7 +27,7 @@ zarf dev deploy [flags]
       --deploy-set-variables stringToString   Specify deployment variables to set on the command line (KEY=value) (default [])
   -f, --flavor string                         The flavor of components to include in the resulting package (i.e. have a matching or empty "only.flavor" key)
   -h, --help                                  help for deploy
-      --oci-chunk-size string                 Chunk size for OCI blob uploads (e.g., 16MB or 32MiB). Size suffixes are case-sensitive. Only blobs larger than this size are chunked. (default "0")
+      --oci-chunk-size string                 Chunk size for OCI blob uploads (e.g., 16MB or 32MiB). Size suffixes are case-sensitive. Only blobs larger than this size are chunked. 0 disables chunking. (default "0")
       --oci-concurrency int                   Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries. (default 6)
       --registry-override stringArray         Specify a mapping of domains to override on package create when pulling images (e.g. --registry-override docker.io=dockerio-reg.enterprise.intranet)
       --retries int                           Maximum attempts for retryable Zarf operations, including image, Git, and transient Helm failures (default 3)
