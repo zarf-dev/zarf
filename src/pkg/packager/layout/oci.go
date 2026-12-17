@@ -308,15 +308,20 @@ func (p *PackageLayout) Fetch(_ context.Context, target ocispec.Descriptor) (io.
 	}
 	switch target.Digest {
 	case p.cache.desc.Digest:
-		return io.NopCloser(bytes.NewReader(p.cache.manifestJSON)), nil
+		return packageBlobReader{bytes.NewReader(p.cache.manifestJSON)}, nil
 	case p.cache.configDigest:
-		return io.NopCloser(bytes.NewReader(p.cache.configBytes)), nil
+		return packageBlobReader{bytes.NewReader(p.cache.configBytes)}, nil
 	}
 	if filePath, ok := p.cache.blobs[target.Digest]; ok {
 		return os.Open(filePath)
 	}
 	return nil, ocicompat.WithLegacyErrors(errdef.ErrNotFound)
 }
+
+// packageBlobReader keeps in-memory package content seekable for upload retries.
+type packageBlobReader struct{ *bytes.Reader }
+
+func (packageBlobReader) Close() error { return nil }
 
 // OCIManifest returns the package's computed OCI manifest.
 func (p *PackageLayout) OCIManifest() (*ocispec.Manifest, error) {

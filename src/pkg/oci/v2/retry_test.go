@@ -20,7 +20,9 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3"
 	"github.com/oras-project/oras-go/v3/content"
+	"github.com/oras-project/oras-go/v3/registry"
 	"github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/oras-project/oras-go/v3/registry/remote/auth"
 	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
@@ -215,6 +217,84 @@ func TestRetryNativeHTTPPolicy(t *testing.T) {
 		require.Equal(t, 2, requests)
 		require.Equal(t, time.Minute, time.Since(start))
 	})
+}
+
+func TestPushWithProgress_retriesMonolithicBlob(t *testing.T) {
+	data := []byte("retry this blob")
+	desc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageLayer, data)
+	for _, tc := range []struct {
+		name     string
+		seekOnly bool
+		mount    bool
+	}{
+		{name: "push"},
+		{name: "seek-only source", seekOnly: true},
+		{name: "mount fallback", mount: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				target, err := NewRemote(t.Context(), testutil.OCIReference(t, "registry.example.com", "target", "", ""), ocispec.Platform{}, RemoteOptions{
+					CredentialFunc: credentials.StaticCredentialFunc("", credentials.EmptyCredential),
+					RetryPolicy:    testRetryPolicy(1),
+				})
+				require.NoError(t, err)
+
+				var uploads [][]byte
+				setRetryTestTransport(t, target, retryTestTransport(func(req *http.Request) (*http.Response, error) {
+					resp := &http.Response{Request: req, Header: make(http.Header), Body: http.NoBody}
+					switch req.Method {
+					case http.MethodPost:
+						resp.StatusCode = http.StatusAccepted
+						resp.Header.Set("Location", "/upload/session")
+					case http.MethodPut:
+						body, err := io.ReadAll(req.Body)
+						require.NoError(t, err)
+						require.NoError(t, req.Body.Close())
+						uploads = append(uploads, body)
+						resp.StatusCode = http.StatusCreated
+						if len(uploads) == 1 {
+							resp.StatusCode = http.StatusServiceUnavailable
+						}
+						time.Sleep(defaultProgressInterval)
+						synctest.Wait()
+					default:
+						t.Fatalf("unexpected request: %s %s", req.Method, req.URL)
+					}
+					return resp, nil
+				}))
+
+				const prefix = "prefix:"
+				source := strings.NewReader(prefix + string(data))
+				_, err = source.Seek(int64(len(prefix)), io.SeekStart)
+				require.NoError(t, err)
+				var progress []int64
+				report := func(transferred, _ int64) {
+					progress = append(progress, transferred)
+				}
+				ctx := t.Context()
+				err = WithCopyProgress(ctx, target.Repo(), desc.Size, report, func(dst oras.Target) error {
+					switch {
+					case tc.mount:
+						mounter, ok := dst.(registry.Mounter)
+						require.True(t, ok, "wrapped target must support blob mounts")
+						return mounter.Mount(ctx, desc, "source", func() (io.ReadCloser, error) {
+							return struct {
+								*strings.Reader
+								io.Closer
+							}{source, http.NoBody}, nil
+						})
+					case tc.seekOnly:
+						return dst.Push(ctx, desc, struct{ io.ReadSeeker }{source})
+					default:
+						return dst.Push(ctx, desc, source)
+					}
+				})
+				require.NoError(t, err)
+				require.Equal(t, [][]byte{data, data}, uploads)
+				require.Equal(t, []int64{desc.Size, desc.Size}, progress)
+			})
+		})
+	}
 }
 
 func TestRetryStreamingSinglePUT(t *testing.T) {

@@ -49,36 +49,95 @@ func DefaultReport(l *slog.Logger, msg string, name string) Report {
 	}
 }
 
-// trackedReader wraps an io.Reader to track bytes read incrementally
+const defaultProgressInterval = 5 * time.Second
+
 type trackedReader struct {
-	reader    io.Reader
-	bytesRead *atomic.Int64
+	reader io.Reader
+	closer io.Closer
+	count  func(int64)
 }
 
-// Read wraps the io.Reader interface to collect bytes read
-func (pr *trackedReader) Read(p []byte) (int, error) {
-	n, err := pr.reader.Read(p)
+func (r *trackedReader) Read(p []byte) (int, error) {
+	n, err := r.reader.Read(p)
 	if n > 0 {
-		pr.bytesRead.Add(int64(n))
+		r.count(int64(n))
 	}
 	return n, err
 }
 
-// trackedWriterToReader wraps an io.Reader that implements io.WriterTo.
-type trackedWriterToReader struct {
-	*trackedReader
-	writerTo io.WriterTo
+func (r *trackedReader) WriteTo(w io.Writer) (int64, error) {
+	writerTo, ok := r.reader.(io.WriterTo)
+	if !ok {
+		return io.Copy(w, struct{ io.Reader }{r})
+	}
+	n, err := writerTo.WriteTo(w)
+	if n > 0 {
+		r.count(n)
+	}
+	return n, err
 }
 
-const defaultProgressInterval = 5 * time.Second
-
-// WriteTo wraps the io.WriteTo interface to collect bytes read
-func (pwr *trackedWriterToReader) WriteTo(w io.Writer) (int64, error) {
-	written, err := pwr.writerTo.WriteTo(w)
-	if written > 0 {
-		pwr.bytesRead.Add(written)
+func (r *trackedReader) Close() error {
+	if r.closer != nil {
+		return r.closer.Close()
 	}
-	return written, err
+	return nil
+}
+
+type trackedReadSeeker struct {
+	*trackedReader
+	seeker    io.Seeker
+	bytesRead *atomic.Int64
+
+	mu       sync.Mutex
+	offset   int64
+	furthest atomic.Int64
+}
+
+func (r *trackedReadSeeker) Read(p []byte) (int, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.trackedReader.Read(p)
+}
+
+func (r *trackedReadSeeker) WriteTo(w io.Writer) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.trackedReader.WriteTo(w)
+}
+
+func (r *trackedReadSeeker) Seek(offset int64, whence int) (int64, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	position, err := r.seeker.Seek(offset, whence)
+	if err == nil {
+		r.offset = position
+	}
+	return position, err
+}
+
+// ORAS sends each upload attempt from the same offset. Count only progress
+// beyond the furthest byte read, even when reads from two attempts overlap.
+func (r *trackedReadSeeker) countThrough(end int64) {
+	for previous := r.furthest.Load(); end > previous; previous = r.furthest.Load() {
+		if r.furthest.CompareAndSwap(previous, end) {
+			r.bytesRead.Add(end - previous)
+			return
+		}
+	}
+}
+
+type trackedReaderAt struct {
+	*trackedReadSeeker
+	readerAt io.ReaderAt
+}
+
+func (r *trackedReaderAt) ReadAt(p []byte, offset int64) (int, error) {
+	n, err := r.readerAt.ReadAt(p, offset)
+	if n > 0 {
+		r.countThrough(offset + int64(n))
+	}
+	return n, err
 }
 
 // StartReporting reports progress until ctx is canceled or StopReporting is called.
@@ -191,7 +250,7 @@ func (tt *TrackedTarget) CopyTarget() oras.Target {
 
 // Push wraps the target push method with an appropriate tracked reader.
 func (tt *TrackedTarget) Push(ctx context.Context, desc ocispec.Descriptor, content io.Reader) error {
-	return tt.Target.Push(ctx, desc, tt.trackReader(content))
+	return tt.Target.Push(ctx, desc, tt.trackReader(content, nil))
 }
 
 type trackedReferenceTarget struct {
@@ -200,7 +259,7 @@ type trackedReferenceTarget struct {
 }
 
 func (tt *trackedReferenceTarget) PushReference(ctx context.Context, desc ocispec.Descriptor, content io.Reader, reference string) error {
-	return tt.pusher.PushReference(ctx, desc, tt.trackReader(content), reference)
+	return tt.pusher.PushReference(ctx, desc, tt.trackReader(content, nil), reference)
 }
 
 type trackedMounter struct {
@@ -217,27 +276,39 @@ func (t trackedMounter) Mount(ctx context.Context, desc ocispec.Descriptor, from
 		if err != nil {
 			return nil, err
 		}
-		return struct {
-			io.Reader
-			io.Closer
-		}{t.target.trackReader(reader), reader}, nil
+		return t.target.trackReader(reader, reader), nil
 	})
 }
 
-func (tt *TrackedTarget) trackReader(content io.Reader) io.Reader {
-	tReader := &trackedReader{
-		reader:    content,
-		bytesRead: tt.bytesRead,
+func (tt *TrackedTarget) trackReader(content io.Reader, closer io.Closer) io.ReadCloser {
+	reader := &trackedReader{
+		reader: content,
+		closer: closer,
+		count:  func(n int64) { tt.bytesRead.Add(n) },
 	}
-	var trackedReader io.Reader
-	trackedReader = tReader
-	// If content supports WriteTo, wrap it with progressWriterToReader
-	if wt, ok := content.(io.WriterTo); ok {
-		trackedReader = &trackedWriterToReader{
-			writerTo:      wt,
-			trackedReader: tReader,
-		}
+	seeker, ok := content.(io.Seeker)
+	if !ok {
+		return reader
+	}
+	start, err := seeker.Seek(0, io.SeekCurrent)
+	if err != nil {
+		return reader
 	}
 
-	return trackedReader
+	// Preserve the interfaces ORAS uses to replay a streamed request body.
+	seekable := &trackedReadSeeker{
+		trackedReader: reader,
+		seeker:        seeker,
+		bytesRead:     tt.bytesRead,
+		offset:        start,
+	}
+	seekable.furthest.Store(start)
+	reader.count = func(n int64) {
+		seekable.offset += n
+		seekable.countThrough(seekable.offset)
+	}
+	if readerAt, ok := content.(io.ReaderAt); ok {
+		return &trackedReaderAt{trackedReadSeeker: seekable, readerAt: readerAt}
+	}
+	return seekable
 }
