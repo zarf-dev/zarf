@@ -97,23 +97,23 @@ If the refresh fails (network unavailable, TUF root mismatch), do not commit the
 
 ### Verifying the Init Package
 
-The init package is signed with keyless Sigstore signing during the release workflow. Consumers can verify offline using the embedded TrustedRoot:
+Each init package schema is signed with keyless Sigstore signing by a different workflow. Verify the published package by its OCI reference with the identity of the workflow that signed it. Add `-a arm64` for the arm64 package.
 
-**Tagged release:**
+**v1beta1** (fetched by default by `zarf init` and `zarf tools download-init`), signed by `publish-v1beta1-init-package.yml`:
 ```bash
-zarf package verify zarf-init-amd64-vX.Y.Z.tar.zst \
-  --certificate-identity-regexp "https://github.com/zarf-dev/zarf/.github/workflows/release.yml@refs/tags/" \
+zarf package verify oci://ghcr.io/zarf-dev/packages/v1beta1/init:vX.Y.Z \
+  --certificate-identity "https://github.com/zarf-dev/zarf/.github/workflows/publish-v1beta1-init-package.yml@refs/tags/vX.Y.Z" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
 ```
 
-**Nightly build:**
+**v1alpha1** (attached to the GitHub release, fetched with `zarf tools download-init --api-version v1alpha1`), signed by `release.yml`:
 ```bash
-zarf package verify zarf-init-amd64-vX.Y.Z-nightly.tar.zst \
-  --certificate-identity-regexp "https://github.com/zarf-dev/zarf/.github/workflows/nightly-release.yaml@refs/heads/" \
+zarf package verify oci://ghcr.io/zarf-dev/packages/init:vX.Y.Z \
+  --certificate-identity "https://github.com/zarf-dev/zarf/.github/workflows/release.yml@refs/tags/vX.Y.Z" \
   --certificate-oidc-issuer "https://token.actions.githubusercontent.com"
 ```
 
-The `--certificate-identity-regexp` pins the identity to the specific release workflow and ref type, preventing acceptance of packages signed by an unrelated workflow. The embedded TrustedRoot (refreshed before each release) validates the Fulcio certificate chain without network access.
+For a nightly build, use the nightly tag with `--certificate-identity-regexp` and the workflow ref `@refs/heads/`: `publish-v1beta1-init-package.yml` for v1beta1, `nightly-release.yaml` for v1alpha1. See [package signing](https://docs.zarf.dev/ref/package-signing/) for how keyless verification works.
 
 ### Manual Releases (if needed)
 
