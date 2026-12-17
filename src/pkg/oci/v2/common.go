@@ -7,6 +7,7 @@ package oci
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -57,6 +58,9 @@ type RemoteOptions struct {
 	UserAgent string
 	// Cache stores fetched OCI blobs. Nil disables caching.
 	Cache content.Storage
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Only larger blobs are chunked. Zero disables chunking.
+	BlobUploadChunkSize int64
 	// RetryPolicy configures HTTP retries and resumable blob reads. Nil uses
 	// the ORAS default HTTP retry policy and disables read recovery.
 	//
@@ -74,6 +78,9 @@ type RemoteOptions struct {
 // NewRemote configures an OCI repository client for ref and platform.
 // Setup logs use ctx. Copy logs use the context of the copy operation.
 func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform, options RemoteOptions) (*Remote, error) {
+	if err := ValidateBlobUploadChunkSize(options.BlobUploadChunkSize); err != nil {
+		return nil, err
+	}
 	if err := ref.Validate(); err != nil {
 		return nil, fmt.Errorf("invalid OCI reference %q: %w", ref, err)
 	}
@@ -129,6 +136,7 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 	}
 	repo.Registry.PlainHTTP = options.PlainHTTP && options.RegistryTLS == nil
 	repo.Registry.Client = client
+	repo.MaxChunkSize = options.BlobUploadChunkSize
 
 	return &Remote{
 		repo:           repo,
@@ -137,6 +145,14 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 		targetPlatform: &platform,
 		retryPolicy:    options.RetryPolicy,
 	}, nil
+}
+
+// ValidateBlobUploadChunkSize checks that an OCI blob upload chunk size is non-negative.
+func ValidateBlobUploadChunkSize(size int64) error {
+	if size < 0 {
+		return errors.New("blob upload chunk size cannot be negative")
+	}
+	return nil
 }
 
 // Repo gives you access to the underlying remote repository

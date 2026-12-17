@@ -58,6 +58,7 @@ type initOptions struct {
 	retries                    int
 	confirm                    bool
 	ociConcurrency             int
+	ociChunkSize               int64
 	agentTLSCAPath             string
 	agentTLSCertPath           string
 	agentTLSKeyPath            string
@@ -133,6 +134,7 @@ func newInitCommand(architecture *architectureOptions) *cobra.Command {
 
 	cmd.Flags().IntVar(&o.retries, "retries", v.GetInt(VPkgRetries), lang.CmdPackageFlagRetries)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 	addVerifyFlags(cmd, v, &o.packageVerifyFlags)
 
 	// Agent TLS flags must all be provided together
@@ -264,6 +266,7 @@ func (o *initOptions) run(cmd *cobra.Command, args []string) error {
 		Timeout:                    o.timeout,
 		Retries:                    o.retries,
 		OCIConcurrency:             o.ociConcurrency,
+		BlobUploadChunkSize:        o.ociChunkSize,
 		InjectorPort:               o.injectorPort,
 		InjectorImage:              o.injectorImage,
 		RemoteOptions:              defaultRemoteOptions(),

@@ -20,6 +20,7 @@ import (
 	"github.com/zarf-dev/zarf/src/types"
 
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
@@ -32,6 +33,9 @@ const defaultPublishRetries = 1
 type PublishFromOCIOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Zero disables chunking.
+	BlobUploadChunkSize int64
 	// Architecture is the architecture we are publishing to
 	Architecture string
 	// Retries is the number of times to retry a failed push
@@ -49,6 +53,9 @@ type PublishFromOCIOptions struct {
 // or digest. A digest selector preserves the complete source graph and must match
 // its root digest.
 func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Reference, opts PublishFromOCIOptions) (err error) {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return err
+	}
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -91,8 +98,9 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 		return fmt.Errorf("could not instantiate source remote: %w", err)
 	}
 	dstRemote, err := zoci.NewRemote(ctx, dst, p, zoci.RemoteClientOptions{
-		RemoteOptions: opts.RemoteOptions,
-		RegistryTLS:   opts.DestinationRegistryTLS,
+		RemoteOptions:       opts.RemoteOptions,
+		RegistryTLS:         opts.DestinationRegistryTLS,
+		BlobUploadChunkSize: opts.BlobUploadChunkSize,
 	})
 	if err != nil {
 		return fmt.Errorf("could not instantiate destination remote: %w", err)
@@ -134,6 +142,9 @@ func PublishFromOCI(ctx context.Context, src, dst registry.Reference, opts Publi
 type PublishPackageOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Zero disables chunking.
+	BlobUploadChunkSize int64
 	// Retries specifies the number of retries to use
 	Retries int
 	types.RemoteOptions
@@ -153,6 +164,9 @@ type PublishResult struct {
 // dst identifies a registry or namespace. The returned artifact reference is
 // derived from the package metadata and any tag override in opts.
 func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayout, dst ref.Namespace, opts PublishPackageOptions) (PublishResult, error) {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return PublishResult{}, err
+	}
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
@@ -185,8 +199,9 @@ func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayo
 	}
 
 	if err := pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
-		RemoteOptions: opts.RemoteOptions,
-		RegistryTLS:   opts.RegistryTLS,
+		RemoteOptions:       opts.RemoteOptions,
+		RegistryTLS:         opts.RegistryTLS,
+		BlobUploadChunkSize: opts.BlobUploadChunkSize,
 	}); err != nil {
 		return PublishResult{}, err
 	}
@@ -214,6 +229,9 @@ type PublishSkeletonOptions struct {
 	Architecture string
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Zero disables chunking.
+	BlobUploadChunkSize int64
 	// CachePath is used to cache layers from skeleton package pulls
 	CachePath string
 	// Flavor specifies the flavor to use
@@ -237,6 +255,9 @@ type PublishSkeletonOptions struct {
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref.Namespace, opts PublishSkeletonOptions) (_ ref.Reference, err error) {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return ref.Reference{}, err
+	}
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
@@ -305,8 +326,9 @@ func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref
 		return ref.Reference{}, err
 	}
 	err = pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
-		RemoteOptions: opts.RemoteOptions,
-		RegistryTLS:   opts.DestinationRegistryTLS,
+		RemoteOptions:       opts.RemoteOptions,
+		RegistryTLS:         opts.DestinationRegistryTLS,
+		BlobUploadChunkSize: opts.BlobUploadChunkSize,
 	})
 	if err != nil {
 		return ref.Reference{}, err

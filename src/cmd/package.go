@@ -34,11 +34,13 @@ import (
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/config/lang"
 	"github.com/zarf-dev/zarf/src/internal/cli/selection"
+	"github.com/zarf-dev/zarf/src/internal/format"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/lint"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/message"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -69,6 +71,28 @@ func newPackageCommand(architecture *architectureOptions) *cobra.Command {
 	cmd.AddCommand(newPackageVerifyCommand(v, architecture))
 
 	return cmd
+}
+
+func addOCIChunkSizeFlag(cmd *cobra.Command, v *viper.Viper, size *int64) {
+	const flag = "oci-chunk-size"
+	var value string
+	cmd.Flags().StringVar(&value, flag, v.GetString(VPkgOCIChunkSize), lang.CmdPackageFlagOCIChunkSize)
+
+	preRun := cmd.PreRunE
+	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
+		bytes, err := format.ParseBytes(value)
+		if err == nil {
+			err = oci.ValidateBlobUploadChunkSize(bytes)
+		}
+		if err != nil {
+			return fmt.Errorf("invalid --%s %q: %w", flag, value, err)
+		}
+		*size = bytes
+		if preRun != nil {
+			return preRun(cmd, args)
+		}
+		return nil
+	}
 }
 
 // flagGroupAnnotation is the pflag annotation key used to assign a flag to a named
@@ -223,6 +247,7 @@ type packageCreateOptions struct {
 	registryOverrides       []string
 	flavor                  string
 	ociConcurrency          int
+	ociChunkSize            int64
 	skipVersionCheck        bool
 	withBuildMachineInfo    bool
 	packageSigningFlags
@@ -247,6 +272,7 @@ func newPackageCreateCommand(v *viper.Viper, architecture *architectureOptions) 
 	// Always require confirm flag (no viper)
 	cmd.Flags().BoolVarP(&o.confirm, "confirm", "c", false, lang.CmdPackageCreateFlagConfirm)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 
 	cmd.Flags().StringVarP(&o.output, "output", "o", v.GetString(VPkgCreateOutput), lang.CmdPackageCreateFlagOutput)
 
@@ -372,6 +398,7 @@ func (o *packageCreateOptions) run(cmd *cobra.Command, args []string) error {
 		SBOMOut:                 o.sbomOutput,
 		SkipSBOM:                o.skipSBOM,
 		OCIConcurrency:          o.ociConcurrency,
+		BlobUploadChunkSize:     o.ociChunkSize,
 		DifferentialPackagePath: o.differentialPackagePath,
 		RemoteOptions:           defaultRemoteOptions(),
 		CachePath:               cachePath,
@@ -410,6 +437,7 @@ type packageDeployOptions struct {
 	skipArchitectureCheck      bool
 	skipVersionCheck           bool
 	ociConcurrency             int
+	ociChunkSize               int64
 	packageVerifyFlags
 	sourceRegistryTLS registryTLSFiles
 }
@@ -431,6 +459,7 @@ func newPackageDeployCommand(v *viper.Viper, architecture *architectureOptions) 
 	// Always require confirm flag (no viper)
 	cmd.Flags().BoolVarP(&o.confirm, "confirm", "c", false, lang.CmdPackageDeployFlagConfirm)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 
 	// Always require take-ownership flag (no viper)
 	cmd.Flags().BoolVar(&o.takeOwnership, "take-ownership", false, lang.CmdPackageDeployFlagTakeOwnership)
@@ -534,6 +563,7 @@ func (o *packageDeployOptions) run(cmd *cobra.Command, args []string) (err error
 		Timeout:                    o.timeout,
 		Retries:                    o.retries,
 		OCIConcurrency:             o.ociConcurrency,
+		BlobUploadChunkSize:        o.ociChunkSize,
 		RemoteOptions:              defaultRemoteOptions(),
 		IsInteractive:              !o.confirm,
 		SkipValuesSchemaValidation: o.skipValuesSchemaValidation,
@@ -699,6 +729,7 @@ type packageMirrorResourcesOptions struct {
 	gitServer          state.GitServerInfo
 	registryInfo       state.RegistryInfo
 	ociConcurrency     int
+	ociChunkSize       int64
 	packageVerifyFlags
 	sourceRegistryTLS registryTLSFiles
 }
@@ -725,6 +756,7 @@ func newPackageMirrorResourcesCommand(v *viper.Viper, architecture *architecture
 	// Always require confirm flag (no viper)
 	cmd.Flags().BoolVarP(&o.confirm, "confirm", "c", false, lang.CmdPackageDeployFlagConfirm)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 
 	cmd.Flags().StringVar(&o.shasum, "shasum", "", lang.CmdPackagePullFlagShasum)
 	cmd.Flags().BoolVar(&o.noImgChecksum, "no-img-checksum", false, lang.CmdPackageMirrorFlagNoChecksum)
@@ -841,11 +873,12 @@ func (o *packageMirrorResourcesOptions) run(cmd *cobra.Command, args []string) (
 			o.registryInfo = state.RegistryInfo
 		}
 		mirrorOpt := packager.ImagePushOptions{
-			Cluster:         c,
-			NoImageChecksum: o.noImgChecksum,
-			Retries:         o.retries,
-			OCIConcurrency:  o.ociConcurrency,
-			RemoteOptions:   defaultRemoteOptions(),
+			Cluster:             c,
+			NoImageChecksum:     o.noImgChecksum,
+			Retries:             o.retries,
+			OCIConcurrency:      o.ociConcurrency,
+			BlobUploadChunkSize: o.ociChunkSize,
+			RemoteOptions:       defaultRemoteOptions(),
 		}
 		err = packager.PushImagesToRegistry(ctx, pkgLayout, o.registryInfo, mirrorOpt)
 		if err != nil {
@@ -1812,6 +1845,7 @@ type packagePublishOptions struct {
 	flavor               string
 	retries              int
 	ociConcurrency       int
+	ociChunkSize         int64
 	skipVersionCheck     bool
 	withBuildMachineInfo bool
 	tag                  string
@@ -1834,6 +1868,7 @@ func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions)
 	}
 
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 	cmd.Flags().StringVarP(&o.flavor, "flavor", "f", v.GetString(VPkgCreateFlavor), lang.CmdPackagePublishFlagFlavor)
 	cmd.Flags().IntVar(&o.retries, "retries", v.GetInt(VPkgPublishRetries), lang.CmdPackageFlagRetries)
 	cmd.Flags().StringVarP(&o.tag, "tag", "t", "", lang.CmdPackagePublishFlagTag)
@@ -1882,6 +1917,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			DestinationRegistryTLS: destinationTLS,
 			Architecture:           o.selectedArchitecture(),
 			OCIConcurrency:         o.ociConcurrency,
+			BlobUploadChunkSize:    o.ociChunkSize,
 			Retries:                o.retries,
 			RemoteOptions:          defaultRemoteOptions(),
 			CachePath:              cachePath,
@@ -1913,6 +1949,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			SourceRegistryTLS:      sourceTLS,
 			DestinationRegistryTLS: destinationTLS,
 			OCIConcurrency:         o.ociConcurrency,
+			BlobUploadChunkSize:    o.ociChunkSize,
 			Architecture:           o.selectedArchitecture(),
 			RemoteOptions:          defaultRemoteOptions(),
 			Retries:                o.retries,
@@ -1953,11 +1990,12 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 	}()
 
 	publishPackageOpts := packager.PublishPackageOptions{
-		OCIConcurrency: o.ociConcurrency,
-		Retries:        o.retries,
-		RemoteOptions:  defaultRemoteOptions(),
-		RegistryTLS:    destinationTLS,
-		Tag:            o.tag,
+		OCIConcurrency:      o.ociConcurrency,
+		BlobUploadChunkSize: o.ociChunkSize,
+		Retries:             o.retries,
+		RemoteOptions:       defaultRemoteOptions(),
+		RegistryTLS:         destinationTLS,
+		Tag:                 o.tag,
 	}
 
 	_, err = packager.PublishPackageToRegistry(ctx, pkgLayout, destination, publishPackageOpts)
@@ -2075,6 +2113,7 @@ type packageSignOptions struct {
 	overwrite      bool
 	output         string
 	ociConcurrency int
+	ociChunkSize   int64
 	retries        int
 	confirm        bool
 	packageSigningFlags
@@ -2116,6 +2155,7 @@ func newPackageSignCommand(v *viper.Viper, architecture *architectureOptions) *c
 	cmd.Flags().BoolVar(&o.overwrite, "overwrite", v.GetBool(VPkgSignOverwrite), lang.CmdPackageSignFlagOverwrite)
 	cmd.Flags().StringVarP(&o.publicKeyPath, "key", "k", v.GetString(VPkgPublicKey), lang.CmdPackageSignFlagKey)
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 	cmd.Flags().IntVar(&o.retries, "retries", v.GetInt(VPkgRetries), lang.CmdPackageFlagRetries)
 	o.verify = verifyModeIfPossible
 	cmd.Flags().VarP(&o.verify, "verify", "", lang.CmdPackageFlagVerify)
@@ -2246,11 +2286,12 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 		}
 		l.Info("signing and publishing package to OCI registry", "destination", outputDest)
 		_, err = packager.PublishPackageToRegistry(ctx, pkgLayout, destination, packager.PublishPackageOptions{
-			OCIConcurrency: o.ociConcurrency,
-			Retries:        o.retries,
-			RemoteOptions:  defaultRemoteOptions(),
-			RegistryTLS:    destinationTLS,
-			Tag:            publishTag,
+			OCIConcurrency:      o.ociConcurrency,
+			BlobUploadChunkSize: o.ociChunkSize,
+			Retries:             o.retries,
+			RemoteOptions:       defaultRemoteOptions(),
+			RegistryTLS:         destinationTLS,
+			Tag:                 publishTag,
 		})
 		return err
 	}

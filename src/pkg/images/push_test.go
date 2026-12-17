@@ -7,7 +7,13 @@ package images
 import (
 	"context"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
+	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/oras-project/oras-go/v3"
@@ -25,6 +31,8 @@ func TestPush(t *testing.T) {
 		SourceDirectory string
 		imageNames      []string
 		namespace       string
+		chunkSize       int64
+		wantErr         string
 	}{
 		{
 			name:            "push local images oras",
@@ -45,6 +53,13 @@ func TestPush(t *testing.T) {
 				"local-test:1.0.0",
 			},
 			namespace: "my-namespace",
+		},
+		{
+			name:            "reject negative chunk size",
+			SourceDirectory: "testdata/oras-oci-layout/images",
+			imageNames:      []string{"local-test:1.0.0"},
+			chunkSize:       -1,
+			wantErr:         "blob upload chunk size cannot be negative",
 		},
 	}
 
@@ -73,10 +88,15 @@ func TestPush(t *testing.T) {
 
 			// push images to registry
 			opts := PushOptions{
-				PlainHTTP: true,
+				PlainHTTP:           true,
+				BlobUploadChunkSize: tc.chunkSize,
 			}
 			err := Push(ctx, imageList, sourceDirectory, regInfo, opts)
 
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
 			require.NoError(t, err)
 
 			// Verify all images are in the repo
@@ -100,6 +120,44 @@ func TestPushRequiresClusterForZarfManagedMTLS(t *testing.T) {
 		MTLSStrategy: state.MTLSStrategyZarfManaged,
 	}, PushOptions{})
 	require.EqualError(t, err, "registry uses Zarf-managed mTLS, but no cluster is available to obtain its client certificate")
+}
+
+func TestPushChunksLargeImageBlobs(t *testing.T) {
+	t.Parallel()
+
+	ctx := testutil.TestContext(t)
+	registry := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: registry})
+	const chunkSize = 128
+	var fullChunks atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPatch {
+			if r.ContentLength == chunkSize {
+				fullChunks.Add(1)
+			}
+			if r.ContentLength <= 0 || r.ContentLength > chunkSize {
+				t.Errorf("PATCH content length %d outside configured chunk size %d", r.ContentLength, chunkSize)
+			}
+		}
+		proxy.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+
+	sourceDirectory := t.TempDir()
+	require.NoError(t, os.CopyFS(sourceDirectory, os.DirFS("testdata/oras-oci-layout/images")))
+	image, err := transform.ParseImageRef("local-test:1.0.0")
+	require.NoError(t, err)
+	address := strings.TrimPrefix(server.URL, "http://")
+	err = Push(ctx, []transform.Image{image}, sourceDirectory, state.RegistryInfo{Address: address}, PushOptions{
+		PlainHTTP:           true,
+		NoChecksum:          true,
+		BlobUploadChunkSize: chunkSize,
+	})
+	require.NoError(t, err)
+	require.Positive(t, fullChunks.Load(), "expected a PATCH with the configured chunk size")
+	pushed, err := transform.ImageTransformHostWithoutChecksum(address, image.Reference)
+	require.NoError(t, err)
+	verifyImageExists(ctx, t, pushed)
 }
 
 func verifyImageExists(ctx context.Context, t *testing.T, image string) {
