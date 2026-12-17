@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -20,11 +21,11 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	ocistore "github.com/oras-project/oras-go/v3/content/oci"
 	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
-	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
 
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
@@ -319,17 +320,22 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 		}
 		return "", fmt.Errorf("published skeleton package for %s does not exist: %w", component.Import.URL, err)
 	}
-	componentDesc := spec.LocateLayer(manifest, filepath.Join(layout.ComponentsDir, fmt.Sprintf("%s.tar", name)))
+	files, err := layout.IndexPackageFiles(manifest)
+	if err != nil {
+		return "", err
+	}
+	componentFile, found := files.Find(path.Join(layout.ComponentsDir, fmt.Sprintf("%s.tar", name)))
 	var tarball, dir string
-	// If the descriptor for the component tarball was not found then all resources in the component are remote
+	// If the component tarball was not found then all resources in the component are remote
 	// In this case, we represent the component with an empty directory
-	if spec.IsEmptyDescriptor(componentDesc) {
+	if !found {
 		h := sha256.New()
 		h.Write([]byte(component.Import.URL + name))
 		id := fmt.Sprintf("%x", h.Sum(nil))
 
 		dir = filepath.Join(cache, "dirs", id)
 	} else {
+		componentDesc := ocispec.Descriptor{MediaType: layout.ZarfLayerMediaTypeBlob, Digest: componentFile.Digest, Size: componentFile.Size}
 		tarball = filepath.Join(cache, "blobs", componentDesc.Digest.Algorithm().String(), componentDesc.Digest.Encoded())
 		dir = filepath.Join(cache, "dirs", componentDesc.Digest.Encoded())
 		store, err := ocistore.NewStorage(cache)
@@ -341,7 +347,7 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 			return "", err
 		}
 		if !exists {
-			reader, err := remote.Fetch(ctx, componentDesc)
+			reader, err := remote.FetchPackageFile(ctx, componentFile)
 			if err != nil {
 				return "", err
 			}
@@ -369,7 +375,7 @@ func fetchOCISkeleton(ctx context.Context, component v1alpha1.ZarfComponent, pac
 	}
 
 	// If it is a remote component, there is nothing to extract
-	if spec.IsEmptyDescriptor(componentDesc) {
+	if !found {
 		return rel, nil
 	}
 

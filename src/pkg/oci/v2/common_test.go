@@ -72,3 +72,29 @@ func TestNewRemoteTLSVerificationOverride(t *testing.T) {
 		})
 	}
 }
+
+func TestNewRemoteMaxChunkSize(t *testing.T) {
+	t.Parallel()
+
+	reference := testutil.OCIReference(t, "registry.example.com", "packages/demo", "", "")
+	for _, tc := range []struct {
+		name    string
+		size    int64
+		wantErr string
+	}{
+		{name: "zero keeps monolithic uploads", size: 0},
+		{name: "positive sets chunk size", size: 5 * 1024 * 1024},
+		{name: "negative is rejected", size: -1, wantErr: "max chunk size cannot be negative"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			remote, err := NewRemote(t.Context(), reference, ocispec.Platform{}, RemoteOptions{MaxChunkSize: tc.size})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, tc.size, remote.Repo().MaxChunkSize)
+		})
+	}
+}

@@ -30,6 +30,12 @@ $ zarf package publish oci://source-registry.com/my-namespace/my-package:1.0.0 o
 # Publish a package with a specific tag different from the package metadata.version
 $ zarf package publish zarf-package-my-app-amd64-1.0.0.tar.zst oci://my-registry.com/my-namespace --tag v0.0.1
 
+# Publish a package to a registry behind a proxy that limits request body size by uploading blobs in 50 MiB chunks
+$ zarf package publish zarf-package-my-app-amd64-1.0.0.tar.zst oci://my-registry.com/my-namespace --max-chunk-size 50
+
+# Publish a package to a registry that limits layer size by storing component archives as layers of at most 1024 MiB
+$ zarf package publish zarf-package-my-app-amd64-1.0.0.tar.zst oci://my-registry.com/my-namespace --max-layer-size 1024
+
 ```
 
 ### Options
@@ -46,6 +52,8 @@ $ zarf package publish zarf-package-my-app-amd64-1.0.0.tar.zst oci://my-registry
   -h, --help                                    help for publish
       --insecure-ignore-tlog                    Skip Rekor transparency log inclusion verification. Default true for air-gap. Auto-disabled when keyless identity flags are set (keyless signatures require Rekor inclusion proof to remain verifiable past certificate expiry). (default true)
   -k, --key string                              Path to public key file for validating signed packages
+      --max-chunk-size int                      Upload blobs larger than this many MiB to the destination registry in chunks of at most this size. Each chunk is buffered in memory per concurrent upload. Registries without chunked upload support receive single-request uploads. 0 disables chunking
+      --max-layer-size int                      Store component archives larger than this many MiB as OCI layers of at most this size. Applies to local packages and skeletons. Zarf v1.1.0 and earlier cannot pull or deploy packages published with this option. 0 disables splitting
       --oci-concurrency int                     Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries. (default 6)
       --retries int                             Maximum attempts for retryable Zarf operations, including image, Git, and transient Helm failures (default 1)
       --source-tls-ca string                    Path to a PEM-encoded CA bundle for the source Zarf package registry

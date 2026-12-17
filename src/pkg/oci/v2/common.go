@@ -69,6 +69,9 @@ type RemoteOptions struct {
 	//
 	// The policy may be called concurrently. For read failures, the response is nil.
 	RetryPolicy retry.Policy
+	// MaxChunkSize uploads blobs larger than this many bytes in chunks of at most
+	// this size. Zero uploads each blob in a single request.
+	MaxChunkSize int64
 }
 
 // NewRemote configures an OCI repository client for ref and platform.
@@ -81,6 +84,11 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 	if err != nil {
 		return nil, err
 	}
+
+	if options.MaxChunkSize < 0 {
+		return nil, fmt.Errorf("max chunk size cannot be negative")
+	}
+	repo.MaxChunkSize = options.MaxChunkSize
 
 	transport := options.Transport
 	if transport == nil {

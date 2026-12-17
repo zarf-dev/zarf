@@ -37,9 +37,15 @@ type CreateOptions struct {
 	Flavor            string
 	RegistryOverrides []images.RegistryOverride
 	// A nil value leaves the package unsigned; a non-nil value requests signing.
-	SignBlobOptions         *signing.SignBlobOptions
-	SetVariables            map[string]string
-	MaxPackageSizeMB        int
+	SignBlobOptions  *signing.SignBlobOptions
+	SetVariables     map[string]string
+	MaxPackageSizeMB int
+	// MaxLayerSizeMB applies to OCI output. It stores component archives larger than this many MiB as
+	// chunk layers of at most this size. Zarf v1.1.0 and earlier cannot pull packages with chunk layers.
+	MaxLayerSizeMB int
+	// MaxChunkSizeMB applies to OCI output. It uploads blobs larger than this many MiB in chunks of
+	// at most this size. Stored blobs and digests are unchanged.
+	MaxChunkSizeMB          int
 	SBOMOut                 string
 	SkipSBOM                bool
 	DifferentialPackagePath string
@@ -62,6 +68,9 @@ type CreateOptions struct {
 func Create(ctx context.Context, packagePath string, output string, opts CreateOptions) (_ string, err error) {
 	if opts.SkipSBOM && opts.SBOMOut != "" {
 		return "", fmt.Errorf("cannot skip SBOM creation and specify an SBOM output directory")
+	}
+	if !helpers.IsOCIURL(output) && (opts.MaxLayerSizeMB != 0 || opts.MaxChunkSizeMB != 0) {
+		return "", fmt.Errorf("max layer size and max chunk size apply only to OCI output")
 	}
 
 	opts.CachePath, err = utils.ResolveCachePath(opts.CachePath)
@@ -149,6 +158,7 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 		remote, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(pkg.Build.Architecture), zoci.RemoteClientOptions{
 			RemoteOptions: opts.RemoteOptions,
 			RegistryTLS:   opts.DestinationRegistryTLS,
+			MaxChunkSize:  maxChunkSizeBytes(opts.MaxChunkSizeMB),
 		})
 		if err != nil {
 			return "", err
@@ -157,6 +167,7 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 		publishOptions := zoci.PublishOptions{
 			Retries:        1,
 			OCIConcurrency: opts.OCIConcurrency,
+			MaxLayerSizeMB: opts.MaxLayerSizeMB,
 		}
 		_, err = remote.PushPackage(ctx, pkgLayout, publishOptions)
 		if err != nil {

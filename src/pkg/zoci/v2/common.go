@@ -84,6 +84,10 @@ type PublishOptions struct {
 	Retries int
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// MaxLayerSizeMB stores component archives larger than this many MiB as chunk layers of at most
+	// this size when publishing a package layout. Zero stores each file as one layer.
+	// Zarf v1.1.0 and earlier cannot pull packages with chunk layers.
+	MaxLayerSizeMB int
 	// Tag allows for overriding the destination reference
 	Tag string
 }
@@ -105,6 +109,9 @@ type RemoteClientOptions struct {
 	// RegistryTLS supplies trust roots and a client identity for this registry's HTTPS origin.
 	// When set, the registry is always accessed over HTTPS.
 	RegistryTLS *pki.GeneratedPKI
+	// MaxChunkSize uploads blobs larger than this many bytes in chunks of at most this size.
+	// Zero uploads each blob in a single request.
+	MaxChunkSize int64
 }
 
 // Remote provides Zarf package operations on an ORAS v3 remote.
@@ -121,6 +128,7 @@ func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform
 		RegistryTLS:           options.RegistryTLS,
 		CredentialFunc:        options.CredentialFunc,
 		Transport:             options.Transport,
+		MaxChunkSize:          options.MaxChunkSize,
 	}
 	if options.CachePath != "" {
 		cache, err := ocistore.NewStorage(filepath.Join(options.CachePath, ImageCacheDirectory))

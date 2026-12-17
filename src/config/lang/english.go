@@ -267,6 +267,7 @@ $ zarf package mirror-resources zarf-package-my-app-amd64-1.0.0.tar.zst --repos 
 	CmdPackageCreateFlagOutput               = "Specify the output (either a directory or an oci:// URL) for the created Zarf package"
 	CmdPackageCreateFlagSbomOut              = "Specify an output directory for the SBOMs from the created Zarf package"
 	CmdPackageCreateFlagSkipSbom             = "Skip generating SBOM for this package"
+	CmdPackageCreateFlagMaxChunkSize         = "For oci:// output, upload blobs larger than this many MiB in chunks of at most this size. Each chunk is buffered in memory per concurrent upload. Registries without chunked upload support receive single-request uploads. 0 disables chunking"
 	CmdPackageCreateFlagMaxPackageSize       = "Specify the maximum size of the package in megabytes, packages larger than this will be split into multiple parts to be loaded onto smaller media (i.e. DVDs). Use 0 to disable splitting."
 	CmdPackageCreateFlagSigningKey           = "Private key for signing packages. Accepts either a local file path or a Cosign-supported key provider"
 	CmdPackageCreateFlagSigningKeyPassword   = "Password to the private key used for signing packages"
@@ -401,9 +402,17 @@ $ zarf package publish oci://source-registry.com/my-namespace/my-package:1.0.0 o
 
 # Publish a package with a specific tag different from the package metadata.version
 $ zarf package publish zarf-package-my-app-amd64-1.0.0.tar.zst oci://my-registry.com/my-namespace --tag v0.0.1
+
+# Publish a package to a registry behind a proxy that limits request body size by uploading blobs in 50 MiB chunks
+$ zarf package publish zarf-package-my-app-amd64-1.0.0.tar.zst oci://my-registry.com/my-namespace --max-chunk-size 50
+
+# Publish a package to a registry that limits layer size by storing component archives as layers of at most 1024 MiB
+$ zarf package publish zarf-package-my-app-amd64-1.0.0.tar.zst oci://my-registry.com/my-namespace --max-layer-size 1024
 `
-	CmdPackagePublishFlagFlavor = "The flavor of components to include in the resulting package. The flavor will be appended to the package tag"
-	CmdPackagePublishFlagTag    = "The tag to be used in the OCI reference for the package in the registry"
+	CmdPackagePublishFlagFlavor       = "The flavor of components to include in the resulting package. The flavor will be appended to the package tag"
+	CmdPackagePublishFlagMaxLayerSize = "Store component archives larger than this many MiB as OCI layers of at most this size. Applies to local packages and skeletons. Zarf v1.1.0 and earlier cannot pull or deploy packages published with this option. 0 disables splitting"
+	CmdPackagePublishFlagMaxChunkSize = "Upload blobs larger than this many MiB to the destination registry in chunks of at most this size. Each chunk is buffered in memory per concurrent upload. Registries without chunked upload support receive single-request uploads. 0 disables chunking"
+	CmdPackagePublishFlagTag          = "The tag to be used in the OCI reference for the package in the registry"
 
 	CmdComponentShort          = "Commands for reusable Zarf components"
 	CmdComponentPublishShort   = "Publishes a v1beta1 Zarf component to a remote registry"
