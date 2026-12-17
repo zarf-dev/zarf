@@ -12,20 +12,26 @@ import (
 	"time"
 
 	"github.com/distribution/reference"
+	orasRegistry "github.com/oras-project/oras-go/v3/registry"
+	orasRemote "github.com/oras-project/oras-go/v3/registry/remote"
+	"github.com/oras-project/oras-go/v3/registry/remote/auth"
+	"github.com/oras-project/oras-go/v3/registry/remote/credentials"
 	"github.com/spf13/cobra"
 	"github.com/zarf-dev/zarf/src/config/lang"
 	"github.com/zarf-dev/zarf/src/internal/dns"
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
-	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
-	orasRegistry "oras.land/oras-go/v2/registry"
-	orasRemote "oras.land/oras-go/v2/registry/remote"
-	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
 // registryListResponseHeaderTimeout matches the default used by images.PushOptions/PullOptions.
 const registryListResponseHeaderTimeout = 10 * time.Second
+
+// registryListTagPageSize matches Crane's default. Large unpaginated tag
+// listings can exceed ORAS's default 4 MiB metadata limit per response.
+const registryListTagPageSize = 1000
 
 func newRegistryListCommand() *cobra.Command {
 	var fullRef, omitDigestTags, plainHTTP, insecureSkipTLSVerify bool
@@ -91,20 +97,11 @@ type registryConnection struct {
 	plainHTTPKnown bool
 }
 
-// registryHost returns the registry host:port for repoRef.
-func registryHost(repoRef string) (string, error) {
-	ref, err := orasRegistry.ParseReference(repoRef)
-	if err != nil {
-		return "", fmt.Errorf("parsing repo %q: %w", repoRef, err)
-	}
-	return ref.Host(), nil
-}
-
 // setupRegistryAuth builds an ORAS auth client for repoRef, transparently tunneling to and authenticating with a Zarf-managed registry when repoRef targets one, and otherwise falling back to the default Docker credential store.
 func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureSkipTLSVerify bool) (registryConnection, error) {
 	l := logger.From(ctx)
 
-	client, err := images.NewAuthClientFromDocker(ctx, insecureSkipTLSVerify, registryListResponseHeaderTimeout, nil)
+	client, err := oci.NewAuthClientFromDocker(ctx, insecureSkipTLSVerify, registryListResponseHeaderTimeout, nil)
 	if err != nil {
 		return registryConnection{}, err
 	}
@@ -142,12 +139,12 @@ func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureS
 		conn.ref = strings.Replace(repoRef, givenAddress, tunnelAddress, 1)
 	}
 
-	credentialHost, err := registryHost(conn.ref)
+	ref, err := ref.Parse(conn.ref)
 	if err != nil {
-		return registryConnection{}, err
+		return registryConnection{}, fmt.Errorf("parsing repo %q: %w", conn.ref, err)
 	}
 
-	client.Credential = auth.StaticCredential(credentialHost, auth.Credential{
+	client.CredentialFunc = credentials.StaticCredentialFunc(ref.Registry(), credentials.Credential{
 		Username: s.RegistryInfo.PushUsername,
 		Password: s.RegistryInfo.PushPassword,
 	})
@@ -160,7 +157,7 @@ func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureS
 		client.Client.Transport = t
 	}
 
-	resolvedPlainHTTP, err := s.RegistryInfo.ResolvePlainHTTP(ctx, credentialHost, plainHTTP, ocischeme.ProbeOptions{InsecureSkipTLSVerify: insecureSkipTLSVerify})
+	resolvedPlainHTTP, err := s.RegistryInfo.ResolvePlainHTTP(ctx, ref.Host(), plainHTTP, ocischeme.ProbeOptions{InsecureSkipTLSVerify: insecureSkipTLSVerify})
 	if err != nil {
 		return registryConnection{}, err
 	}
@@ -171,28 +168,29 @@ func setupRegistryAuth(ctx context.Context, repoRef string, plainHTTP, insecureS
 }
 
 func listRegistryTags(ctx context.Context, out io.Writer, conn registryConnection, plainHTTP, insecureSkipTLSVerify, fullRef, omitDigestTags bool) error {
-	ref, err := orasRegistry.ParseReference(conn.ref)
+	ref, err := ref.Parse(conn.ref)
 	if err != nil {
 		return fmt.Errorf("parsing repo %q: %w", conn.ref, err)
 	}
 
-	repo := &orasRemote.Repository{
-		Reference:       ref,
-		Client:          conn.client,
-		TagListPageSize: 1000,
+	repo, err := orasRemote.NewRepository(ref.Registry() + "/" + ref.Repository())
+	if err != nil {
+		return err
 	}
+	repo.Registry.Client = conn.client
+	repo.TagListPageSize = registryListTagPageSize
 
 	switch {
 	case conn.plainHTTPKnown:
-		repo.PlainHTTP = conn.plainHTTP
+		repo.Registry.PlainHTTP = conn.plainHTTP
 	case plainHTTP:
-		repo.PlainHTTP = true
+		repo.Registry.PlainHTTP = true
 	case dns.IsLocalOrPrivate(ref.Host()):
 		resolved, err := ocischeme.From(ctx).UsePlainHTTP(ctx, ref.Host(), ocischeme.ProbeOptions{InsecureSkipTLSVerify: insecureSkipTLSVerify})
 		if err != nil {
 			return fmt.Errorf("probing scheme for %s: %w", ref.Host(), err)
 		}
-		repo.PlainHTTP = resolved
+		repo.Registry.PlainHTTP = resolved
 	}
 
 	tags, err := orasRegistry.Tags(ctx, repo)
@@ -205,7 +203,7 @@ func listRegistryTags(ctx context.Context, out io.Writer, conn registryConnectio
 			continue
 		}
 		if fullRef {
-			fmt.Fprintf(out, "%s/%s:%s\n", ref.Registry, ref.Repository, tag)
+			fmt.Fprintf(out, "%s/%s:%s\n", ref.Registry(), ref.Repository(), tag)
 		} else {
 			fmt.Fprintln(out, tag)
 		}

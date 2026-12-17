@@ -14,28 +14,27 @@ import (
 	"testing"
 	"time"
 
+	"github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
 	corev1 "k8s.io/api/core/v1"
-	"oras.land/oras-go/v2/registry"
-	"oras.land/oras-go/v2/registry/remote"
 )
 
 type PublishCopySkeletonSuite struct {
 	suite.Suite
 	*require.Assertions
-	Reference   registry.Reference
+	Reference   ref.Reference
 	PackagesDir string
 }
 
@@ -52,7 +51,8 @@ func (suite *PublishCopySkeletonSuite) SetupSuite() {
 	suite.Assertions = require.New(suite.T())
 
 	// This port must match the registry URL in 15-import-everything/zarf.yaml
-	suite.Reference.Registry = testutil.SetupInMemoryRegistry(testutil.TestContext(suite.T()), suite.T(), 31888)
+	address := testutil.SetupInMemoryRegistry(testutil.TestContext(suite.T()), suite.T(), 31888)
+	suite.Reference = testutil.OCIReference(suite.T(), address, "", "", "")
 	suite.PackagesDir = suite.T().TempDir()
 	// Setup the package paths after e2e has been initialized
 	importEverythingPath = filepath.Join(suite.PackagesDir, fmt.Sprintf("zarf-package-import-everything-%s-0.0.1.tar.zst", e2e.Arch))
@@ -194,29 +194,28 @@ func (suite *PublishCopySkeletonSuite) Test_3_Copy() {
 	stdOut, stdErr, err := e2e.Zarf(t, "package", "create", helmCharts, "-o", tmpdir, "--skip-sbom")
 	suite.NoError(err, stdOut, stdErr)
 	example := filepath.Join(tmpdir, fmt.Sprintf("zarf-package-helm-charts-%s-0.0.1.tar.zst", e2e.Arch))
-	stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", example, "oci://"+suite.Reference.Registry, "--plain-http")
+	stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", example, "oci://"+suite.Reference.Registry(), "--plain-http")
 	suite.NoError(err, stdOut, stdErr)
 
-	suite.Reference.Repository = "helm-charts"
-	suite.Reference.Reference = "0.0.1"
-	ref := suite.Reference.String()
+	suite.Reference = testutil.OCIReference(t, suite.Reference.Registry(), "helm-charts", "0.0.1", "")
+	ref := suite.Reference
 
 	dstRegistry := testutil.SetupInMemoryRegistry(testutil.TestContext(t), t, 31890)
-	dstRef := strings.Replace(ref, suite.Reference.Registry, dstRegistry, 1)
+	dstRef := testutil.OCIReference(t, dstRegistry, ref.Repository(), ref.Tag(), "")
 	ctx := testutil.TestContext(t)
 	ctx = logger.WithContext(ctx, test.GetLogger(t))
 
-	src, err := zoci.NewRemote(ctx, ref, oci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
+	src, err := zoci.NewRemote(ctx, ref, zoci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)
 
-	dst, err := zoci.NewRemote(ctx, dstRef, oci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
+	dst, err := zoci.NewRemote(ctx, dstRef, zoci.PlatformForArch(e2e.Arch), zoci.RemoteClientOptions{
 		RemoteOptions: types.RemoteOptions{PlainHTTP: true},
 	})
 	suite.NoError(err)
 
-	reg, err := remote.NewRegistry(strings.Split(dstRef, "/")[0])
+	reg, err := remote.NewRegistry(dstRef.Registry())
 	suite.NoError(err)
 	reg.PlainHTTP = true
 	attempt := 0

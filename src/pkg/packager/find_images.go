@@ -19,6 +19,8 @@ import (
 	flux "github.com/fluxcd/source-controller/api/v1"
 	"github.com/goccy/go-yaml"
 	"github.com/google/go-containerregistry/pkg/crane"
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/config"
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
@@ -27,6 +29,9 @@ import (
 	"github.com/zarf-dev/zarf/src/internal/packager/template"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
+	"github.com/zarf-dev/zarf/src/pkg/ocischeme"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
 	"github.com/zarf-dev/zarf/src/pkg/state"
@@ -482,40 +487,23 @@ func findImages(ctx context.Context, pkg api.Package, resourceSet *load.Resource
 			"resourcesCount", len(resources),
 			"duration", time.Since(imgCompStart))
 
-		if !opts.SkipCosign {
-			cosignHosts := map[string]struct{}{}
+		if !opts.SkipCosign && len(scan.Matches) > 0 {
+			imgStart := time.Now()
+			l.Info("looking up cosign artifacts for discovered images", "count", len(scan.Matches))
+
+			var cosignMatches []ImageMatch
 			for _, match := range scan.Matches {
-				parsed, parseErr := transform.ParseImageRef(match.Image.Name)
-				if parseErr != nil {
-					return nil, fmt.Errorf("could not parse image reference for cosign pre-auth %s: %w", match.Image.Name, parseErr)
+				l.Debug("looking up cosign artifacts for image", "name", match.Image.Name)
+				cosignArtifacts, err := findCosignArtifacts(ctx, match.Image.Name, opts.RemoteOptions)
+				if err != nil {
+					return nil, fmt.Errorf("could not lookup the cosign artifacts for image %s: %w", match.Image.Name, err)
 				}
-				cosignHosts[parsed.Host] = struct{}{}
-			}
-
-			cosignClient, err := images.NewAuthClientFromDocker(ctx, opts.InsecureSkipTLSVerify, 0, cosignHosts)
-			if err != nil {
-				return nil, err
-			}
-
-			// Handle cosign artifact lookups
-			if len(scan.Matches) > 0 {
-				imgStart := time.Now()
-				l.Info("looking up cosign artifacts for discovered images", "count", len(scan.Matches))
-
-				var cosignMatches []ImageMatch
-				for _, match := range scan.Matches {
-					l.Debug("looking up cosign artifacts for image", "name", match.Image.Name)
-					cosignArtifacts, err := utils.GetCosignArtifacts(ctx, match.Image.Name, cosignClient, opts.RemoteOptions)
-					if err != nil {
-						return nil, fmt.Errorf("could not lookup the cosign artifacts for image %s: %w", match.Image.Name, err)
-					}
-					for _, artifact := range cosignArtifacts {
-						cosignMatches = append(cosignMatches, ImageMatch{Image: api.Image{Name: artifact}, MatchType: MatchCosign})
-					}
+				for _, artifact := range cosignArtifacts {
+					cosignMatches = append(cosignMatches, ImageMatch{Image: api.Image{Name: artifact}, MatchType: MatchCosign})
 				}
-				scan.Matches = append(scan.Matches, cosignMatches...)
-				l.Debug("done looking up cosign artifacts for discovered images", "duration", time.Since(imgStart))
 			}
+			scan.Matches = append(scan.Matches, cosignMatches...)
+			l.Debug("done looking up cosign artifacts for discovered images", "duration", time.Since(imgStart))
 		}
 
 		componentImageScans = append(componentImageScans, scan)
@@ -534,6 +522,51 @@ func findImages(ctx context.Context, pkg api.Package, resourceSet *load.Resource
 	}
 
 	return componentImageScans, nil
+}
+
+func findCosignArtifacts(ctx context.Context, image string, opts types.RemoteOptions) ([]string, error) {
+	source, err := ref.Parse(image)
+	if err != nil {
+		return nil, err
+	}
+
+	l := logger.From(ctx)
+	var plainHTTP bool
+	if opts.PlainHTTP {
+		plainHTTP, err = ocischeme.From(ctx).UsePlainHTTP(ctx, source.Host(), ocischeme.ProbeOptions{InsecureSkipTLSVerify: opts.InsecureSkipTLSVerify})
+		if err != nil {
+			l.Debug("could not reach registry for cosign artifact lookup", "image", image, "error", err)
+			return nil, nil
+		}
+	}
+
+	remote, err := oci.NewRemote(ctx, source, ocispec.Platform{}, oci.RemoteOptions{
+		PlainHTTP:             plainHTTP,
+		InsecureSkipTLSVerify: opts.InsecureSkipTLSVerify,
+	})
+	if err != nil {
+		return nil, err
+	}
+	subject := digest.Digest(source.Digest())
+	if subject == "" {
+		// The tag may identify a multi-platform index with its own artifacts.
+		desc, err := remote.Repo().Resolve(ctx, source.GetReference())
+		if err != nil {
+			l.Debug("could not resolve image for cosign artifact lookup", "image", image, "error", err)
+			return nil, nil
+		}
+		subject = desc.Digest
+	}
+
+	artifacts, err := remote.FindCosignArtifacts(ctx, subject, oci.CosignSignature, oci.CosignAttestation)
+	if err != nil {
+		return nil, err
+	}
+	references := make([]string, 0, len(artifacts))
+	for _, artifact := range artifacts {
+		references = append(references, artifact.Reference.String())
+	}
+	return references, nil
 }
 
 func isHelmTestResource(resource *unstructured.Unstructured) bool {

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-// Package zoci contains functions for interacting with Zarf packages stored in OCI registries.
 package zoci
 
 import (
@@ -17,17 +16,19 @@ import (
 	"time"
 
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	orasv3 "github.com/oras-project/oras-go/v3"
+	"github.com/oras-project/oras-go/v3/content/file"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // The legacy SDK retains this type in its public API.
+	ociv2 "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"oras.land/oras-go/v2/content"
-	"oras.land/oras-go/v2/content/file"
 )
 
 var (
@@ -64,11 +65,10 @@ func (r *Remote) PullPackage(ctx context.Context, destinationDir string, concurr
 	copyOpts := r.GetDefaultCopyOpts()
 	copyOpts.Concurrency = concurrency
 
-	trackedDst := images.NewTrackedTarget(dst, layerSize, images.DefaultReport(r.Log(), "package pull in progress", r.Repo().Reference.String()))
-	trackedDst.StartReporting(ctx)
-	defer trackedDst.StopReporting()
-
-	err = r.CopyToTarget(ctx, layersToPull, trackedDst.CopyTarget(), copyOpts)
+	report := ociv2.DefaultReport(r.Log(), "package pull in progress", r.Repo().Reference.String())
+	err = ociv2.WithCopyProgress(ctx, dst, layerSize, report, func(target orasv3.Target) error {
+		return r.CopyToTarget(ctx, layersToPull, target, copyOpts)
+	})
 	if err != nil {
 		return nil, err
 	}

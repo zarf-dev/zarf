@@ -15,10 +15,9 @@ import (
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/internal/checksum"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 	"github.com/zarf-dev/zarf/src/types"
-	"oras.land/oras-go/v2/registry"
 )
 
 type nilComponentFilter struct{}
@@ -83,11 +82,8 @@ components:
 	})
 	require.NoError(t, err)
 
-	registryRef := registry.Reference{
-		Registry:   testutil.SetupInMemoryRegistryDynamic(ctx, t),
-		Repository: "granular-resources",
-	}
-	packageRef, err := PublishPackage(ctx, sourceLayout, registryRef, PublishPackageOptions{
+	registryRef := testutil.OCINamespace(t, testutil.SetupInMemoryRegistryDynamic(ctx, t), "granular-resources")
+	published, err := PublishPackageToRegistry(ctx, sourceLayout, registryRef, PublishPackageOptions{
 		OCIConcurrency: 3,
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 	})
@@ -103,7 +99,7 @@ components:
 		}
 	}
 
-	attachmentsLayout, err := LoadPackage(ctx, packageRef.String(), loadOptions(zoci.LayerSelection{
+	attachmentsLayout, err := LoadPackage(ctx, published.Reference.String(), loadOptions(zoci.LayerSelection{
 		Attachments: &zoci.AttachmentSelection{Keys: []string{"first"}},
 	}))
 	require.NoError(t, err)
@@ -120,7 +116,7 @@ components:
 	require.Equal(t, resources[firstAttachmentPath], attachmentsContents)
 	require.NoFileExists(t, filepath.Join(attachmentsOutput, "second-README.md"))
 
-	sbomLayout, err := LoadPackage(ctx, packageRef.String(), loadOptions(zoci.LayerSelection{
+	sbomLayout, err := LoadPackage(ctx, published.Reference.String(), loadOptions(zoci.LayerSelection{
 		SBOMs: &zoci.SBOMSelection{Keys: []string{"metrics"}},
 	}))
 	require.NoError(t, err)
@@ -137,7 +133,7 @@ components:
 	require.Equal(t, resources[sbomResourcePath], sbomContents)
 	require.NoFileExists(t, filepath.Join(sbomOutput, "files", "logs.json"))
 
-	emptyComponentLayout, err := LoadPackage(ctx, packageRef.String(), LoadOptions{
+	emptyComponentLayout, err := LoadPackage(ctx, published.Reference.String(), LoadOptions{
 		Architecture:         "amd64",
 		CachePath:            t.TempDir(),
 		Filter:               nilComponentFilter{},

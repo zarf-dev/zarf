@@ -21,7 +21,7 @@ func TestComponentPublish(t *testing.T) {
 	registryURL := testutil.SetupInMemoryRegistryDynamic(testutil.TestContext(t), t)
 	privateKey := filepath.Join("src", "test", "packages", "zarf-test.prv-key")
 	publicKey := filepath.Join("src", "test", "packages", "zarf-test.pub")
-	stdOut, stdErr, err := e2e.Zarf(t, "component", "publish", componentPath, "oci://"+registryURL, "--plain-http", "--signing-key", privateKey)
+	stdOut, stdErr, err := e2e.Zarf(t, "component", "publish", componentPath, registryURL, "--plain-http", "--signing-key", privateKey)
 	require.NoError(t, err, stdOut, stdErr)
 
 	componentSource := registryURL + "/published-component:0.0.1"
@@ -33,10 +33,13 @@ func TestComponentPublish(t *testing.T) {
 	})
 
 	t.Run("re-sign published component", func(t *testing.T) {
-		stdOut, stdErr, err := e2e.Zarf(t, "component", "sign", componentSource, "--plain-http", "--signing-key", privateKey, "--confirm")
+		secondPrivateKey := filepath.Join("src", "pkg", "packager", "testdata", "publish", "cosign.key")
+		secondPublicKey := filepath.Join("src", "pkg", "packager", "testdata", "publish", "cosign.pub")
+		stdOut, stdErr, err := e2e.Zarf(t, "component", "sign", componentSource, "--plain-http",
+			"--signing-key", secondPrivateKey, "--signing-key-pass", "password", "--confirm")
 		require.NoError(t, err, stdOut, stdErr)
 
-		stdOut, stdErr, err = e2e.Zarf(t, "component", "verify", componentSource, "--plain-http", "--key", publicKey)
+		stdOut, stdErr, err = e2e.Zarf(t, "component", "verify", componentSource, "--plain-http", "--key", secondPublicKey)
 		require.NoError(t, err, stdOut, stdErr)
 		require.Contains(t, stdErr, "component signature verification")
 		require.Contains(t, stdErr, "PASSED")

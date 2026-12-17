@@ -16,7 +16,7 @@ import (
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // Exercise the legacy OCI types exposed by this package.
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -64,7 +64,7 @@ func TestPushPackage(t *testing.T) {
 func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 	ctx := testutil.TestContext(t)
 	address := testutil.SetupInMemoryRegistryDynamic(ctx, t)
-	repo := testutil.NewRepo(t, address+"/multi-component:0.0.1")
+	repo := testutil.NewRepo(t, address+"/multi-component")
 	proxy := httputil.NewSingleHostReverseProxy(&url.URL{Scheme: "http", Host: address})
 
 	// Return a 404 on the first read of a manifest after it is uploaded by
@@ -87,8 +87,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		proxy.ServeHTTP(w, r)
 	}))
 	t.Cleanup(server.Close)
-	destination := repo.Reference
-	destination.Registry = strings.TrimPrefix(server.URL, "http://")
+	destination := testutil.OCIReference(t, server.Listener.Addr().String(), "multi-component", "0.0.1", "")
 
 	expected := map[string]string{}
 	for _, arch := range []string{"amd64", "arm64"} {
@@ -113,12 +112,12 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		require.Equal(t, pkgLayout.Digest(), desc.Digest.String())
 		manifest, err := oci.FetchUnmarshal[oci.Manifest](ctx, repo, json.Unmarshal, desc)
 		require.NoError(t, err)
-		localManifest, err := pkgLayout.Manifest()
+		localManifest, err := pkgLayout.Manifest() //nolint:staticcheck // Compare the legacy manifest returned by the SDK.
 		require.NoError(t, err)
 		require.Equal(t, *localManifest, manifest)
 	}
 
-	desc, err := repo.Resolve(ctx, repo.Reference.Reference)
+	desc, err := repo.Resolve(ctx, destination.Tag())
 	require.NoError(t, err)
 	index, err := oci.FetchUnmarshal[ocispec.Index](ctx, repo, json.Unmarshal, desc)
 	require.NoError(t, err)

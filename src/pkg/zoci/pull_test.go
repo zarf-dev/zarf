@@ -18,7 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/images"
-	"github.com/zarf-dev/zarf/src/pkg/oci"
+	"github.com/zarf-dev/zarf/src/pkg/oci" //nolint:staticcheck // Exercise the legacy OCI types exposed by this package.
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
@@ -28,7 +28,6 @@ import (
 	_ "modernc.org/sqlite"
 	"oras.land/oras-go/v2"
 	"oras.land/oras-go/v2/registry"
-	"oras.land/oras-go/v2/registry/remote"
 )
 
 func createRegistry(ctx context.Context, t *testing.T) registry.Reference {
@@ -55,7 +54,7 @@ func publishAndConnect(ctx context.Context, t *testing.T, srcPath string) (*zoci
 	pkgLayout, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
 	require.NoError(t, err)
 
-	packageRef, err := packager.PublishPackage(ctx, pkgLayout, registryRef, packager.PublishPackageOptions{
+	packageRef, err := packager.PublishPackage(ctx, pkgLayout, registryRef, packager.PublishPackageOptions{ //nolint:staticcheck // Exercise publishing through the legacy SDK.
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,
 	})
@@ -154,7 +153,7 @@ func publishPackage(ctx context.Context, t *testing.T, packagePath, upstream str
 	t.Cleanup(func() { os.Remove(pkgLayout.Definition().Metadata.Name) }) //nolint:errcheck
 
 	dstRef := registry.Reference{Registry: upstream, Repository: "zarf-packages"}
-	packageRef, err := packager.PublishPackage(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
+	packageRef, err := packager.PublishPackage(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{ //nolint:staticcheck // Exercise publishing through the legacy SDK.
 		RemoteOptions:  types.RemoteOptions{PlainHTTP: true},
 		OCIConcurrency: 3,
 	})
@@ -328,7 +327,7 @@ func buildAndPublishPackage(ctx context.Context, t *testing.T, imageRef, upstrea
 }
 
 // expectedLayerPaths walks the OCI graph rooted at rootDigest in repo and returns every blob path that LayersFromImages should emit.
-func expectedLayerPaths(ctx context.Context, t *testing.T, repo *remote.Repository, rootDigest string) []string {
+func expectedLayerPaths(ctx context.Context, t *testing.T, repo oras.ReadOnlyTarget, rootDigest string) []string {
 	t.Helper()
 	blobDir := path.Join(layout.ImagesDir, "blobs", "sha256")
 	paths := []string{

@@ -13,13 +13,13 @@ import (
 
 	godigest "github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3/errdef"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/convert"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
-	"oras.land/oras-go/v2/errdef"
 )
 
 func TestAnnotationsFromMetadata(t *testing.T) {
@@ -130,7 +130,7 @@ attachments:
 
 	p := &PackageLayout{dirPath: dir}
 	require.NoError(t, p.computeManifest(context.Background()))
-	manifest, err := p.Manifest()
+	manifest, err := p.OCIManifest()
 	require.NoError(t, err)
 
 	descriptors := map[string]ocispec.Descriptor{}
@@ -192,7 +192,7 @@ func TestComputeManifest_UsesDefinitionAPIVersionForConfig(t *testing.T) {
 	p := &PackageLayout{dirPath: dir}
 	require.NoError(t, p.computeManifest(context.Background()))
 
-	manifest, err := p.Manifest()
+	manifest, err := p.OCIManifest()
 	require.NoError(t, err)
 	config, err := p.Fetch(context.Background(), manifest.Config)
 	require.NoError(t, err)

@@ -16,6 +16,7 @@ import (
 	goyaml "github.com/goccy/go-yaml"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	internalv1beta1 "github.com/zarf-dev/zarf/src/internal/api/v1beta1"
@@ -23,7 +24,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/lint"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/types"
 )
 
@@ -248,7 +249,11 @@ func selectImportVariant(ctx context.Context, imp v1beta1.ComponentImport, specD
 }
 
 func (c remoteReferenceCache) load(ctx context.Context, importURL, arch string, remoteOptions zoci.RemoteClientOptions) (loadedComponentConfig, error) {
-	remote, err := zoci.NewRemote(ctx, importURL, ocispec.Platform{Architecture: arch}, remoteOptions)
+	ref, err := ref.Parse(importURL)
+	if err != nil {
+		return loadedComponentConfig{}, fmt.Errorf("failed to parse OCI reference %q: %w", importURL, err)
+	}
+	remote, err := zoci.NewRemote(ctx, ref, ocispec.Platform{Architecture: arch}, remoteOptions)
 	if err != nil {
 		return loadedComponentConfig{}, err
 	}

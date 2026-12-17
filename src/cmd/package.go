@@ -25,7 +25,7 @@ import (
 	"github.com/spf13/viper"
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
-	"oras.land/oras-go/v2/registry"
+	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/convert"
@@ -45,7 +45,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
-	"github.com/zarf-dev/zarf/src/pkg/zoci"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 )
 
 func newPackageCommand(architecture *architectureOptions) *cobra.Command {
@@ -1848,7 +1848,7 @@ func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions)
 
 func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 	packageSource := args[0]
-	packageDestination := zoci.NormalizeOCISource(args[1])
+	packageDestination := args[1]
 	ctx := cmd.Context()
 	l := logger.From(ctx)
 	v := getViper()
@@ -1857,19 +1857,13 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		packageSource = zoci.NormalizeOCISource(packageSource)
 	}
 
-	if !helpers.IsOCIURL(packageDestination) {
+	if strings.Contains(packageDestination, "://") && !helpers.IsOCIURL(packageDestination) {
 		return errors.New("registry must be a valid OCI reference")
 	}
 
-	// Destination Repository
-	parts := strings.Split(strings.TrimPrefix(packageDestination, helpers.OCIURLPrefix), "/")
-	dstRef := registry.Reference{
-		Registry:   parts[0],
-		Repository: strings.Join(parts[1:], "/"),
-	}
-	err := dstRef.ValidateRegistry()
+	destination, err := ref.ParseNamespace(packageDestination)
 	if err != nil {
-		return err
+		return fmt.Errorf("invalid publishing destination: %w", err)
 	}
 
 	cachePath, err := getCachePath(ctx)
@@ -1877,12 +1871,12 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		return err
 	}
 
-	destinationTLS, err := o.destinationRegistryTLS.readForOCI(packageDestination)
+	destinationTLS, err := o.destinationRegistryTLS.readForOCI(helpers.OCIURLPrefix + destination.String())
 	if err != nil {
 		return fmt.Errorf("destination registry: %w", err)
 	}
 
-	// Skeleton package - call PublishSkeleton
+	// Publish a skeleton from a package definition.
 	if isSkeletonPackage {
 		skeletonOpts := packager.PublishSkeletonOptions{
 			DestinationRegistryTLS: destinationTLS,
@@ -1896,7 +1890,7 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			WithBuildMachineInfo:   o.withBuildMachineInfo,
 			Tag:                    o.tag,
 		}
-		pkgRef, err := packager.PublishSkeleton(ctx, packageSource, dstRef, skeletonOpts)
+		pkgRef, err := packager.PublishSkeletonToRegistry(ctx, packageSource, destination, skeletonOpts)
 		if err != nil {
 			return err
 		}
@@ -1925,23 +1919,17 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		}
 
 		// source registry reference
-		trimmed := strings.TrimPrefix(packageSource, helpers.OCIURLPrefix)
-		srcRef, err := registry.ParseReference(trimmed)
+		srcRef, err := ref.Parse(packageSource)
 		if err != nil {
 			return err
 		}
 
-		// Grab the package name and append it to the ref.repository to ensure package name and tag/digest match
-		srcRepoParts := strings.Split(srcRef.Repository, "/")
-		srcPackageName := srcRepoParts[len(srcRepoParts)-1]
-
-		dstRef.Repository = path.Join(dstRef.Repository, srcPackageName)
-		dstRef.Reference = srcRef.Reference
-		if o.tag != "" {
-			dstRef.Reference = o.tag
+		dstRef, err := ref.NewReference(destination.Registry(), path.Join(destination.Path(), path.Base(srcRef.Repository())), o.tag, "")
+		if err != nil {
+			return fmt.Errorf("failed to validate destination registry: %w", err)
 		}
 
-		return packager.PublishFromOCI(ctx, srcRef, dstRef, ociOpts)
+		return packager.CopyPackageToRegistry(ctx, srcRef, dstRef, ociOpts)
 	}
 
 	// Establish default stance
@@ -1972,19 +1960,19 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		Tag:            o.tag,
 	}
 
-	_, err = packager.PublishPackage(ctx, pkgLayout, dstRef, publishPackageOpts)
+	_, err = packager.PublishPackageToRegistry(ctx, pkgLayout, destination, publishPackageOpts)
 	return err
 }
 
 // printSkeletonImportExample prints components that import each component from the published skeleton.
 // It reads the definition back from the registry so it matches what was published without resolving imports again.
-func printSkeletonImportExample(ctx context.Context, pkgRef registry.Reference, remoteOpts zoci.RemoteClientOptions) error {
+func printSkeletonImportExample(ctx context.Context, pkgRef ref.Reference, remoteOpts zoci.RemoteClientOptions) error {
 	l := logger.From(ctx)
-	remote, err := zoci.NewRemote(ctx, pkgRef.String(), zoci.PlatformForSkeleton(), remoteOpts)
+	remote, err := zoci.NewRemote(ctx, pkgRef, zoci.PlatformForArch(v1alpha1.SkeletonArch), remoteOpts)
 	if err != nil {
 		return fmt.Errorf("unable to create remote for %s: %w", pkgRef, err)
 	}
-	pkg, err := remote.FetchZarfYAML(ctx)
+	pkg, err := remote.FetchPackageDefinition(ctx)
 	if err != nil {
 		return fmt.Errorf("unable to fetch the published package definition: %w", err)
 	}
@@ -1999,7 +1987,7 @@ func printSkeletonImportExample(ctx context.Context, pkgRef registry.Reference, 
 // skeletonImportExample returns components that import each component of pkg from the skeleton published at ref,
 // converted to v1alpha1 for user-facing serialization. Skeletons are v1alpha1-only, so this does not branch on
 // apiVersion like packageForDisplay.
-func skeletonImportExample(pkg api.Package, ref registry.Reference) []v1alpha1.ZarfComponent {
+func skeletonImportExample(pkg api.Package, ref ref.Reference) []v1alpha1.ZarfComponent {
 	ex := api.Package{Components: make([]api.Component, 0, len(pkg.Components))}
 	for _, c := range pkg.Components {
 		ex.Components = append(ex.Components, api.Component{
@@ -2159,25 +2147,24 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 		if helpers.IsOCIURL(packageSource) {
 			// For OCI sources, default to publishing back to the same OCI location
 			// Extract the repository portion (without package name and tag) from source
-			trimmed := strings.TrimPrefix(packageSource, helpers.OCIURLPrefix)
-			srcRef, err := registry.ParseReference(trimmed)
+			srcRef, err := ref.Parse(packageSource)
 			if err != nil {
 				return fmt.Errorf("failed to parse source OCI reference: %w", err)
 			}
-			if srcRef.ValidateReferenceAsTag() == nil {
-				publishTag = srcRef.Reference
+			if srcRef.Digest() == "" {
+				publishTag = srcRef.Tag()
 			}
 
 			// Extract repository path without the package name
 			// e.g., "registry.com/namespace/package:tag" -> "registry.com/namespace"
-			repoParts := strings.Split(srcRef.Repository, "/")
+			repoParts := strings.Split(srcRef.Repository(), "/")
 			if len(repoParts) > 1 {
 				// Remove the last part (package name)
 				repoPath := strings.Join(repoParts[:len(repoParts)-1], "/")
-				outputDest = helpers.OCIURLPrefix + srcRef.Registry + "/" + repoPath
+				outputDest = helpers.OCIURLPrefix + srcRef.Registry() + "/" + repoPath
 			} else {
 				// Package is directly under registry (no namespace)
-				outputDest = helpers.OCIURLPrefix + srcRef.Registry
+				outputDest = helpers.OCIURLPrefix + srcRef.Registry()
 			}
 		} else {
 			// For file sources, use the same directory as the source
@@ -2248,13 +2235,12 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 	}
 
 	if helpers.IsOCIURL(outputDest) {
-		var dstRef registry.Reference
-		dstRef.Registry, dstRef.Repository, _ = strings.Cut(strings.TrimPrefix(outputDest, helpers.OCIURLPrefix), "/")
-		if err := dstRef.ValidateRegistry(); err != nil {
+		destination, err := ref.ParseNamespace(outputDest)
+		if err != nil {
 			return fmt.Errorf("invalid destination OCI reference: %w", err)
 		}
 		l.Info("signing and publishing package to OCI registry", "destination", outputDest)
-		_, err = packager.PublishPackage(ctx, pkgLayout, dstRef, packager.PublishPackageOptions{
+		_, err = packager.PublishPackageToRegistry(ctx, pkgLayout, destination, packager.PublishPackageOptions{
 			OCIConcurrency: o.ociConcurrency,
 			Retries:        o.retries,
 			RemoteOptions:  defaultRemoteOptions(),

@@ -4,6 +4,7 @@
 package packager
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/url"
 	"os"
@@ -16,6 +17,8 @@ import (
 	"github.com/go-git/go-git/v5/plumbing"
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/goccy/go-yaml"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3/registry/remote"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -23,9 +26,70 @@ import (
 
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/value"
 	"github.com/zarf-dev/zarf/src/test/testutil"
+	"github.com/zarf-dev/zarf/src/types"
 )
+
+func TestFindImagesDiscoversIndexSignaturesAndAttestations(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	const username, password = "registry-user", "registry-password"
+	address := testutil.SetupInMemoryRegistryTLSAuth(ctx, t, username, password)
+	dockerConfig := t.TempDir()
+	encodedAuth := base64.StdEncoding.EncodeToString([]byte(username + ":" + password))
+	config := fmt.Sprintf(`{"auths":{%q:{"auth":%q}}}`, address, encodedAuth)
+	require.NoError(t, os.WriteFile(filepath.Join(dockerConfig, "config.json"), []byte(config), 0o600))
+	t.Setenv("DOCKER_CONFIG", dockerConfig)
+
+	repository := address + "/example"
+	repo, err := remote.NewRepository(repository)
+	require.NoError(t, err)
+	repo.Registry.Client, err = oci.NewAuthClientFromDocker(ctx, true, 0, nil)
+	require.NoError(t, err)
+	manifest := testutil.PushSinglePlatformImage(ctx, t, repo, "amd64")
+	manifest.Platform = &ocispec.Platform{OS: "linux", Architecture: "amd64"}
+	index := testutil.PushIndex(ctx, t, repo, []ocispec.Descriptor{manifest})
+	require.NoError(t, repo.Tag(ctx, index, "v1"))
+	prefix := "sha256-" + index.Digest.Encoded()
+	for _, suffix := range []string{"sig", "att", "sbom"} {
+		require.NoError(t, repo.Tag(ctx, manifest, prefix+"."+suffix))
+	}
+
+	packagePath := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(packagePath, "zarf.yaml"), []byte(`kind: ZarfPackageConfig
+metadata:
+  name: scan
+components:
+  - name: app
+    manifests:
+      - name: app
+        files:
+          - pod.yaml
+`), 0o600))
+	pod := fmt.Sprintf(`apiVersion: v1
+kind: Pod
+metadata:
+  name: app
+spec:
+  containers:
+    - name: app
+      image: %s:v1
+`, repository)
+	require.NoError(t, os.WriteFile(filepath.Join(packagePath, "pod.yaml"), []byte(pod), 0o600))
+
+	scans, err := FindImages(ctx, packagePath, FindImagesOptions{
+		CachePath:     t.TempDir(),
+		RemoteOptions: types.RemoteOptions{InsecureSkipTLSVerify: true},
+	})
+	require.NoError(t, err)
+	require.Len(t, scans, 1)
+	require.ElementsMatch(t, []ImageMatch{
+		{Image: api.Image{Name: repository + ":v1"}, MatchType: MatchDefinite},
+		{Image: api.Image{Name: repository + ":" + prefix + ".sig"}, MatchType: MatchCosign},
+		{Image: api.Image{Name: repository + ":" + prefix + ".att"}, MatchType: MatchCosign},
+	}, scans[0].Matches)
+}
 
 func TestFindImages(t *testing.T) {
 	t.Parallel()
