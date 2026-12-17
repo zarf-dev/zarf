@@ -69,7 +69,7 @@ $ zarf package mirror-resources zarf-package-my-app-amd64-1.0.0.tar.zst --repos 
       --insecure-ignore-tlog                    Skip Rekor transparency log inclusion verification. Default true for air-gap. Auto-disabled when keyless identity flags are set (keyless signatures require Rekor inclusion proof to remain verifiable past certificate expiry). (default true)
   -k, --key string                              Path to public key file for validating signed packages
       --no-img-checksum                         Turns off the addition of a checksum to image tags (as would be used by the Zarf Agent) while mirroring images.
-      --oci-chunk-size string                   Target chunk size for OCI uploads (for example, 8Mi). Only blobs larger than this size are chunked. (default "0")
+      --oci-chunk-size string                   Target chunk size for OCI uploads (for example, 8M or 16Mi). Only blobs larger than this size are chunked. (default "0")
       --oci-concurrency int                     Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries. (default 6)
       --registry-push-password string           Password for the push-user to connect to the registry
       --registry-push-username string           Username to access to the registry Zarf is configured to use (default "zarf-push")

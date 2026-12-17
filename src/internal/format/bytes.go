@@ -78,14 +78,27 @@ func ByteFormat(in float64, precision int) string {
 	return vFmt + " " + u
 }
 
-// ParseBytes parses a Kubernetes quantity such as 1000 or 8Mi as a whole byte count.
-// Decimal exponents are disallowed.
+// ParseBytes parses a whole byte count within int64 range. A plain number or
+// the B suffix specifies bytes. Decimal suffixes are kB, KB, MB, GB, TB, PB,
+// and EB. Binary suffixes are KiB, MiB, GiB, TiB, PiB, and EiB.
+//
+// Suffixes are case-sensitive. [Kubernetes quantity] suffixes such as k, M,
+// and Mi are also accepted. Decimal exponent notation is unsupported.
+//
+// [Kubernetes quantity]: https://kubernetes.io/docs/reference/kubernetes-api/definitions/quantity-resource/
 func ParseBytes(value string) (int64, error) {
+	number := strings.TrimRight(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
+	switch value[len(number):] {
+	case "KB", "kB":
+		value = number + "k"
+	case "B", "MB", "GB", "TB", "PB", "EB", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB":
+		value = strings.TrimSuffix(value, "B")
+	}
+
 	if bytes, err := strconv.ParseInt(value, 10, 64); err == nil {
 		return bytes, nil
 	}
 
-	number := strings.TrimRight(value, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ")
 	if !strings.ContainsAny(number, "0123456789") {
 		return 0, errors.New("size must contain a number")
 	}

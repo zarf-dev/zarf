@@ -57,7 +57,7 @@ $ zarf package sign zarf-package-demo-amd64-1.0.0.tar.zst --signing-key awskms:/
       --insecure-ignore-tlog                    Skip Rekor transparency log inclusion verification. Default true for air-gap. Auto-disabled when keyless identity flags are set (keyless signatures require Rekor inclusion proof to remain verifiable past certificate expiry). (default true)
   -k, --key string                              Public key to verify the existing signature before re-signing (optional)
       --keyless                                 Sign without a private key using Sigstore's keyless flow (Fulcio/OIDC)
-      --oci-chunk-size string                   Target chunk size for OCI uploads (for example, 8Mi). Only blobs larger than this size are chunked. (default "0")
+      --oci-chunk-size string                   Target chunk size for OCI uploads (for example, 8M or 16Mi). Only blobs larger than this size are chunked. (default "0")
       --oci-concurrency int                     Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries. (default 6)
       --oidc-client-id string                   OIDC client ID used when requesting an identity token. Override for private Sigstore deployments. (default "sigstore")
       --oidc-issuer string                      OIDC issuer URL used to obtain an identity token for keyless signing. Override for private Sigstore deployments. (default "https://oauth2.sigstore.dev/auth")
