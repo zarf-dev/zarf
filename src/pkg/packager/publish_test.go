@@ -732,4 +732,52 @@ func TestCopyPackageToRegistryByDigest(t *testing.T) {
 		require.NoError(t, err)
 		require.False(t, exists)
 	})
+
+	t.Run("verifies every platform before copying the full index", func(t *testing.T) {
+		signOpts := signing.DefaultSignBlobOptions()
+		signOpts.Key = filepath.Join("testdata", "publish", "cosign.key")
+		signOpts.Password = "password"
+		verifyOpts := signing.DefaultVerifyBlobOptions()
+		verifyOpts.Key = filepath.Join("testdata", "publish", "cosign.pub")
+		copyOpts := opts
+		copyOpts.Verification = &CopyPackageVerificationOptions{
+			Strategy:          layout.VerifyAlways,
+			VerifyBlobOptions: &verifyOpts,
+			CachePath:         t.TempDir(),
+		}
+		signPlatform := func(architecture string) {
+			t.Helper()
+			pkg, err := LoadPackage(ctx, source.String(), LoadOptions{
+				Architecture:  architecture,
+				CachePath:     t.TempDir(),
+				RemoteOptions: remoteOptions,
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
+			require.NoError(t, pkg.SignPackage(ctx, &signOpts))
+			_, err = PublishPackageToRegistry(ctx, pkg, sourceNamespace, PublishPackageOptions{RemoteOptions: remoteOptions})
+			require.NoError(t, err)
+		}
+		dst := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), source.Repository(), "", "")
+		destination := testutil.NewRepo(t, dst.Registry()+"/"+dst.Repository())
+
+		signPlatform("amd64")
+		mixedIndex, err := repo.Resolve(ctx, source.Tag())
+		require.NoError(t, err)
+		mixedSource := testutil.OCIReference(t, source.Registry(), source.Repository(), "", mixedIndex.Digest.String())
+		require.ErrorContains(t, CopyPackageToRegistry(ctx, mixedSource, dst, copyOpts), "package is not signed")
+		exists, err := destination.Exists(ctx, mixedIndex)
+		require.NoError(t, err)
+		require.False(t, exists)
+
+		signPlatform("arm64")
+		signedIndex, err := repo.Resolve(ctx, source.Tag())
+		require.NoError(t, err)
+		signedSource := testutil.OCIReference(t, source.Registry(), source.Repository(), "", signedIndex.Digest.String())
+		require.NoError(t, CopyPackageToRegistry(ctx, signedSource, dst, copyOpts))
+		root, report, err := oras.Verify(ctx, destination, signedIndex.Digest.String(), oras.DefaultVerifyOptions)
+		require.NoError(t, err)
+		require.Equal(t, signedIndex.Digest, root.Digest)
+		require.Empty(t, report.Failed)
+	})
 }

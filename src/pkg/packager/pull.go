@@ -123,7 +123,7 @@ type pullOCIOptions struct {
 	layout.VerificationStrategy
 }
 
-func pullOCI(ctx context.Context, opts pullOCIOptions) (_ *layout.PackageLayout, err error) {
+func pullOCI(ctx context.Context, opts pullOCIOptions) (*layout.PackageLayout, error) {
 	if opts.Shasum != "" {
 		opts.Source = fmt.Sprintf("%s@sha256:%s", opts.Source, opts.Shasum)
 	}
@@ -141,6 +141,10 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (_ *layout.PackageLayout,
 	if err != nil {
 		return nil, fmt.Errorf("could not find package %s with architecture %s: %w", opts.Source, platform.Architecture, err)
 	}
+	return loadOCIManifest(ctx, remote, desc, root, opts)
+}
+
+func loadOCIManifest(ctx context.Context, remote *zoci.Remote, desc ocispec.Descriptor, root *ocispec.Manifest, opts pullOCIOptions) (_ *layout.PackageLayout, err error) {
 	pkg, err := zoci.FetchPackageDefinition(ctx, root, remote)
 	if err != nil {
 		return nil, err

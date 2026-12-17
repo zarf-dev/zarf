@@ -5,15 +5,22 @@ package packager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
 	"time"
 
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3/content"
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci/spec"
+	oci "github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
@@ -60,10 +67,9 @@ type CopyPackageVerificationOptions struct {
 
 // CopyPackageToRegistry copies a package between OCI repositories. It publishes
 // under the destination selector when present, then falls back to the source tag
-// or digest. With verification enabled, only the selected platform is copied, and
-// an index referenced by digest alone requires a destination tag or platform digest.
-// Without verification, a destination digest preserves the complete source graph
-// and must match its root digest.
+// or digest. A tag copies the selected architecture. A digest preserves the
+// complete source graph and must match its root digest. When verification is
+// enabled, every package manifest in the copied graph is checked.
 func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Reference, opts PublishFromOCIOptions) (err error) {
 	l := logger.From(ctx)
 	start := time.Now()
@@ -97,27 +103,25 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 
 	arch := helpers.ResolveArch(opts.Architecture)
 	if verification := opts.Verification; verification != nil && verification.Strategy != layout.VerifyNever {
-		pkg, err := LoadPackage(ctx, helpers.OCIURLPrefix+src.String(), LoadOptions{
+		cachePath, err := utils.ResolveCachePath(verification.CachePath)
+		if err != nil {
+			return err
+		}
+		verifiedDigest, err := verifyCopySource(ctx, src, dst, pullOCIOptions{
+			Source:               src.String(),
 			Architecture:         arch,
-			CachePath:            verification.CachePath,
 			LayerSelection:       &zoci.LayerSelection{},
 			OCIConcurrency:       opts.OCIConcurrency,
-			RegistryTLS:          opts.SourceRegistryTLS,
-			RemoteOptions:        opts.RemoteOptions,
 			VerificationStrategy: verification.Strategy,
 			VerifyBlobOptions:    verification.VerifyBlobOptions,
+			RemoteClientOptions: zoci.RemoteClientOptions{
+				CachePath:     cachePath,
+				RegistryTLS:   opts.SourceRegistryTLS,
+				RemoteOptions: opts.RemoteOptions,
+			},
 		})
 		if err != nil {
 			return fmt.Errorf("unable to verify source package: %w", err)
-		}
-		verifiedDigest := pkg.Digest()
-		if err := pkg.Cleanup(); err != nil {
-			return fmt.Errorf("unable to clean up source package: %w", err)
-		}
-
-		// FIXME: unsure if I'll keep
-		if dst.GetReference() == "" && src.Tag() == "" && src.Digest() != verifiedDigest {
-			return errors.New("publishing a verified platform from an OCI index referenced by digest requires a destination tag or platform digest")
 		}
 		// A source tag may move between verification and copying.
 		src, err = ref.NewReference(src.Registry(), src.Repository(), src.Tag(), verifiedDigest)
@@ -155,6 +159,90 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 	}
 
 	l.Debug("publisher2.PublishOCI done", "duration", time.Since(start))
+	return nil
+}
+
+func verifyCopySource(ctx context.Context, src, dst ref.Reference, opts pullOCIOptions) (string, error) {
+	destinationDigest := dst.Digest()
+	if dst.GetReference() == "" && src.Tag() == "" {
+		destinationDigest = src.Digest()
+	}
+	if destinationDigest == "" {
+		pkg, err := pullOCI(ctx, opts)
+		if err != nil {
+			return "", err
+		}
+		return pkg.Digest(), pkg.Cleanup()
+	}
+
+	remote, err := zoci.NewRemote(ctx, src, zoci.PlatformForArch(opts.Architecture), opts.RemoteClientOptions)
+	if err != nil {
+		return "", err
+	}
+	// Resolve the exact index or manifest without selecting an architecture.
+	root, err := remote.Repo().Resolve(ctx, src.GetReference())
+	if err != nil {
+		return "", err
+	}
+	if root.Digest.String() != destinationDigest {
+		return "", fmt.Errorf("destination digest %s does not match source digest %s", destinationDigest, root.Digest)
+	}
+	if err := verifyCopyGraph(ctx, remote, root, opts); err != nil {
+		return "", err
+	}
+	return root.Digest.String(), nil
+}
+
+func verifyCopyGraph(ctx context.Context, remote *zoci.Remote, root ocispec.Descriptor, opts pullOCIOptions) error {
+	pending := []ocispec.Descriptor{root}
+	seen := make(map[digest.Digest]ocispec.Descriptor)
+	for len(pending) > 0 {
+		desc := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		if previous, ok := seen[desc.Digest]; ok {
+			if !content.Equal(previous, desc) {
+				return fmt.Errorf("inconsistent OCI descriptors for %s", desc.Digest)
+			}
+			continue
+		}
+		seen[desc.Digest] = desc
+
+		switch {
+		// FIXME: unsure if indexes make sense in this context
+		case images.IsIndex(desc.MediaType):
+			if err := spec.ValidateDescriptor(desc); err != nil {
+				return err
+			}
+			index, err := oci.FetchUnmarshal[ocispec.Index](ctx, remote, json.Unmarshal, desc)
+			if err != nil {
+				return fmt.Errorf("reading index %s: %w", desc.Digest, err)
+			}
+			if index.SchemaVersion != 2 || len(index.Manifests) == 0 {
+				return fmt.Errorf("invalid package index %s: expected a schema version 2 index with manifests", desc.Digest)
+			}
+			pending = append(pending, index.Manifests...)
+			if index.Subject != nil {
+				pending = append(pending, *index.Subject)
+			}
+		case images.IsManifest(desc.MediaType):
+			manifest, err := remote.FetchManifest(ctx, desc)
+			if err != nil {
+				return err
+			}
+			pkg, err := loadOCIManifest(ctx, remote, desc, manifest, opts)
+			if err != nil {
+				return fmt.Errorf("verifying manifest %s: %w", desc.Digest, err)
+			}
+			if err := pkg.Cleanup(); err != nil {
+				return err
+			}
+			if manifest.Subject != nil {
+				pending = append(pending, *manifest.Subject)
+			}
+		default:
+			return fmt.Errorf("unexpected media type %q for %s in package graph", desc.MediaType, desc.Digest)
+		}
+	}
 	return nil
 }
 
