@@ -192,6 +192,9 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (_ *layout.PackageLayout,
 		IsPartial:            len(root.Layers) != len(layersToPull),
 		Filter:               opts.Filter,
 	}
+	if layoutOpts.IsPartial {
+		layoutOpts.ManifestLayers = root.Layers
+	}
 	pkgLayout, err := layout.LoadFromDir(ctx, dirPath, layoutOpts)
 	if err != nil {
 		return nil, err

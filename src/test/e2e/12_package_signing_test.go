@@ -132,19 +132,72 @@ func TestPackageSigning(t *testing.T) {
 		require.Contains(t, stdErr, "package signature not verified; continuing")
 	})
 
-	t.Run("Signing an OCI package without its source prefix", func(t *testing.T) {
+	t.Run("Signing and copying an OCI package without its source prefix", func(t *testing.T) {
 		registryURL := testutil.SetupInMemoryRegistryDynamic(testutil.TestContext(t), t)
 		source := registryURL + "/implicit-sign-source/simple-package:0.0.1"
+		destination := "oci://" + registryURL + "/copied"
+		publicKey := filepath.Join("src", "test", "packages", "zarf-test.pub")
 
 		// Create directly in the registry, then sign without the optional oci:// source prefix.
 		stdOut, stdErr, err := e2e.Zarf(t, "package", "create", filepath.Join("src", "test", "packages", "11-simple-package"), "-o", "oci://"+registryURL+"/implicit-sign-source", "--plain-http")
 		require.NoError(t, err, stdOut, stdErr)
 
-		stdOut, stdErr, err = e2e.Zarf(t, "package", "sign", source, "--signing-key", filepath.Join("src", "test", "packages", "zarf-test.prv-key"), "--plain-http")
+		_, stdErr, err = e2e.Zarf(t, "package", "publish", source, destination, "--verify=always", "--plain-http")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "package is not signed")
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", source, destination, "--verify=never", "--tag", "unsigned", "--plain-http")
 		require.NoError(t, err, stdOut, stdErr)
 
-		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", source, "--key", filepath.Join("src", "test", "packages", "zarf-test.pub"), "--plain-http")
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "sign", source, "--signing-key", filepath.Join("src", "test", "packages", "zarf-test.prv-key"), "--plain-http")
 		require.NoError(t, err, stdOut, stdErr)
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", source, "--key", publicKey, "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+
+		wrongKey := writeUnrelatedPublicKey(t, t.TempDir())
+		_, stdErr, err = e2e.Zarf(t, "package", "publish", source, destination, "--key", wrongKey, "--plain-http")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "signature verification failed")
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", source, destination, "--verify=always", "--key", publicKey, "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", destination+"/simple-package:0.0.1", "--key", publicKey, "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+
+		repo := testutil.NewRepo(t, registryURL+"/implicit-sign-source/simple-package")
+		index, err := repo.Resolve(t.Context(), "0.0.1")
+		require.NoError(t, err)
+		pinnedSource := registryURL + "/implicit-sign-source/simple-package@" + index.Digest.String()
+		_, stdErr, err = e2e.Zarf(t, "package", "publish", pinnedSource, destination, "--verify=always", "--key", publicKey, "--plain-http")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "requires --tag")
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", pinnedSource, destination, "--verify=always", "--key", publicKey, "--tag", "verified", "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", destination+"/simple-package:verified", "--key", publicKey, "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+	})
+
+	// FIXME: not really worried about skeletons since they're deprecated may delete these
+	t.Run("Publishing a skeleton ignores verification defaults", func(t *testing.T) {
+		registryURL := "oci://" + testutil.SetupInMemoryRegistryDynamic(testutil.TestContext(t), t) + "/skeletons"
+		packageDir, err := filepath.Abs(filepath.Join("src", "test", "packages", "11-simple-package"))
+		require.NoError(t, err)
+		dir := t.TempDir()
+		config := "package:\n  certificate_oidc_issuer: https://accounts.google.com\n  verify: always\n"
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "zarf-config.yaml"), []byte(config), 0o600))
+
+		stdOut, stdErr, err := e2e.ZarfInDir(t, dir, "package", "publish", packageDir, registryURL, "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+		_, stdErr, err = e2e.ZarfInDir(t, dir, "package", "publish", packageDir, registryURL, "--verify=always", "--plain-http")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "signature verification is unavailable for a skeleton directory")
+	})
+
+	t.Run("Verification requests for deployed package names fail before looking up the package", func(t *testing.T) {
+		for _, command := range [][]string{{"inspect", "definition"}, {"inspect", "images"}, {"remove"}} {
+			args := append([]string{"package"}, command...)
+			_, stdErr, err := e2e.Zarf(t, append(args, "deployed-package", "--verify=always")...)
+			require.Error(t, err)
+			require.Contains(t, stdErr, "signature verification is unavailable for a deployed package name")
+		}
 	})
 
 	t.Run("Re-signing honors the verify mode for the existing signature", func(t *testing.T) {
