@@ -20,6 +20,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/state"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
@@ -33,11 +34,17 @@ type ImagePushOptions struct {
 	NoImageChecksum bool
 	Retries         int
 	OCIConcurrency  int
+	// BlobUploadChunkSize sets the target chunk size in bytes for image blob uploads.
+	// Zero disables chunking.
+	BlobUploadChunkSize int64
 	types.RemoteOptions
 }
 
 // PushImagesToRegistry pushes images in the package layout to the specified registry
 func PushImagesToRegistry(ctx context.Context, pkgLayout *layout.PackageLayout, registryInfo state.RegistryInfo, opts ImagePushOptions) error {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return err
+	}
 	if pkgLayout == nil {
 		return fmt.Errorf("package layout is required")
 	}
@@ -62,6 +69,7 @@ func PushImagesToRegistry(ctx context.Context, pkgLayout *layout.PackageLayout, 
 	}
 	pushOpts := images.PushOptions{
 		OCIConcurrency:        opts.OCIConcurrency,
+		BlobUploadChunkSize:   opts.BlobUploadChunkSize,
 		PlainHTTP:             opts.PlainHTTP,
 		NoChecksum:            opts.NoImageChecksum,
 		Retries:               opts.Retries,
