@@ -107,6 +107,31 @@ func TestPackageSigning(t *testing.T) {
 		require.Contains(t, stdErr, "verification material was provided but the package is not signed")
 	})
 
+	t.Run("Partial verification inputs fail", func(t *testing.T) {
+		tmpdir := t.TempDir()
+		testCreate := filepath.Join("src", "test", "packages", "12-package-signing")
+		testPath := filepath.Join(tmpdir, fmt.Sprintf("zarf-package-basic-signing-%s.tar.zst", e2e.Arch))
+
+		stdOut, stdErr, err := e2e.Zarf(t, "package", "create", testCreate, "-o", tmpdir)
+		require.NoError(t, err, stdOut, stdErr)
+
+		// Each input signals intent to verify but cannot verify anything on its own.
+		for _, args := range [][]string{
+			{"--certificate-oidc-issuer", "https://accounts.google.com"},
+			{"--key", ""},
+			{"--trusted-root", filepath.Join(tmpdir, "trusted_root.json")},
+		} {
+			_, stdErr, err = e2e.Zarf(t, append([]string{"package", "inspect", "definition", testPath}, args...)...)
+			require.Error(t, err, args)
+			require.NotContains(t, stdErr, "package signature not verified; continuing", args)
+		}
+
+		// With no verification input, an unsigned package still loads with a warning.
+		_, stdErr, err = e2e.Zarf(t, "package", "inspect", "definition", testPath)
+		require.NoError(t, err, stdErr)
+		require.Contains(t, stdErr, "package signature not verified; continuing")
+	})
+
 	t.Run("Signing an OCI package without its source prefix", func(t *testing.T) {
 		registryURL := testutil.SetupInMemoryRegistryDynamic(testutil.TestContext(t), t)
 		source := registryURL + "/implicit-sign-source/simple-package:0.0.1"

@@ -1919,6 +1919,24 @@ func TestLoadFromDir_VerificationStrategies(t *testing.T) {
 		require.Nil(t, pkgLayout)
 	})
 
+	// An OIDC issuer alone is a request to verify keyless signatures, not absent material.
+	t.Run("VerifyIfPossible with OIDC issuer but no identity fails", func(t *testing.T) {
+		for _, signed := range []bool{true, false} {
+			pkgDir, _ := setupTestPackage(t, signed)
+			verifyOpts := signing.DefaultVerifyBlobOptions()
+			verifyOpts.CertVerify.CertOidcIssuer = "https://accounts.google.com"
+			opts := PackageLayoutOptions{
+				VerificationStrategy: VerifyIfPossible,
+				VerifyBlobOptions:    &verifyOpts,
+			}
+
+			pkgLayout, err := LoadFromDir(ctx, pkgDir, opts)
+			require.ErrorContains(t, err, "a keyless certificate identity and OIDC issuer must be provided together", "signed=%t", signed)
+			require.NotErrorIs(t, err, ErrNoVerificationMaterial)
+			require.Nil(t, pkgLayout)
+		}
+	})
+
 	t.Run("VerifyAlways with signed package and valid key succeeds", func(t *testing.T) {
 		pkgDir, pubKeyPath := setupTestPackage(t, true)
 
