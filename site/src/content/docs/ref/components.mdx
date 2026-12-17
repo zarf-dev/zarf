@@ -152,6 +152,18 @@ Images can either be discovered manually, or automatically by using [`zarf dev f
 
 <ExampleYAML src={import("../../../../../examples/podinfo-flux/zarf.yaml?raw")} component="flux" />
 
+#### Platform-Specific Manifests
+
+In `v1beta1` packages, an image can list `manifests` to declare which platform-specific images Zarf packages. Each entry has a `platform` in `os/architecture[/variant]` form, such as `linux/amd64` or `linux/arm64/v8`, and an optional image manifest `digest`. OS and architecture are required. Equivalent spellings such as `linux/x86_64` and `linux/amd64` match the same images, and a platform without a variant matches any variant. A `digest` must identify an image manifest, not an image index.
+
+During `zarf package create`, Zarf uses these declarations as follows:
+
+- **Tag references** - Only the declaration for the package platform (`linux/<architecture>`) applies, so one definition can serve every package architecture. If that declaration has a `digest`, Zarf packages that manifest instead of the one it would otherwise select. The tag must still reference the pinned manifest, either directly or through its image index, or package creation fails. To package a build the tag no longer references, reference the image by digest instead. If the declaration has no `digest` and the tag resolves to an image index, Zarf packages the one manifest in the index that matches the declared platform, including manifests in nested indexes. Package creation fails if no manifest or more than one manifest matches. Add a variant or a `digest` to choose between builds such as `linux/arm/v6` and `linux/arm/v7`.
+- **Digest references** - Every declaration applies.
+- **Verification** - Zarf checks each applicable declaration against the packaged image. A declared `digest` must be packaged with the declared platform, and a declaration without a `digest` must match exactly one packaged manifest. Images with `source: daemon` are checked but are not selected by `digest` or platform. OCI artifacts without a container image config, such as Helm charts, have no platform and match no declaration.
+
+<ExampleYAML src={import("../../../../../examples/podinfo-flux/zarf.yaml?raw")} component="podinfo-via-flux-git" />
+
 ### Container Image Archives
 
 <Properties apiVersion="v1beta1" item="Component" include={["imageArchives"]} />
@@ -278,7 +290,7 @@ When merging components together Zarf will adopt the following strategies depend
 | Component Settings | `target.os`, `service` | These keys take the value of the importing component if it is not empty, otherwise they keep the imported value |
 | Un'name'd Primitive Arrays | `files`, `imageArchives`, `repositories`, `stateAccess` | These keys will append the importing component's array to the end of the imported component's array |
 | Actions | `actions` | Each lifecycle action list is appended to the imported list. Action defaults are replaced when provided by the importing component |
-| Images | `images` | Images match by a nonempty `id` first, then by `name`. Matching images take nonempty fields from the importing component; unmatched images are appended |
+| Images | `images` | Images match by a nonempty `id` first, then by `name`. Matching images take nonempty fields from the importing component, and a nonempty `manifests` list replaces the imported list. Unmatched images are appended |
 | 'name'd Primitive Arrays | `charts`, `manifests` | Elements match by `name`. Matching elements merge their arrays and take nonempty settings from the importing component; unmatched elements are appended. Boolean options are enabled when either component sets them to `true` |
 
 An importing component can override a chart source's version or reference, but cannot change its source type, URL, chart name, or path.

@@ -477,6 +477,71 @@ func TestValidateComponentRequiresResolvedChartSource(t *testing.T) {
 	}
 }
 
+func TestValidateComponentImageManifests(t *testing.T) {
+	t.Parallel()
+	const (
+		digestA = "sha256:1111111111111111111111111111111111111111111111111111111111111111"
+		digestB = "sha256:2222222222222222222222222222222222222222222222222222222222222222"
+	)
+	tests := []struct {
+		name      string
+		manifests []v1beta1.ImageManifest
+		want      []string
+	}{
+		{
+			name: "valid declarations",
+			manifests: []v1beta1.ImageManifest{
+				{Platform: "linux/amd64", Digest: digestA},
+				{Platform: "linux/amd64", Digest: digestB},
+				{Platform: "linux/arm64"},
+				{Platform: "linux/arm/v7"},
+				{Platform: "linux/arm"},
+			},
+		},
+		{
+			name:      "missing architecture",
+			manifests: []v1beta1.ImageManifest{{Platform: "linux"}},
+			want:      []string{`component "app": images[0].manifests[0].platform "linux" is invalid: must have the form os/architecture[/variant]`},
+		},
+		{
+			name:      "missing os",
+			manifests: []v1beta1.ImageManifest{{Platform: "/amd64"}},
+			want:      []string{`component "app": images[0].manifests[0].platform "/amd64" is invalid: must have the form os/architecture[/variant]`},
+		},
+		{
+			name:      "invalid digest",
+			manifests: []v1beta1.ImageManifest{{Platform: "linux/amd64", Digest: "sha256:xyz"}},
+			want:      []string{`component "app": images[0].manifests[0].digest "sha256:xyz" is invalid: invalid checksum digest length`},
+		},
+		{
+			name:      "duplicate declaration",
+			manifests: []v1beta1.ImageManifest{{Platform: "linux/amd64", Digest: digestA}, {Platform: "linux/amd64"}, {Platform: "linux/amd64", Digest: digestA}},
+			want:      []string{`component "app": images[0].manifests[2] duplicates manifests[0]`},
+		},
+		{
+			name:      "duplicate after alias normalization",
+			manifests: []v1beta1.ImageManifest{{Platform: "linux/amd64"}, {Platform: "linux/x86_64"}},
+			want:      []string{`component "app": images[0].manifests[1] duplicates manifests[0]`},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			errs := ValidateComponent(v1beta1.Component{
+				Name: "app",
+				ComponentSpec: v1beta1.ComponentSpec{Images: []v1beta1.Image{
+					{Name: "example.com/app:1.0", Manifests: tt.manifests},
+				}},
+			})
+			if len(tt.want) == 0 {
+				require.Empty(t, errs)
+				return
+			}
+			require.Equal(t, tt.want, validationErrorMessages(errs))
+		})
+	}
+}
+
 func TestValidateComponentActions(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

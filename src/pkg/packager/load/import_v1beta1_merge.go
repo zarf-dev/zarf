@@ -38,7 +38,7 @@ func mergeComponentConfigSpec(imported, override v1beta1.ComponentSpec) (v1beta1
 	return merged, nil
 }
 
-// mergeImages matches non-empty IDs first, then names. Non-empty head fields take precedence.
+// mergeImages matches non-empty IDs first, then names. Non-empty head fields, including the manifests list, take precedence.
 func mergeImages(base, head []v1beta1.Image) []v1beta1.Image {
 	out := slices.Clone(base)
 	for _, h := range head {
@@ -61,6 +61,9 @@ func mergeImages(base, head []v1beta1.Image) []v1beta1.Image {
 		}
 		if h.Source != "" {
 			out[idx].Source = h.Source
+		}
+		if len(h.Manifests) > 0 {
+			out[idx].Manifests = slices.Clone(h.Manifests)
 		}
 	}
 	return out

@@ -10,8 +10,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/opencontainers/go-digest"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
+	"github.com/zarf-dev/zarf/src/internal/imageplatform"
 	"github.com/zarf-dev/zarf/src/pkg/transform"
 	"k8s.io/apimachinery/pkg/util/validation"
 )
@@ -168,6 +170,9 @@ func ValidateComponent(component v1beta1.Component) ValidationErrors {
 	for _, err := range ValidateImageIDs(component.ComponentSpec) {
 		errs = append(errs, fmt.Errorf("component %q: %w", component.Name, err))
 	}
+	for _, err := range ValidateImageManifests(component.ComponentSpec) {
+		errs = append(errs, fmt.Errorf("component %q: %w", component.Name, err))
+	}
 	for _, file := range component.Files {
 		algorithm, digest, hasPrefix := strings.Cut(file.Checksum, ":")
 		if !hasPrefix {
@@ -234,6 +239,40 @@ func ValidateImageIDs(spec v1beta1.ComponentSpec) ValidationErrors {
 	for i, archive := range spec.ImageArchives {
 		for j, image := range archive.Images {
 			check(image.ID, fmt.Sprintf("imageArchives[%d].images[%d]", i, j))
+		}
+	}
+	return errs
+}
+
+// ValidateImageManifests checks the shape of image manifest declarations. Platform applicability and
+// membership depend on the package architecture and registry content, so package create checks them.
+func ValidateImageManifests(spec v1beta1.ComponentSpec) ValidationErrors {
+	type declarationKey struct {
+		platform string
+		digest   string
+	}
+	var errs ValidationErrors
+	for i, image := range spec.Images {
+		seen := make(map[declarationKey]int, len(image.Manifests))
+		for k, m := range image.Manifests {
+			constraint, err := imageplatform.Parse(m.Platform)
+			if err != nil {
+				errs = append(errs, fmt.Errorf("images[%d].manifests[%d].platform %q is invalid: %w", i, k, m.Platform, err))
+			}
+			if m.Digest != "" {
+				if _, err := digest.Parse(m.Digest); err != nil {
+					errs = append(errs, fmt.Errorf("images[%d].manifests[%d].digest %q is invalid: %w", i, k, m.Digest, err))
+				}
+			}
+			if err != nil {
+				continue
+			}
+			key := declarationKey{platform: constraint.Key(), digest: m.Digest}
+			if first, exists := seen[key]; exists {
+				errs = append(errs, fmt.Errorf("images[%d].manifests[%d] duplicates manifests[%d]", i, k, first))
+				continue
+			}
+			seen[key] = k
 		}
 	}
 	return errs

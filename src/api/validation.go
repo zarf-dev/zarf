@@ -62,6 +62,9 @@ func (p Package) Validate() error {
 				if image.Source != ImageSourceRegistryDaemonFallback {
 					errs = append(errs, fmt.Errorf("%s.images[%d].source must be %q in %s", path, j, ImageSourceRegistryDaemonFallback, version))
 				}
+				if len(image.Manifests) > 0 {
+					add(fmt.Sprintf("%s.images[%d].manifests", path, j))
+				}
 			}
 		case v1beta1.APIVersion:
 			if component.Default {

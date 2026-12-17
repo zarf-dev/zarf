@@ -37,6 +37,14 @@ func TestPackageValidateVersionFields(t *testing.T) {
 			wantErr: "components[0].images[0].source must be \"registry-daemon-fallback\" in " + v1alpha1.APIVersion,
 		},
 		{
+			name: "v1alpha1 rejects image manifests",
+			pkg: api.Package{APIVersion: v1alpha1.APIVersion, Components: []api.Component{{Images: []api.Image{{
+				Name: "example.com/app:1", Source: api.ImageSourceRegistryDaemonFallback,
+				Manifests: []api.ImageManifest{{Platform: "linux/amd64"}},
+			}}}}},
+			wantErr: "components[0].images[0].manifests is not supported in " + v1alpha1.APIVersion,
+		},
+		{
 			name: "v1alpha1 rejects multiple imports",
 			pkg: api.Package{APIVersion: v1alpha1.APIVersion, Components: []api.Component{{
 				Import: api.ComponentImport{Local: []api.ComponentImportLocal{{Path: "a"}, {Path: "b"}}},

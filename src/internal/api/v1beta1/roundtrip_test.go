@@ -406,6 +406,7 @@ func validV1beta1Repository(rng *rand.Rand) v1beta1.Repository {
 //     import object; component.service has no v1alpha1 equivalent.
 //   - image.source distinguishes registry and daemon sources in v1beta1, v1alpha1 images always fallback
 //   - image.id has no v1alpha1 equivalent
+//   - image.manifests has no v1alpha1 equivalent
 //   - chart.valuesFiles is one ordered v1beta1 list. v1alpha1 separates plain and templated files,
 //     so their relative order is lost when the two kinds are interleaved.
 //   - chart.skipCRDs has no v1alpha1 equivalent.
@@ -418,7 +419,7 @@ func v1beta1V1alpha1RoundTripExclusions() cmp.Options {
 		cmpopts.IgnoreFields(v1beta1.Package{}, "APIVersion", "Kind"),
 		cmpopts.IgnoreFields(v1beta1.BuildData{}, "Migrations"),
 		cmpopts.IgnoreFields(v1beta1.ComponentSpec{}, "Import", "Service"),
-		cmpopts.IgnoreFields(v1beta1.Image{}, "ID", "Source"),
+		cmpopts.IgnoreFields(v1beta1.Image{}, "ID", "Source", "Manifests"),
 		cmpopts.IgnoreFields(v1beta1.ArchiveImage{}, "ID"),
 		cmpopts.IgnoreFields(v1beta1.Chart{}, "ValuesFiles", "SkipCRDs"),
 		cmpopts.IgnoreFields(v1beta1.ComponentActionSet{}, "Defaults"),
