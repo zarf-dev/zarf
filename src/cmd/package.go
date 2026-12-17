@@ -1904,14 +1904,8 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	loadOpts := packager.LoadOptions{
-		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
-		VerificationStrategy: o.verify.toStrategy(),
-		Architecture:         o.selectedArchitecture(),
-		OCIConcurrency:       o.ociConcurrency,
-		RemoteOptions:        defaultRemoteOptions(),
-		CachePath:            cachePath,
-	}
+	verifyOpts := o.buildVerifyBlobOptions(cmd, v)
+	verificationStrategy := o.verify.toStrategy()
 	if helpers.IsOCIURL(packageSource) {
 		sourceTLS, err := o.sourceRegistryTLS.readForOCI(packageSource)
 		if err != nil {
@@ -1924,6 +1918,11 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			Architecture:           o.selectedArchitecture(),
 			RemoteOptions:          defaultRemoteOptions(),
 			Retries:                o.retries,
+			Verification: &packager.CopyPackageVerificationOptions{
+				Strategy:          verificationStrategy,
+				VerifyBlobOptions: verifyOpts,
+				CachePath:         cachePath,
+			},
 		}
 
 		// source registry reference
@@ -1932,38 +1931,22 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			return err
 		}
 
-		tag := o.tag
-		if tag == "" && srcRef.GetReference() == "" {
-			tag = "latest"
-		}
-		dstRef, err := ref.NewReference(destination.Registry(), path.Join(destination.Path(), path.Base(srcRef.Repository())), tag, "")
+		dstRef, err := ref.NewReference(destination.Registry(), path.Join(destination.Path(), path.Base(srcRef.Repository())), o.tag, "")
 		if err != nil {
 			return fmt.Errorf("failed to validate destination registry: %w", err)
 		}
 
-		if loadOpts.VerificationStrategy != layout.VerifyNever {
-			loadOpts.RegistryTLS = sourceTLS
-			loadOpts.LayerSelection = &zoci.LayerSelection{}
-			source, err := packager.LoadPackage(ctx, packageSource, loadOpts)
-			if err != nil {
-				return fmt.Errorf("unable to verify source package: %w", err)
-			}
-			verifiedDigest := source.Digest()
-			if err := source.Cleanup(); err != nil {
-				return fmt.Errorf("unable to clean up source package: %w", err)
-			}
-			if tag == "" && srcRef.Tag() == "" && srcRef.Digest() != verifiedDigest {
-				return errors.New("publishing a verified platform from an OCI index referenced by digest requires --tag")
-			}
-			// A source tag may move between verification and copying.
-			srcRef, err = ref.NewReference(srcRef.Registry(), srcRef.Repository(), srcRef.Tag(), verifiedDigest)
-			if err != nil {
-				return fmt.Errorf("unable to pin verified source package: %w", err)
-			}
-		}
 		return packager.CopyPackageToRegistry(ctx, srcRef, dstRef, ociOpts)
 	}
 
+	loadOpts := packager.LoadOptions{
+		VerifyBlobOptions:    verifyOpts,
+		VerificationStrategy: verificationStrategy,
+		Architecture:         o.selectedArchitecture(),
+		OCIConcurrency:       o.ociConcurrency,
+		RemoteOptions:        defaultRemoteOptions(),
+		CachePath:            cachePath,
+	}
 	pkgLayout, err := packager.LoadPackage(ctx, packageSource, loadOpts)
 	if err != nil {
 		return fmt.Errorf("unable to load package: %w", err)

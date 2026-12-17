@@ -136,6 +136,57 @@ func TestCopyPackageToRegistryValidation(t *testing.T) {
 	})
 }
 
+func TestCopyPackageToRegistryVerifiesSource(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	remoteOptions := defaultTestRemoteOptions()
+	packagePath := filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst")
+	pkg, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
+
+	source := createRegistry(ctx, t)
+	publishOpts := PublishPackageOptions{RemoteOptions: remoteOptions}
+	published, err := PublishPackageToRegistry(ctx, pkg, source, publishOpts)
+	require.NoError(t, err)
+	dst := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), published.Reference.Repository(), "copied", "")
+	verifyOpts := signing.DefaultVerifyBlobOptions()
+	verifyOpts.Key = filepath.Join("testdata", "publish", "cosign.pub")
+	copyOpts := PublishFromOCIOptions{
+		Architecture:  pkg.Definition().Build.Architecture,
+		RemoteOptions: remoteOptions,
+		Verification: &CopyPackageVerificationOptions{
+			Strategy:          layout.VerifyAlways,
+			VerifyBlobOptions: &verifyOpts,
+			CachePath:         t.TempDir(),
+		},
+	}
+
+	err = CopyPackageToRegistry(ctx, published.Reference, dst, copyOpts)
+	require.ErrorContains(t, err, "package is not signed")
+	destination := testutil.NewRepo(t, dst.Registry()+"/"+dst.Repository())
+	_, err = destination.Resolve(ctx, dst.Tag())
+	require.ErrorIs(t, err, errdef.ErrNotFound)
+
+	signOpts := signing.DefaultSignBlobOptions()
+	signOpts.Key = filepath.Join("testdata", "publish", "cosign.key")
+	signOpts.Password = "password"
+	require.NoError(t, pkg.SignPackage(ctx, &signOpts))
+	published, err = PublishPackageToRegistry(ctx, pkg, source, publishOpts)
+	require.NoError(t, err)
+	require.NoError(t, CopyPackageToRegistry(ctx, published.Reference, dst, copyOpts))
+
+	copied, err := LoadPackage(ctx, dst.String(), LoadOptions{
+		Architecture:         copyOpts.Architecture,
+		CachePath:            copyOpts.Verification.CachePath,
+		RemoteOptions:        remoteOptions,
+		VerificationStrategy: layout.VerifyAlways,
+		VerifyBlobOptions:    &verifyOpts,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, copied.Cleanup()) })
+	require.Equal(t, pkg.Digest(), copied.Digest())
+}
+
 func TestPublishSkeleton(t *testing.T) {
 	tt := []struct {
 		name        string

@@ -168,7 +168,7 @@ func TestPackageSigning(t *testing.T) {
 		pinnedSource := registryURL + "/implicit-sign-source/simple-package@" + index.Digest.String()
 		_, stdErr, err = e2e.Zarf(t, "package", "publish", pinnedSource, destination, "--verify=always", "--key", publicKey, "--plain-http")
 		require.Error(t, err)
-		require.Contains(t, stdErr, "requires --tag")
+		require.Contains(t, stdErr, "requires a destination tag")
 		stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", pinnedSource, destination, "--verify=always", "--key", publicKey, "--tag", "verified", "--plain-http")
 		require.NoError(t, err, stdOut, stdErr)
 		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", destination+"/simple-package:verified", "--key", publicKey, "--plain-http")

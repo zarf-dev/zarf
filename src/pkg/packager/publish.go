@@ -15,6 +15,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
+	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/types"
@@ -42,12 +43,27 @@ type PublishFromOCIOptions struct {
 	SourceRegistryTLS *pki.GeneratedPKI
 	// DestinationRegistryTLS configures TLS for the destination registry.
 	DestinationRegistryTLS *pki.GeneratedPKI
+	// Verification configures source verification before copying. A nil value skips it.
+	Verification *CopyPackageVerificationOptions
+}
+
+// CopyPackageVerificationOptions controls verification of the source package before an OCI copy.
+// FIXME: probably shouldn't be a struct
+type CopyPackageVerificationOptions struct {
+	// Strategy controls signature verification and defaults to layout.VerifyIfPossible.
+	Strategy layout.VerificationStrategy
+	// VerifyBlobOptions configures the signer and trust settings.
+	VerifyBlobOptions *signing.VerifyBlobOptions
+	// CachePath is used to cache OCI layers fetched during verification.
+	CachePath string
 }
 
 // CopyPackageToRegistry copies a package between OCI repositories. It publishes
 // under the destination selector when present, then falls back to the source tag
-// or digest. A digest selector preserves the complete source graph and must match
-// its root digest.
+// or digest. With verification enabled, only the selected platform is copied, and
+// an index referenced by digest alone requires a destination tag or platform digest.
+// Without verification, a destination digest preserves the complete source graph
+// and must match its root digest.
 func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Reference, opts PublishFromOCIOptions) (err error) {
 	l := logger.From(ctx)
 	start := time.Now()
@@ -80,6 +96,35 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 	}
 
 	arch := helpers.ResolveArch(opts.Architecture)
+	if verification := opts.Verification; verification != nil && verification.Strategy != layout.VerifyNever {
+		pkg, err := LoadPackage(ctx, helpers.OCIURLPrefix+src.String(), LoadOptions{
+			Architecture:         arch,
+			CachePath:            verification.CachePath,
+			LayerSelection:       &zoci.LayerSelection{},
+			OCIConcurrency:       opts.OCIConcurrency,
+			RegistryTLS:          opts.SourceRegistryTLS,
+			RemoteOptions:        opts.RemoteOptions,
+			VerificationStrategy: verification.Strategy,
+			VerifyBlobOptions:    verification.VerifyBlobOptions,
+		})
+		if err != nil {
+			return fmt.Errorf("unable to verify source package: %w", err)
+		}
+		verifiedDigest := pkg.Digest()
+		if err := pkg.Cleanup(); err != nil {
+			return fmt.Errorf("unable to clean up source package: %w", err)
+		}
+
+		// FIXME: unsure if I'll keep
+		if dst.GetReference() == "" && src.Tag() == "" && src.Digest() != verifiedDigest {
+			return errors.New("publishing a verified platform from an OCI index referenced by digest requires a destination tag or platform digest")
+		}
+		// A source tag may move between verification and copying.
+		src, err = ref.NewReference(src.Registry(), src.Repository(), src.Tag(), verifiedDigest)
+		if err != nil {
+			return fmt.Errorf("unable to pin verified source package: %w", err)
+		}
+	}
 	p := zoci.PlatformForArch(arch)
 
 	// Set up remote repo clients.
