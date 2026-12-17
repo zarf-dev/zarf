@@ -185,6 +185,14 @@ func TestCopyPackageToRegistryVerifiesSource(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, copied.Cleanup()) })
 	require.Equal(t, pkg.Digest(), copied.Digest())
+
+	manifestSource := testutil.OCIReference(t, source.Registry(), published.Reference.Repository(), "", pkg.Digest())
+	manifestDestination := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), published.Reference.Repository(), "", "")
+	require.NoError(t, CopyPackageToRegistry(ctx, manifestSource, manifestDestination, copyOpts))
+	destination = testutil.NewRepo(t, manifestDestination.Registry()+"/"+manifestDestination.Repository())
+	manifest, err := destination.Resolve(ctx, pkg.Digest())
+	require.NoError(t, err)
+	require.Equal(t, pkg.Digest(), manifest.Digest.String())
 }
 
 func TestPublishSkeleton(t *testing.T) {
@@ -722,62 +730,32 @@ func TestCopyPackageToRegistryByDigest(t *testing.T) {
 		})
 	}
 
-	t.Run("rejects a mismatched destination digest before copying", func(t *testing.T) {
-		dst := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), source.Repository(), "", manifest.Digest.String())
-		err := CopyPackageToRegistry(ctx, source, dst, opts)
-		require.ErrorContains(t, err, "destination digest "+dst.Digest()+" does not match source digest "+index.Digest.String())
+	for _, tc := range []struct {
+		name              string
+		source            ref.Reference
+		destinationDigest string
+		wantError         string
+	}{
+		{
+			name:              "destination digest with a source tag alone",
+			source:            source,
+			destinationDigest: index.Digest.String(),
+			wantError:         "copying to a destination digest requires a source digest",
+		},
+		{
+			name:              "mismatched source and destination digests",
+			source:            testutil.OCIReference(t, source.Registry(), source.Repository(), "", index.Digest.String()),
+			destinationDigest: manifest.Digest.String(),
+			wantError:         "destination digest " + manifest.Digest.String() + " does not match source digest " + index.Digest.String(),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), source.Repository(), "", tc.destinationDigest)
+			require.ErrorContains(t, CopyPackageToRegistry(ctx, tc.source, dst, opts), tc.wantError)
 
-		destination := testutil.NewRepo(t, dst.Registry()+"/"+dst.Repository())
-		exists, err := destination.Exists(ctx, manifest)
-		require.NoError(t, err)
-		require.False(t, exists)
-	})
-
-	t.Run("verifies every platform before copying the full index", func(t *testing.T) {
-		signOpts := signing.DefaultSignBlobOptions()
-		signOpts.Key = filepath.Join("testdata", "publish", "cosign.key")
-		signOpts.Password = "password"
-		verifyOpts := signing.DefaultVerifyBlobOptions()
-		verifyOpts.Key = filepath.Join("testdata", "publish", "cosign.pub")
-		copyOpts := opts
-		copyOpts.Verification = &CopyPackageVerificationOptions{
-			Strategy:          layout.VerifyAlways,
-			VerifyBlobOptions: &verifyOpts,
-			CachePath:         t.TempDir(),
-		}
-		signPlatform := func(architecture string) {
-			t.Helper()
-			pkg, err := LoadPackage(ctx, source.String(), LoadOptions{
-				Architecture:  architecture,
-				CachePath:     t.TempDir(),
-				RemoteOptions: remoteOptions,
-			})
-			require.NoError(t, err)
-			t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
-			require.NoError(t, pkg.SignPackage(ctx, &signOpts))
-			_, err = PublishPackageToRegistry(ctx, pkg, sourceNamespace, PublishPackageOptions{RemoteOptions: remoteOptions})
-			require.NoError(t, err)
-		}
-		dst := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), source.Repository(), "", "")
-		destination := testutil.NewRepo(t, dst.Registry()+"/"+dst.Repository())
-
-		signPlatform("amd64")
-		mixedIndex, err := repo.Resolve(ctx, source.Tag())
-		require.NoError(t, err)
-		mixedSource := testutil.OCIReference(t, source.Registry(), source.Repository(), "", mixedIndex.Digest.String())
-		require.ErrorContains(t, CopyPackageToRegistry(ctx, mixedSource, dst, copyOpts), "package is not signed")
-		exists, err := destination.Exists(ctx, mixedIndex)
-		require.NoError(t, err)
-		require.False(t, exists)
-
-		signPlatform("arm64")
-		signedIndex, err := repo.Resolve(ctx, source.Tag())
-		require.NoError(t, err)
-		signedSource := testutil.OCIReference(t, source.Registry(), source.Repository(), "", signedIndex.Digest.String())
-		require.NoError(t, CopyPackageToRegistry(ctx, signedSource, dst, copyOpts))
-		root, report, err := oras.Verify(ctx, destination, signedIndex.Digest.String(), oras.DefaultVerifyOptions)
-		require.NoError(t, err)
-		require.Equal(t, signedIndex.Digest, root.Digest)
-		require.Empty(t, report.Failed)
-	})
+			destination := testutil.NewRepo(t, dst.Registry()+"/"+dst.Repository())
+			_, err := destination.Resolve(ctx, tc.destinationDigest)
+			require.ErrorIs(t, err, errdef.ErrNotFound)
+		})
+	}
 }
