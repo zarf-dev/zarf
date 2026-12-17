@@ -182,6 +182,7 @@ func newComponentVerifyCommand(v *viper.Viper) *cobra.Command {
 		Short:   lang.CmdComponentVerifyShort,
 		Long:    lang.CmdComponentVerifyLong,
 		Example: lang.CmdComponentVerifyExample,
+		PreRunE: o.preRunE,
 		RunE:    o.run,
 	}
 

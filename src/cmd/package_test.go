@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -996,6 +997,63 @@ func TestBuildVerifyBlobOptions(t *testing.T) {
 
 			opts := f.buildVerifyBlobOptions(cmd, v)
 			require.Equal(t, tc.wantIgnoreTlog, opts.CommonVerifyOptions.IgnoreTlog)
+		})
+	}
+}
+
+func TestValidateVerifyInputs(t *testing.T) {
+	t.Parallel()
+	identity := []string{"--certificate-identity", "signer@example.com"}
+	issuer := []string{"--certificate-oidc-issuer", "https://accounts.google.com"}
+	keyless := append(slices.Clone(identity), issuer...)
+
+	tests := []struct {
+		name    string
+		args    []string
+		config  map[string]any
+		wantErr string
+	}{
+		{name: "no verification input"},
+		{name: "key", args: []string{"--key", "cosign.pub"}},
+		{name: "identity and issuer", args: keyless},
+		{name: "identity regexp and issuer regexp", args: []string{"--certificate-identity-regexp", ".*", "--certificate-oidc-issuer-regexp", ".*"}},
+		{name: "issuer without identity", args: issuer, wantErr: "must be provided together"},
+		{name: "issuer regexp without identity", args: []string{"--certificate-oidc-issuer-regexp", ".*"}, wantErr: "must be provided together"},
+		{name: "identity without issuer", args: identity, wantErr: "must be provided together"},
+		{name: "issuer without identity from config", config: map[string]any{VPkgCertificateOIDCIssuer: "https://accounts.google.com"}, wantErr: "must be provided together"},
+		{name: "identity from config and issuer from flag", args: issuer, config: map[string]any{VPkgCertificateIdentity: "signer@example.com"}},
+		{name: "empty key", args: []string{"--key", ""}, wantErr: "--key was set to an empty value"},
+		{name: "empty identity", args: append([]string{"--certificate-identity", ""}, issuer...), wantErr: "--certificate-identity was set to an empty value"},
+		{name: "empty trusted root", args: append([]string{"--trusted-root", ""}, keyless...), wantErr: "--trusted-root was set to an empty value"},
+		{name: "trusted root without material", args: []string{"--trusted-root", "root.json"}, wantErr: "require --key or --certificate-identity"},
+		{name: "trusted root with key", args: []string{"--trusted-root", "root.json", "--key", "cosign.pub"}},
+		{name: "trusted root from config without material", config: map[string]any{VPkgTrustedRoot: "root.json"}},
+		{name: "signed timestamps without material", args: []string{"--use-signed-timestamps"}, wantErr: "require --key or --certificate-identity"},
+		{name: "signed timestamps disabled without material", args: []string{"--use-signed-timestamps=false"}},
+		{name: "tlog required without material", args: []string{"--insecure-ignore-tlog=false"}, wantErr: "require --key or --certificate-identity"},
+		{name: "tlog ignored without material", args: []string{"--insecure-ignore-tlog=true"}},
+		{name: "tlog required with keyless material", args: append([]string{"--insecure-ignore-tlog=false"}, keyless...)},
+		{name: "never skips validation", args: append([]string{"--verify=never", "--key", ""}, issuer...)},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			v := newTestViper()
+			for k, val := range tc.config {
+				v.Set(k, val)
+			}
+			var f packageVerifyFlags
+			cmd := &cobra.Command{}
+			cmd.SetContext(t.Context())
+			cmd.Flags().AddFlagSet(newVerifyFlagSet(v, &f))
+			require.NoError(t, cmd.ParseFlags(tc.args))
+
+			err := f.validateVerifyInputs(cmd)
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorContains(t, err, tc.wantErr)
 		})
 	}
 }

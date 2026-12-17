@@ -2093,6 +2093,7 @@ func newPackageSignCommand(v *viper.Viper, architecture *architectureOptions) *c
 		Short:   lang.CmdPackageSignShort,
 		Long:    lang.CmdPackageSignLong,
 		Example: lang.CmdPackageSignExample,
+		PreRunE: o.preRunE,
 		RunE:    o.run,
 	}
 
@@ -2206,19 +2207,23 @@ func (o *packageSignOptions) run(cmd *cobra.Command, args []string) error {
 		}
 	}()
 
-	signed := pkgLayout.IsSigned()
+	if pkgLayout.IsSigned() && !o.overwrite {
+		return errors.New("package is already signed, use --overwrite to re-sign")
+	}
 
-	// To prevent a warning for package not being signed - we'll only run verification when enforced
-	if signed {
-		if o.verify == verifyModeAlways {
-			verifyOpts := o.buildVerifyBlobOptions(cmd, getViper())
-			err = pkgLayout.VerifyPackageSignature(ctx, *verifyOpts)
-			if err != nil {
-				return err
+	// Verification follows the same rules as loading a package: if-possible tolerates only
+	// missing material, while a failed verification or material supplied for an unsigned
+	// package is always fatal.
+	if o.verify != verifyModeNever {
+		verifyOpts := o.buildVerifyBlobOptions(cmd, getViper())
+		if err := pkgLayout.VerifyPackageSignature(ctx, *verifyOpts); err != nil {
+			if o.verify == verifyModeAlways || !errors.Is(err, layout.ErrNoVerificationMaterial) {
+				return fmt.Errorf("existing package signature verification failed: %w", err)
 			}
-		}
-		if !o.overwrite {
-			return errors.New("package is already signed, use --overwrite to re-sign")
+			// An unsigned package with no material is the normal first-sign case; stay quiet.
+			if pkgLayout.IsSigned() {
+				l.Warn("existing package signature not verified before re-signing", "reason", err.Error())
+			}
 		}
 	}
 
@@ -2277,6 +2282,7 @@ func newPackageVerifyCommand(v *viper.Viper, architecture *architectureOptions) 
 		Short:   lang.CmdPackageVerifyShort,
 		Long:    lang.CmdPackageVerifyLong,
 		Example: lang.CmdPackageVerifyExample,
+		PreRunE: o.preRunE,
 		RunE:    o.run,
 	}
 
@@ -2553,11 +2559,54 @@ func (f *packageVerifyFlags) validateKeylessVerifyTlog(cmd *cobra.Command, v *vi
 // It is promoted to embedding structs automatically, so no per-command wrapper is needed.
 func (f *packageVerifyFlags) preRunE(cmd *cobra.Command, _ []string) error {
 	v := getViper()
-	// Apply viper default for --verify when the flag was not set on the CLI.
-	if !cmd.Flags().Changed("verify") && v.IsSet(VPkgVerify) {
+	// Apply viper default for --verify when the flag was not set on the CLI. Commands without
+	// a --verify flag (package verify, component verify) always verify and ignore the config value.
+	if cmd.Flags().Lookup("verify") != nil && !cmd.Flags().Changed("verify") && v.IsSet(VPkgVerify) {
 		if err := f.verify.Set(v.GetString(VPkgVerify)); err != nil {
 			return fmt.Errorf("invalid package.verify config value %q: %w", v.GetString(VPkgVerify), err)
 		}
+	}
+	return f.validateVerifyInputs(cmd)
+}
+
+// verifyMaterialFlags identify the signer; providing any of them on the CLI requests verification.
+var verifyMaterialFlags = []string{"key", "certificate-identity", "certificate-identity-regexp", "certificate-oidc-issuer", "certificate-oidc-issuer-regexp"}
+
+// validateVerifyInputs rejects verification inputs that signal intent to verify but cannot verify
+// anything, so the if-possible mode never silently skips verification the user asked for.
+func (f *packageVerifyFlags) validateVerifyInputs(cmd *cobra.Command) error {
+	if f.verify == verifyModeNever {
+		for _, name := range verifyMaterialFlags {
+			if cmd.Flags().Changed(name) {
+				logger.From(cmd.Context()).Warn("signature verification is disabled by --verify=never; ignoring verification flag", "flag", "--"+name)
+			}
+		}
+		return nil
+	}
+
+	// An explicitly empty value is usually an unset variable (e.g. --key "$PUBKEY").
+	for _, name := range append([]string{"trusted-root"}, verifyMaterialFlags...) {
+		if fl := cmd.Flags().Lookup(name); fl != nil && fl.Changed && fl.Value.String() == "" {
+			return fmt.Errorf("--%s was set to an empty value", name)
+		}
+	}
+
+	hasIdentity := f.certificateIdentity != "" || f.certificateIdentityRegexp != ""
+	hasIssuer := f.certificateOIDCIssuer != "" || f.certificateOIDCIssuerRegexp != ""
+	if hasIdentity != hasIssuer {
+		return errors.New("--certificate-identity (or --certificate-identity-regexp) and --certificate-oidc-issuer (or --certificate-oidc-issuer-regexp) must be provided together")
+	}
+	if f.publicKeyPath != "" || hasIdentity {
+		return nil
+	}
+
+	// Options that only tune verification are an explicit request to verify when set on the CLI.
+	// Config-file values are site-wide defaults and must not block loading unsigned packages.
+	tuned := cmd.Flags().Changed("trusted-root") ||
+		(cmd.Flags().Changed("use-signed-timestamps") && f.useSignedTimestamps) ||
+		(cmd.Flags().Changed("insecure-ignore-tlog") && !f.insecureIgnoreTlog)
+	if tuned {
+		return errors.New("--trusted-root, --use-signed-timestamps, and --insecure-ignore-tlog=false require --key or --certificate-identity with --certificate-oidc-issuer")
 	}
 	return nil
 }
