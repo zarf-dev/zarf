@@ -1901,14 +1901,43 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("invalid publishing destination: %w", err)
 	}
 
-	cachePath, err := getCachePath(ctx)
-	if err != nil {
-		return err
-	}
-
 	destinationTLS, err := o.destinationRegistryTLS.readForOCI(helpers.OCIURLPrefix + destination.String())
 	if err != nil {
 		return fmt.Errorf("destination registry: %w", err)
+	}
+
+	if !isSkeletonPackage && helpers.IsOCIURL(packageSource) {
+		sourceTLS, err := o.sourceRegistryTLS.readForOCI(packageSource)
+		if err != nil {
+			return fmt.Errorf("source registry: %w", err)
+		}
+		ociOpts := packager.PublishFromOCIOptions{
+			SourceRegistryTLS:      sourceTLS,
+			DestinationRegistryTLS: destinationTLS,
+			OCIConcurrency:         o.ociConcurrency,
+			BlobUploadChunkSize:    o.ociChunkSize,
+			Architecture:           o.selectedArchitecture(),
+			RemoteOptions:          defaultRemoteOptions(),
+			Retries:                o.retries,
+			VerificationStrategy:   o.verify.toStrategy(),
+			VerifyBlobOptions:      o.buildVerifyBlobOptions(cmd, v),
+		}
+
+		srcRef, err := ref.Parse(packageSource)
+		if err != nil {
+			return err
+		}
+		dstRef, err := ref.NewReference(destination.Registry(), path.Join(destination.Path(), path.Base(srcRef.Repository())), o.tag, "")
+		if err != nil {
+			return fmt.Errorf("failed to validate destination registry: %w", err)
+		}
+
+		return packager.CopyPackageToRegistry(ctx, srcRef, dstRef, ociOpts)
+	}
+
+	cachePath, err := getCachePath(ctx)
+	if err != nil {
+		return err
 	}
 
 	// Publish a skeleton from a package definition.
@@ -1940,48 +1969,15 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	if helpers.IsOCIURL(packageSource) {
-		sourceTLS, err := o.sourceRegistryTLS.readForOCI(packageSource)
-		if err != nil {
-			return fmt.Errorf("source registry: %w", err)
-		}
-		ociOpts := packager.PublishFromOCIOptions{
-			SourceRegistryTLS:      sourceTLS,
-			DestinationRegistryTLS: destinationTLS,
-			OCIConcurrency:         o.ociConcurrency,
-			BlobUploadChunkSize:    o.ociChunkSize,
-			Architecture:           o.selectedArchitecture(),
-			RemoteOptions:          defaultRemoteOptions(),
-			Retries:                o.retries,
-		}
-
-		// source registry reference
-		srcRef, err := ref.Parse(packageSource)
-		if err != nil {
-			return err
-		}
-
-		dstRef, err := ref.NewReference(destination.Registry(), path.Join(destination.Path(), path.Base(srcRef.Repository())), o.tag, "")
-		if err != nil {
-			return fmt.Errorf("failed to validate destination registry: %w", err)
-		}
-
-		return packager.CopyPackageToRegistry(ctx, srcRef, dstRef, ociOpts)
-	}
-
-	// Establish default stance
-	verificationStrategy := o.verify.toStrategy()
-
-	loadOpt := packager.LoadOptions{
+	loadOpts := packager.LoadOptions{
 		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
-		VerificationStrategy: verificationStrategy,
-		Filter:               filters.Empty(),
+		VerificationStrategy: o.verify.toStrategy(),
 		Architecture:         o.selectedArchitecture(),
 		OCIConcurrency:       o.ociConcurrency,
 		RemoteOptions:        defaultRemoteOptions(),
 		CachePath:            cachePath,
 	}
-	pkgLayout, err := packager.LoadPackage(ctx, packageSource, loadOpt)
+	pkgLayout, err := packager.LoadPackage(ctx, packageSource, loadOpts)
 	if err != nil {
 		return fmt.Errorf("unable to load package: %w", err)
 	}

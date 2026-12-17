@@ -85,6 +85,13 @@ type VerifyBlobOptions struct {
 	Timeout time.Duration
 }
 
+// HasVerificationMaterial reports whether a key, certificate, or keyless identity constraint was supplied.
+func (opts *VerifyBlobOptions) HasVerificationMaterial() bool {
+	return opts != nil && (opts.Key != "" || opts.CertVerify.Cert != "" ||
+		opts.CertVerify.CertIdentity != "" || opts.CertVerify.CertIdentityRegexp != "" ||
+		opts.CertVerify.CertOidcIssuer != "" || opts.CertVerify.CertOidcIssuerRegexp != "")
+}
+
 // SignManifestOptions holds component-signing configuration.
 type SignManifestOptions struct {
 	Key              string

@@ -4,15 +4,20 @@
 package packager
 
 import (
+	"bytes"
 	"crypto/rand"
+	"encoding/json"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3/content"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
 	"k8s.io/client-go/kubernetes/fake"
@@ -23,8 +28,80 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
 )
+
+func TestLoadPackagePartialChecksUnpulledLayers(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	pkg, err := layout.LoadFromTar(ctx, filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst"), layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
+	signOpts := signing.DefaultSignBlobOptions()
+	signOpts.Key = filepath.Join("testdata", "publish", "cosign.key")
+	signOpts.Password = "password"
+	require.NoError(t, pkg.SignPackage(ctx, &signOpts))
+
+	arch := pkg.Definition().Build.Architecture
+	remoteOpts := defaultTestRemoteOptions()
+	published, err := PublishPackageToRegistry(ctx, pkg, createRegistry(ctx, t), PublishPackageOptions{RemoteOptions: remoteOpts})
+	require.NoError(t, err)
+	source, err := zoci.NewRemote(ctx, published.Reference, zoci.PlatformForArch(arch), zoci.RemoteClientOptions{RemoteOptions: remoteOpts})
+	require.NoError(t, err)
+	original, root, err := source.FetchRootSnapshot(ctx)
+	require.NoError(t, err)
+
+	verifyOpts := signing.DefaultVerifyBlobOptions()
+	verifyOpts.Key = filepath.Join("testdata", "publish", "cosign.pub")
+	loadOpts := LoadOptions{
+		Architecture:         arch,
+		CachePath:            t.TempDir(),
+		LayerSelection:       &zoci.LayerSelection{},
+		RemoteOptions:        remoteOpts,
+		VerificationStrategy: layout.VerifyAlways,
+		VerifyBlobOptions:    &verifyOpts,
+	}
+	const componentPath = "components/test.tar"
+	partial, err := LoadPackage(ctx, published.Reference.String(), loadOpts)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, partial.Cleanup()) })
+	require.NoFileExists(t, filepath.Join(partial.DirPath(), filepath.FromSlash(componentPath)))
+	require.Equal(t, original.Digest.String(), partial.Digest())
+
+	componentIndex := slices.IndexFunc(root.Layers, func(layer ocispec.Descriptor) bool {
+		return layer.Annotations[ocispec.AnnotationTitle] == componentPath
+	})
+	require.NotEqual(t, -1, componentIndex)
+	for _, tc := range []struct {
+		name    string
+		replace bool
+		wantErr string
+	}{
+		{name: "missing", wantErr: `"components/test.tar" from checksums.txt is missing`},
+		{name: "mismatched", replace: true, wantErr: `digest for "components/test.tar" does not match checksums.txt`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			modified := *root
+			modified.Layers = slices.Clone(root.Layers)
+			if tc.replace {
+				data := []byte("replacement component contents")
+				replacement := content.NewDescriptorFromBytes(modified.Layers[componentIndex].MediaType, data)
+				replacement.Annotations = map[string]string{ocispec.AnnotationTitle: componentPath}
+				require.NoError(t, source.Repo().Blobs().Push(ctx, replacement, bytes.NewReader(data)))
+				modified.Layers[componentIndex] = replacement
+			} else {
+				modified.Layers = slices.Delete(modified.Layers, componentIndex, componentIndex+1)
+			}
+			data, err := json.Marshal(modified)
+			require.NoError(t, err)
+			manifest := content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, data)
+			require.NoError(t, source.Repo().Manifests().PushReference(ctx, manifest, bytes.NewReader(data), tc.name))
+			changed := testutil.OCIReference(t, published.Reference.Registry(), published.Reference.Repository(), tc.name, "")
+			_, err = LoadPackage(ctx, changed.String(), loadOpts)
+			require.ErrorContains(t, err, tc.wantErr)
+		})
+	}
+}
 
 func TestOCIOperationsArchitecturePrecedence(t *testing.T) {
 	target := "arm64"

@@ -136,6 +136,62 @@ func TestCopyPackageToRegistryValidation(t *testing.T) {
 	})
 }
 
+func TestCopyPackageToRegistryVerifiesSource(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	remoteOptions := defaultTestRemoteOptions()
+	packagePath := filepath.Join("testdata", "load-package", "compressed", "zarf-package-test-amd64-0.0.1.tar.zst")
+	pkg, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
+
+	source := createRegistry(ctx, t)
+	publishOpts := PublishPackageOptions{RemoteOptions: remoteOptions}
+	published, err := PublishPackageToRegistry(ctx, pkg, source, publishOpts)
+	require.NoError(t, err)
+	dst := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), published.Reference.Repository(), "copied", "")
+	verifyOpts := signing.DefaultVerifyBlobOptions()
+	verifyOpts.Key = filepath.Join("testdata", "publish", "cosign.pub")
+	copyOpts := PublishFromOCIOptions{
+		Architecture:         pkg.Definition().Build.Architecture,
+		RemoteOptions:        remoteOptions,
+		VerificationStrategy: layout.VerifyAlways,
+		VerifyBlobOptions:    &verifyOpts,
+	}
+
+	err = CopyPackageToRegistry(ctx, published.Reference, dst, copyOpts)
+	require.ErrorContains(t, err, "package is not signed")
+	destination := testutil.NewRepo(t, dst.Registry()+"/"+dst.Repository())
+	_, err = destination.Resolve(ctx, dst.Tag())
+	require.ErrorIs(t, err, errdef.ErrNotFound)
+
+	signOpts := signing.DefaultSignBlobOptions()
+	signOpts.Key = filepath.Join("testdata", "publish", "cosign.key")
+	signOpts.Password = "password"
+	require.NoError(t, pkg.SignPackage(ctx, &signOpts))
+	published, err = PublishPackageToRegistry(ctx, pkg, source, publishOpts)
+	require.NoError(t, err)
+	require.NoError(t, CopyPackageToRegistry(ctx, published.Reference, dst, copyOpts))
+
+	copied, err := LoadPackage(ctx, dst.String(), LoadOptions{
+		Architecture:         copyOpts.Architecture,
+		CachePath:            t.TempDir(),
+		RemoteOptions:        remoteOptions,
+		VerificationStrategy: layout.VerifyAlways,
+		VerifyBlobOptions:    &verifyOpts,
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, copied.Cleanup()) })
+	require.Equal(t, pkg.Digest(), copied.Digest())
+
+	manifestSource := testutil.OCIReference(t, source.Registry(), published.Reference.Repository(), "", pkg.Digest())
+	manifestDestination := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), published.Reference.Repository(), "", "")
+	require.NoError(t, CopyPackageToRegistry(ctx, manifestSource, manifestDestination, copyOpts))
+	destination = testutil.NewRepo(t, manifestDestination.Registry()+"/"+manifestDestination.Repository())
+	manifest, err := destination.Resolve(ctx, pkg.Digest())
+	require.NoError(t, err)
+	require.Equal(t, pkg.Digest(), manifest.Digest.String())
+}
+
 func TestPublishSkeleton(t *testing.T) {
 	tt := []struct {
 		name        string
@@ -671,14 +727,32 @@ func TestCopyPackageToRegistryByDigest(t *testing.T) {
 		})
 	}
 
-	t.Run("rejects a mismatched destination digest before copying", func(t *testing.T) {
-		dst := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), source.Repository(), "", manifest.Digest.String())
-		err := CopyPackageToRegistry(ctx, source, dst, opts)
-		require.ErrorContains(t, err, "destination digest "+dst.Digest()+" does not match source digest "+index.Digest.String())
+	for _, tc := range []struct {
+		name              string
+		source            ref.Reference
+		destinationDigest string
+		wantError         string
+	}{
+		{
+			name:              "destination digest with a source tag alone",
+			source:            source,
+			destinationDigest: index.Digest.String(),
+			wantError:         "copying to a destination digest requires a source digest",
+		},
+		{
+			name:              "mismatched source and destination digests",
+			source:            testutil.OCIReference(t, source.Registry(), source.Repository(), "", index.Digest.String()),
+			destinationDigest: manifest.Digest.String(),
+			wantError:         "destination digest " + manifest.Digest.String() + " does not match source digest " + index.Digest.String(),
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dst := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), source.Repository(), "", tc.destinationDigest)
+			require.ErrorContains(t, CopyPackageToRegistry(ctx, tc.source, dst, opts), tc.wantError)
 
-		destination := testutil.NewRepo(t, dst.Registry()+"/"+dst.Repository())
-		exists, err := destination.Exists(ctx, manifest)
-		require.NoError(t, err)
-		require.False(t, exists)
-	})
+			destination := testutil.NewRepo(t, dst.Registry()+"/"+dst.Repository())
+			_, err := destination.Resolve(ctx, tc.destinationDigest)
+			require.ErrorIs(t, err, errdef.ErrNotFound)
+		})
+	}
 }

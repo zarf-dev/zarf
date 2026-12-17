@@ -132,18 +132,85 @@ func TestPackageSigning(t *testing.T) {
 		require.Contains(t, stdErr, "package signature not verified; continuing")
 	})
 
-	t.Run("Signing an OCI package without its source prefix", func(t *testing.T) {
+	t.Run("Signing and copying an OCI package without its source prefix", func(t *testing.T) {
 		registryURL := testutil.SetupInMemoryRegistryDynamic(testutil.TestContext(t), t)
 		source := registryURL + "/implicit-sign-source/simple-package:0.0.1"
+		destination := "oci://" + registryURL + "/copied"
+		publicKey := filepath.Join("src", "test", "packages", "zarf-test.pub")
 
 		// Create directly in the registry, then sign without the optional oci:// source prefix.
 		stdOut, stdErr, err := e2e.Zarf(t, "package", "create", filepath.Join("src", "test", "packages", "11-simple-package"), "-o", "oci://"+registryURL+"/implicit-sign-source", "--plain-http")
 		require.NoError(t, err, stdOut, stdErr)
 
-		stdOut, stdErr, err = e2e.Zarf(t, "package", "sign", source, "--signing-key", filepath.Join("src", "test", "packages", "zarf-test.prv-key"), "--plain-http")
+		_, stdErr, err = e2e.Zarf(t, "package", "publish", source, destination, "--verify=always", "--plain-http")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "package is not signed")
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", source, destination, "--verify=never", "--tag", "unsigned", "--plain-http")
 		require.NoError(t, err, stdOut, stdErr)
 
-		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", source, "--key", filepath.Join("src", "test", "packages", "zarf-test.pub"), "--plain-http")
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "sign", source, "--signing-key", filepath.Join("src", "test", "packages", "zarf-test.prv-key"), "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", source, "--key", publicKey, "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+
+		wrongKey := writeUnrelatedPublicKey(t, t.TempDir())
+		_, stdErr, err = e2e.Zarf(t, "package", "publish", source, destination, "--key", wrongKey, "--plain-http")
+		require.Error(t, err)
+		require.Contains(t, stdErr, "signature verification failed")
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", source, destination, "--verify=always", "--key", publicKey, "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", destination+"/simple-package:0.0.1", "--key", publicKey, "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+
+		repo := testutil.NewRepo(t, registryURL+"/implicit-sign-source/simple-package")
+		index, err := repo.Resolve(t.Context(), "0.0.1")
+		require.NoError(t, err)
+		pinnedSource := registryURL + "/implicit-sign-source/simple-package@" + index.Digest.String()
+		for _, tc := range []struct {
+			name        string
+			flags       []string
+			wantError   bool
+			wantWarning bool
+		}{
+			{name: "default", wantWarning: true},
+			{name: "if-possible", flags: []string{"--verify=if-possible"}, wantWarning: true},
+			{name: "never", flags: []string{"--verify=never"}},
+			{name: "always", flags: []string{"--verify=always"}, wantError: true},
+			{name: "public-key", flags: []string{"--key", publicKey}, wantError: true},
+			{
+				name: "keyless-identity",
+				flags: []string{
+					"--certificate-identity", "signer@example.com",
+					"--certificate-oidc-issuer", "https://accounts.google.com",
+				},
+				wantError: true,
+			},
+		} {
+			t.Run("copy index by digest/"+tc.name, func(t *testing.T) {
+				dst := "oci://" + registryURL + "/copied-by-digest/" + tc.name
+				args := append([]string{"package", "publish", pinnedSource, dst, "--plain-http"}, tc.flags...)
+				stdOut, stdErr, err := e2e.Zarf(t, args...)
+				if tc.wantError {
+					require.Error(t, err)
+					require.Contains(t, stdErr, "signature verification is unavailable when copying an OCI index by digest")
+					return
+				}
+
+				require.NoError(t, err, stdOut, stdErr)
+				if tc.wantWarning {
+					require.Contains(t, stdErr, "package signature not verified; continuing")
+					require.Contains(t, stdErr, "signature verification is unavailable when copying an OCI index by digest")
+				} else {
+					require.NotContains(t, stdErr, "package signature not verified; continuing")
+				}
+				copiedIndex := dst + "/simple-package@" + index.Digest.String()
+				stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", copiedIndex, "--key", publicKey, "--plain-http")
+				require.NoError(t, err, stdOut, stdErr)
+			})
+		}
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "publish", pinnedSource, destination, "--verify=always", "--key", publicKey, "--tag", "verified", "--plain-http")
+		require.NoError(t, err, stdOut, stdErr)
+		stdOut, stdErr, err = e2e.Zarf(t, "package", "verify", destination+"/simple-package:verified", "--key", publicKey, "--plain-http")
 		require.NoError(t, err, stdOut, stdErr)
 	})
 

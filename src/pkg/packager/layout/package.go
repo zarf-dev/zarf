@@ -17,6 +17,8 @@ import (
 	"strings"
 
 	goyaml "github.com/goccy/go-yaml"
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 
 	"github.com/zarf-dev/zarf/src/api"
@@ -126,16 +128,18 @@ type PackageLayoutOptions struct {
 	// VerificationStrategy specifies whether verification is enforced
 	VerificationStrategy VerificationStrategy
 	IsPartial            bool
-	Filter               filters.ComponentFilterStrategy
-	VerifyBlobOptions    *signing.VerifyBlobOptions
+	// ManifestLayers lists all layers of a partially downloaded OCI package.
+	// The checksum inventory is checked against these descriptors as well as the local files.
+	ManifestLayers    []ocispec.Descriptor
+	Filter            filters.ComponentFilterStrategy
+	VerifyBlobOptions *signing.VerifyBlobOptions
 }
 
 // VerificationStrategy describes a strategy for determining whether to verify a package.
 type VerificationStrategy int
 
 const (
-	// VerifyIfPossible will attempt a verification, it will not error if verification
-	// data is missing. But it will not stop processing if verification fails.
+	// VerifyIfPossible attempts signature verification and tolerates missing verification material.
 	VerifyIfPossible VerificationStrategy = iota
 	// VerifyAlways will always attempt a verification, and will fail if the
 	// verification fails.
@@ -231,7 +235,7 @@ func LoadFromDir(ctx context.Context, dirPath string, opts PackageLayoutOptions)
 		dirPath: dirPath,
 		pkg:     definition,
 	}
-	err = validatePackageIntegrity(pkgLayout, opts.IsPartial)
+	err = validatePackageIntegrity(pkgLayout, opts.IsPartial, opts.ManifestLayers)
 	if err != nil {
 		return nil, err
 	}
@@ -442,7 +446,7 @@ func (p *PackageLayout) VerifyPackageSignature(ctx context.Context, opts signing
 	hasKeylessIdentity := opts.CertVerify.CertIdentity != "" || opts.CertVerify.CertIdentityRegexp != ""
 	hasKeylessIssuer := opts.CertVerify.CertOidcIssuer != "" || opts.CertVerify.CertOidcIssuerRegexp != ""
 	hasCert := opts.CertVerify.Cert != ""
-	hasVerificationMaterial := hasKey || hasKeylessIdentity || hasKeylessIssuer || hasCert
+	hasVerificationMaterial := opts.HasVerificationMaterial()
 
 	// A keyless identity is only meaningful with its issuer; half a pair cannot verify anything.
 	if hasKeylessIdentity != hasKeylessIssuer {
@@ -1013,7 +1017,7 @@ func (p *PackageLayout) FileName() (string, error) {
 	return name + ".tar.zst", nil
 }
 
-func validatePackageIntegrity(pkgLayout *PackageLayout, isPartial bool) error {
+func validatePackageIntegrity(pkgLayout *PackageLayout, isPartial bool, manifestLayers []ocispec.Descriptor) error {
 	pkg := pkgLayout.pkg
 	_, err := os.Stat(filepath.Join(pkgLayout.dirPath, ZarfYAML))
 	if err != nil {
@@ -1032,21 +1036,14 @@ func validatePackageIntegrity(pkgLayout *PackageLayout, isPartial bool) error {
 	if err != nil {
 		return err
 	}
-	// zarf.yaml is the root of trust and is always excluded from checksums.
-	delete(packageFiles, filepath.Join(pkgLayout.dirPath, ZarfYAML))
-	// Hardcoded exclusions for backward compatibility with packages that predate
-	// the ProvenanceFiles field. These can be removed once all supported
-	// package versions include ProvenanceFiles.
-	delete(packageFiles, filepath.Join(pkgLayout.dirPath, Checksums))
-	delete(packageFiles, filepath.Join(pkgLayout.dirPath, Signature))
-	delete(packageFiles, filepath.Join(pkgLayout.dirPath, Bundle))
-	// Remove provenance files declared in the signed zarf.yaml.
-	// This enables forward compatibility — new files added by future CLI versions
-	// are excluded from the strict check without requiring code changes.
+	// Exclude zarf.yaml and its verification metadata, including signature files
+	// from packages that predate the ProvenanceFiles field.
+	excludedPaths := []string{ZarfYAML, Checksums, Signature, Bundle}
 	if pkgLayout.IsSigned() {
-		for _, f := range pkg.Build.ProvenanceFiles {
-			delete(packageFiles, filepath.Join(pkgLayout.dirPath, f))
-		}
+		excludedPaths = append(excludedPaths, pkg.Build.ProvenanceFiles...)
+	}
+	for _, path := range excludedPaths {
+		delete(packageFiles, filepath.Join(pkgLayout.dirPath, path))
 	}
 
 	checksums, err := os.ReadFile(filepath.Join(pkgLayout.dirPath, Checksums))
@@ -1056,6 +1053,11 @@ func validatePackageIntegrity(pkgLayout *PackageLayout, isPartial bool) error {
 	checksumEntries, err := checksum.Parse(checksums)
 	if err != nil {
 		return err
+	}
+	if manifestLayers != nil {
+		if err := validateManifestChecksums(manifestLayers, checksumEntries, excludedPaths); err != nil {
+			return err
+		}
 	}
 	for _, entry := range checksumEntries {
 		path := filepath.Join(pkgLayout.dirPath, entry.Path)
@@ -1080,6 +1082,36 @@ func validatePackageIntegrity(pkgLayout *PackageLayout, isPartial bool) error {
 	}
 
 	return ValidatePackagePaths(pkg)
+}
+
+func validateManifestChecksums(layers []ocispec.Descriptor, entries []checksum.Entry, excludedPaths []string) error {
+	digests := make(map[string]digest.Digest, len(layers))
+	for _, layer := range layers {
+		path := layer.Annotations[ocispec.AnnotationTitle]
+		if _, exists := digests[path]; exists {
+			return fmt.Errorf("multiple OCI layers represent package file %q", path)
+		}
+		digests[path] = layer.Digest
+	}
+	for _, entry := range entries {
+		actual, exists := digests[entry.Path]
+		if !exists {
+			return fmt.Errorf("package file %q from %s is missing from the OCI manifest", entry.Path, Checksums)
+		}
+		expected := digest.NewDigestFromEncoded(digest.SHA256, entry.Digest)
+		if actual != expected {
+			return fmt.Errorf("OCI layer digest for %q does not match %s: expected %s, found %s", entry.Path, Checksums, expected, actual)
+		}
+		delete(digests, entry.Path)
+	}
+	for _, path := range excludedPaths {
+		delete(digests, path)
+	}
+	if len(digests) > 0 {
+		extra := slices.Sorted(maps.Keys(digests))
+		return fmt.Errorf("OCI manifest contains layers not listed in %s: %s", Checksums, strings.Join(extra, ", "))
+	}
+	return nil
 }
 
 // ValidatePackagePaths checks that package config fields used as filesystem
