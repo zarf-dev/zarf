@@ -446,7 +446,7 @@ func (p *PackageLayout) VerifyPackageSignature(ctx context.Context, opts signing
 	hasKeylessIdentity := opts.CertVerify.CertIdentity != "" || opts.CertVerify.CertIdentityRegexp != ""
 	hasKeylessIssuer := opts.CertVerify.CertOidcIssuer != "" || opts.CertVerify.CertOidcIssuerRegexp != ""
 	hasCert := opts.CertVerify.Cert != ""
-	hasVerificationMaterial := hasKey || hasKeylessIdentity || hasKeylessIssuer || hasCert
+	hasVerificationMaterial := opts.HasVerificationMaterial()
 
 	// A keyless identity is only meaningful with its issuer; half a pair cannot verify anything.
 	if hasKeylessIdentity != hasKeylessIssuer {

@@ -169,7 +169,7 @@ func verifyCopySource(ctx context.Context, src, dst ref.Reference, opts pullOCIO
 			return "", err
 		}
 		if images.IsIndex(root.MediaType) {
-			if opts.VerificationStrategy == layout.VerifyIfPossible && !hasCopyVerificationMaterial(opts.VerifyBlobOptions) {
+			if opts.VerificationStrategy == layout.VerifyIfPossible && !opts.VerifyBlobOptions.HasVerificationMaterial() {
 				return src.Digest(), nil
 			}
 			return "", errors.New("signature verification is unavailable when copying an OCI index by digest")
@@ -181,12 +181,6 @@ func verifyCopySource(ctx context.Context, src, dst ref.Reference, opts pullOCIO
 		return "", err
 	}
 	return pkg.Digest(), pkg.Cleanup()
-}
-
-func hasCopyVerificationMaterial(opts *signing.VerifyBlobOptions) bool {
-	return opts != nil && (opts.Key != "" || opts.SecurityKey.Use || opts.CertVerify.Cert != "" ||
-		opts.CertVerify.CertIdentity != "" || opts.CertVerify.CertIdentityRegexp != "" ||
-		opts.CertVerify.CertOidcIssuer != "" || opts.CertVerify.CertOidcIssuerRegexp != "")
 }
 
 // PublishFromOCI copies a package between OCI registries.
