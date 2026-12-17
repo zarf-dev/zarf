@@ -141,6 +141,10 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (_ *layout.PackageLayout,
 	if err != nil {
 		return nil, fmt.Errorf("could not find package %s with architecture %s: %w", opts.Source, platform.Architecture, err)
 	}
+	if selected := desc.Platform; selected != nil {
+		platformName := selected.OS + "/" + selected.Architecture
+		logger.From(ctx).Info("selected package platform", "source", opts.Source, "platform", platformName)
+	}
 	pkg, err := zoci.FetchPackageDefinition(ctx, root, remote)
 	if err != nil {
 		return nil, err

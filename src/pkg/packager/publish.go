@@ -44,15 +44,8 @@ type PublishFromOCIOptions struct {
 	SourceRegistryTLS *pki.GeneratedPKI
 	// DestinationRegistryTLS configures TLS for the destination registry.
 	DestinationRegistryTLS *pki.GeneratedPKI
-	// Verification configures source verification before copying. A nil value skips it.
-	Verification *CopyPackageVerificationOptions
-}
-
-// CopyPackageVerificationOptions controls verification of the source package before an OCI copy.
-// FIXME: probably shouldn't be a struct
-type CopyPackageVerificationOptions struct {
-	// Strategy controls signature verification and defaults to layout.VerifyIfPossible.
-	Strategy layout.VerificationStrategy
+	// VerificationStrategy controls source signature verification. A nil value skips verification.
+	VerificationStrategy *layout.VerificationStrategy
 	// VerifyBlobOptions configures the signer and trust settings.
 	VerifyBlobOptions *signing.VerifyBlobOptions
 	// CachePath is used to cache OCI layers fetched during verification.
@@ -104,8 +97,8 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 	}
 
 	arch := helpers.ResolveArch(opts.Architecture)
-	if verification := opts.Verification; verification != nil && verification.Strategy != layout.VerifyNever {
-		cachePath, err := utils.ResolveCachePath(verification.CachePath)
+	if strategy := opts.VerificationStrategy; strategy != nil && *strategy != layout.VerifyNever {
+		cachePath, err := utils.ResolveCachePath(opts.CachePath)
 		if err != nil {
 			return err
 		}
@@ -114,8 +107,8 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 			Architecture:         arch,
 			LayerSelection:       &zoci.LayerSelection{},
 			OCIConcurrency:       opts.OCIConcurrency,
-			VerificationStrategy: verification.Strategy,
-			VerifyBlobOptions:    verification.VerifyBlobOptions,
+			VerificationStrategy: *strategy,
+			VerifyBlobOptions:    opts.VerifyBlobOptions,
 			RemoteClientOptions: zoci.RemoteClientOptions{
 				CachePath:     cachePath,
 				RegistryTLS:   opts.SourceRegistryTLS,

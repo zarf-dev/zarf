@@ -151,14 +151,13 @@ func TestCopyPackageToRegistryVerifiesSource(t *testing.T) {
 	dst := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), published.Reference.Repository(), "copied", "")
 	verifyOpts := signing.DefaultVerifyBlobOptions()
 	verifyOpts.Key = filepath.Join("testdata", "publish", "cosign.pub")
+	strategy := layout.VerifyAlways
 	copyOpts := PublishFromOCIOptions{
-		Architecture:  pkg.Definition().Build.Architecture,
-		RemoteOptions: remoteOptions,
-		Verification: &CopyPackageVerificationOptions{
-			Strategy:          layout.VerifyAlways,
-			VerifyBlobOptions: &verifyOpts,
-			CachePath:         t.TempDir(),
-		},
+		Architecture:         pkg.Definition().Build.Architecture,
+		RemoteOptions:        remoteOptions,
+		VerificationStrategy: &strategy,
+		VerifyBlobOptions:    &verifyOpts,
+		CachePath:            t.TempDir(),
 	}
 
 	err = CopyPackageToRegistry(ctx, published.Reference, dst, copyOpts)
@@ -177,7 +176,7 @@ func TestCopyPackageToRegistryVerifiesSource(t *testing.T) {
 
 	copied, err := LoadPackage(ctx, dst.String(), LoadOptions{
 		Architecture:         copyOpts.Architecture,
-		CachePath:            copyOpts.Verification.CachePath,
+		CachePath:            copyOpts.CachePath,
 		RemoteOptions:        remoteOptions,
 		VerificationStrategy: layout.VerifyAlways,
 		VerifyBlobOptions:    &verifyOpts,

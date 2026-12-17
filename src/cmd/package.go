@@ -1918,11 +1918,9 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 			Architecture:           o.selectedArchitecture(),
 			RemoteOptions:          defaultRemoteOptions(),
 			Retries:                o.retries,
-			Verification: &packager.CopyPackageVerificationOptions{
-				Strategy:          verificationStrategy,
-				VerifyBlobOptions: verifyOpts,
-				CachePath:         cachePath,
-			},
+			VerificationStrategy:   &verificationStrategy,
+			VerifyBlobOptions:      verifyOpts,
+			CachePath:              cachePath,
 		}
 
 		// source registry reference
