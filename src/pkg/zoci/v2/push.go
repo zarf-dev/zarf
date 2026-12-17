@@ -16,8 +16,9 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 )
 
-// PushPackage publishes the zarf package to the remote repository.
-func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (_ ocispec.Descriptor, err error) {
+// PushPackage publishes the Zarf package and returns the OCI index descriptor
+// written to the destination tag.
+func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayout, opts PublishOptions) (ocispec.Descriptor, error) {
 	l := logger.From(ctx)
 
 	start := time.Now()
@@ -44,6 +45,7 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 		"manifestSize", utils.ByteFormat(float64(manifestDesc.Size), 2))
 
 	report := oci.DefaultReport(l, "package publish in progress", r.Reference().String())
+	var indexDesc ocispec.Descriptor
 	err = Retry(ctx, opts.Retries, func() error {
 		// Copy the manifest and its dependencies by digest.
 		if err := oci.WithCopyProgress(ctx, r.Repo(), totalSize, report, func(target oras.Target) error {
@@ -52,9 +54,10 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 			return err
 		}
 
-		return r.publishPackageIndex(ctx, r.Reference().GetReference(), manifestDesc)
-	},
-	)
+		var err error
+		indexDesc, err = r.publishPackageIndex(ctx, r.Reference().GetReference(), manifestDesc)
+		return err
+	})
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("publish failed: %w", err)
 	}
@@ -62,10 +65,10 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 	l.Info("completed package publish", "destination", r.Reference().String(),
 		"duration", time.Since(start).Round(100*time.Millisecond))
 
-	return manifestDesc, nil
+	return indexDesc, nil
 }
 
-func (r *Remote) publishPackageIndex(ctx context.Context, tag string, manifest ocispec.Descriptor) error {
+func (r *Remote) publishPackageIndex(ctx context.Context, tag string, manifest ocispec.Descriptor) (ocispec.Descriptor, error) {
 	// Keep package index digests stable across local publishing and registry copies.
 	index, err := r.StageIndex(ctx, tag, ocispec.Descriptor{
 		MediaType: ocispec.MediaTypeImageManifest,
@@ -73,7 +76,12 @@ func (r *Remote) publishPackageIndex(ctx context.Context, tag string, manifest o
 		Size:      manifest.Size,
 	})
 	if err != nil {
-		return err
+		return ocispec.Descriptor{}, err
 	}
-	return r.Tag(ctx, index, tag)
+	if err := r.Tag(ctx, index, tag); err != nil {
+		return ocispec.Descriptor{}, err
+	}
+	// Avoid embedding the index contents in artifacts that use it as a subject.
+	index.Data = nil
+	return index, nil
 }

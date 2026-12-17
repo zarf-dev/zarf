@@ -70,7 +70,8 @@ func CopyPackage(ctx context.Context, src *Remote, dst *Remote, opts PublishOpti
 				return copyErr
 			}
 
-			return dst.publishPackageIndex(ctx, destinationSelector, publishedDesc)
+			_, err := dst.publishPackageIndex(ctx, destinationSelector, publishedDesc)
+			return err
 		},
 	)
 	if err != nil {

@@ -46,8 +46,10 @@ func TestPushPackage(t *testing.T) {
 		Retries:        1,
 	})
 	require.NoError(t, err)
-	require.NotEmpty(t, desc.Digest.String())
-	require.Positive(t, desc.Size)
+	require.Equal(t, ocispec.MediaTypeImageIndex, desc.MediaType)
+	tagged, err := remote.Repo().Resolve(ctx, remote.Reference().Tag())
+	require.NoError(t, err)
+	require.Equal(t, tagged, desc)
 
 	fetchedRoot, err := remote.FetchRoot(ctx)
 	require.NoError(t, err)
@@ -107,25 +109,27 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		desc, err := remote.PushPackage(ctx, pkgLayout, zoci.PublishOptions{Retries: 1})
+		indexDesc, err := remote.PushPackage(ctx, pkgLayout, zoci.PublishOptions{Retries: 1})
 		require.NoError(t, err, "publishing %s must tolerate an unreadable newly uploaded manifest", arch)
-		require.Equal(t, pkgLayout.Digest(), desc.Digest.String())
-		manifest, err := oci.FetchUnmarshal[ocispec.Manifest](ctx, repo, json.Unmarshal, desc)
+		tagged, err := repo.Resolve(ctx, destination.Tag())
+		require.NoError(t, err)
+		require.Equal(t, tagged, indexDesc)
+		index, err := oci.FetchUnmarshal[ocispec.Index](ctx, repo, json.Unmarshal, indexDesc)
+		require.NoError(t, err)
+		actual := map[string]string{}
+		for _, manifest := range index.Manifests {
+			require.NotNil(t, manifest.Platform)
+			actual[manifest.Platform.Architecture] = manifest.Digest.String()
+		}
+		require.Len(t, index.Manifests, len(expected))
+		require.Equal(t, expected, actual)
+
+		manifestDesc, err := pkgLayout.Resolve(ctx, pkgLayout.Digest())
+		require.NoError(t, err)
+		manifest, err := oci.FetchUnmarshal[ocispec.Manifest](ctx, repo, json.Unmarshal, manifestDesc)
 		require.NoError(t, err)
 		localManifest, err := pkgLayout.OCIManifest()
 		require.NoError(t, err)
 		require.Equal(t, *localManifest, manifest)
 	}
-
-	desc, err := repo.Resolve(ctx, destination.Tag())
-	require.NoError(t, err)
-	index, err := oci.FetchUnmarshal[ocispec.Index](ctx, repo, json.Unmarshal, desc)
-	require.NoError(t, err)
-	require.Len(t, index.Manifests, len(expected))
-	actual := map[string]string{}
-	for _, manifest := range index.Manifests {
-		require.NotNil(t, manifest.Platform)
-		actual[manifest.Platform.Architecture] = manifest.Digest.String()
-	}
-	require.Equal(t, expected, actual)
 }

@@ -79,9 +79,9 @@ func TestLoadPackagePinsManifestWhenTagMoves(t *testing.T) {
 		destination := testutil.OCIReference(t, ref.Registry(), ref.Repository(), tag, "")
 		remote, err := zoci.NewRemote(ctx, destination, platform, zoci.RemoteClientOptions{RemoteOptions: remoteOptions})
 		require.NoError(t, err)
-		manifest, err := remote.PushPackage(ctx, pkg, zoci.PublishOptions{})
+		index, err := remote.PushPackage(ctx, pkg, zoci.PublishOptions{})
 		require.NoError(t, err)
-		index, err := repo.Resolve(ctx, tag)
+		manifest, err := pkg.Resolve(ctx, pkg.Digest())
 		require.NoError(t, err)
 		return manifest, index, pkg.Definition().Metadata.Name
 	}
