@@ -36,6 +36,14 @@ import (
 	"k8s.io/client-go/kubernetes/fake"
 )
 
+func TestPackagePublish_negativeOCIChunkSize(t *testing.T) {
+	t.Parallel()
+
+	cmd := newPackagePublishCommand(viper.New(), &architectureOptions{})
+	cmd.SetArgs([]string{"package.tar.zst", "oci://registry.example.com/packages", "--oci-chunk-size=-1MiB"})
+	require.ErrorContains(t, cmd.ExecuteContext(t.Context()), `invalid --oci-chunk-size "-1MiB": blob upload chunk size cannot be negative`)
+}
+
 func TestPackageList(t *testing.T) {
 	t.Parallel()
 	tests := []struct {

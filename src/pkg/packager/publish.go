@@ -20,6 +20,7 @@ import (
 	"github.com/zarf-dev/zarf/src/types"
 
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
@@ -33,7 +34,7 @@ type PublishFromOCIOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
 	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
-	// Zero or negative values disable chunking.
+	// Zero disables chunking.
 	BlobUploadChunkSize int64
 	// Architecture is the architecture we are publishing to
 	Architecture string
@@ -52,6 +53,9 @@ type PublishFromOCIOptions struct {
 // or digest. A digest selector preserves the complete source graph and must match
 // its root digest.
 func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Reference, opts PublishFromOCIOptions) (err error) {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return err
+	}
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -139,7 +143,7 @@ type PublishPackageOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
 	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
-	// Zero or negative values disable chunking.
+	// Zero disables chunking.
 	BlobUploadChunkSize int64
 	// Retries specifies the number of retries to use
 	Retries int
@@ -160,6 +164,9 @@ type PublishResult struct {
 // dst identifies a registry or namespace. The returned artifact reference is
 // derived from the package metadata and any tag override in opts.
 func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayout, dst ref.Namespace, opts PublishPackageOptions) (PublishResult, error) {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return PublishResult{}, err
+	}
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
@@ -223,7 +230,7 @@ type PublishSkeletonOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
 	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
-	// Zero or negative values disable chunking.
+	// Zero disables chunking.
 	BlobUploadChunkSize int64
 	// CachePath is used to cache layers from skeleton package pulls
 	CachePath string
@@ -248,6 +255,9 @@ type PublishSkeletonOptions struct {
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref.Namespace, opts PublishSkeletonOptions) (_ ref.Reference, err error) {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return ref.Reference{}, err
+	}
 	l := logger.From(ctx)
 
 	// disallow infinite or negative

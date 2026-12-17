@@ -31,6 +31,8 @@ func TestPush(t *testing.T) {
 		SourceDirectory string
 		imageNames      []string
 		namespace       string
+		chunkSize       int64
+		wantErr         string
 	}{
 		{
 			name:            "push local images oras",
@@ -51,6 +53,13 @@ func TestPush(t *testing.T) {
 				"local-test:1.0.0",
 			},
 			namespace: "my-namespace",
+		},
+		{
+			name:            "reject negative chunk size",
+			SourceDirectory: "testdata/oras-oci-layout/images",
+			imageNames:      []string{"local-test:1.0.0"},
+			chunkSize:       -1,
+			wantErr:         "blob upload chunk size cannot be negative",
 		},
 	}
 
@@ -79,10 +88,15 @@ func TestPush(t *testing.T) {
 
 			// push images to registry
 			opts := PushOptions{
-				PlainHTTP: true,
+				PlainHTTP:           true,
+				BlobUploadChunkSize: tc.chunkSize,
 			}
 			err := Push(ctx, imageList, sourceDirectory, regInfo, opts)
 
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
 			require.NoError(t, err)
 
 			// Verify all images are in the repo

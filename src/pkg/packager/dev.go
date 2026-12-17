@@ -13,6 +13,7 @@ import (
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
@@ -51,7 +52,7 @@ type DevDeployOptions struct {
 	OCIConcurrency int
 	CachePath      string
 	// BlobUploadChunkSize sets the target chunk size in bytes for image blob uploads.
-	// Zero or negative values disable chunking.
+	// Zero disables chunking.
 	BlobUploadChunkSize int64
 	// SkipVersionCheck skips version requirement validation
 	SkipVersionCheck bool
@@ -65,6 +66,9 @@ type DevDeployOptions struct {
 
 // DevDeploy creates + deploys a package in one shot
 func DevDeploy(ctx context.Context, packagePath string, opts DevDeployOptions) (err error) {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return err
+	}
 	l := logger.From(ctx)
 	start := time.Now()
 

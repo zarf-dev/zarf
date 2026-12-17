@@ -44,12 +44,15 @@ type PushOptions struct {
 	Cluster               *cluster.Cluster
 	ResponseHeaderTimeout time.Duration
 	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
-	// Zero or negative values disable chunking.
+	// Zero disables chunking.
 	BlobUploadChunkSize int64
 }
 
 // Push pushes images to a registry.
 func Push(ctx context.Context, imageList []transform.Image, sourceDirectory string, registryInfo state.RegistryInfo, cfg PushOptions) error {
+	if err := oci.ValidateBlobUploadChunkSize(cfg.BlobUploadChunkSize); err != nil {
+		return err
+	}
 	start := time.Now()
 	if len(imageList) == 0 {
 		return fmt.Errorf("image list cannot be empty")

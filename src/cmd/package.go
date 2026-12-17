@@ -40,6 +40,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/lint"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/message"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -80,6 +81,9 @@ func addOCIChunkSizeFlag(cmd *cobra.Command, v *viper.Viper, size *int64) {
 	preRun := cmd.PreRunE
 	cmd.PreRunE = func(cmd *cobra.Command, args []string) error {
 		bytes, err := format.ParseBytes(value)
+		if err == nil {
+			err = oci.ValidateBlobUploadChunkSize(bytes)
+		}
 		if err != nil {
 			return fmt.Errorf("invalid --%s %q: %w", flag, value, err)
 		}

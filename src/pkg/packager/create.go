@@ -19,6 +19,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
@@ -47,7 +48,7 @@ type CreateOptions struct {
 	CachePath               string
 	WithBuildMachineInfo    bool
 	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
-	// Zero or negative values disable chunking.
+	// Zero disables chunking.
 	BlobUploadChunkSize int64
 	// RemoteOptions configures transport policy for sources and the destination.
 	types.RemoteOptions
@@ -63,6 +64,9 @@ type CreateOptions struct {
 
 // Create takes a path to a directory containing a ZarfPackageConfig and returns the path to the created package
 func Create(ctx context.Context, packagePath string, output string, opts CreateOptions) (_ string, err error) {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return "", err
+	}
 	if opts.SkipSBOM && opts.SBOMOut != "" {
 		return "", fmt.Errorf("cannot skip SBOM creation and specify an SBOM output directory")
 	}

@@ -106,7 +106,7 @@ type RemoteClientOptions struct {
 	// When set, the registry is always accessed over HTTPS.
 	RegistryTLS *pki.GeneratedPKI
 	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
-	// Only larger blobs are chunked. Zero or negative values disable chunking.
+	// Only larger blobs are chunked. Zero disables chunking.
 	BlobUploadChunkSize int64
 }
 
@@ -118,6 +118,9 @@ type Remote struct {
 // NewRemote returns an ORAS remote repository configured with Zarf's
 // cache, credential, and transport options.
 func NewRemote(ctx context.Context, ref ref.Reference, platform ocispec.Platform, options RemoteClientOptions) (*Remote, error) {
+	if err := oci.ValidateBlobUploadChunkSize(options.BlobUploadChunkSize); err != nil {
+		return nil, err
+	}
 	remoteOptions := oci.RemoteOptions{
 		UserAgent:             "zarf/" + config.CLIVersion,
 		InsecureSkipTLSVerify: options.InsecureSkipTLSVerify,

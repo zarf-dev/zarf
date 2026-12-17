@@ -78,7 +78,7 @@ $ zarf init --git-push-password={PASSWORD} --git-push-username={USERNAME} --git-
       --injector-port int                       The port that the injector will be exposed through. Affects the service nodeport in nodeport mode and pod hostport in proxy mode
       --insecure-ignore-tlog                    Skip Rekor transparency log inclusion verification. Default true for air-gap. Auto-disabled when keyless identity flags are set (keyless signatures require Rekor inclusion proof to remain verifiable past certificate expiry). (default true)
   -k, --key string                              Path to public key file for validating signed packages
-      --oci-chunk-size string                   Target chunk size for OCI blob uploads (e.g., 16MB or 32MiB). Size suffixes are case-sensitive. Only blobs larger than this size are chunked. (default "0")
+      --oci-chunk-size string                   Chunk size for OCI blob uploads (e.g., 16MB or 32MiB). Size suffixes are case-sensitive. Only blobs larger than this size are chunked. (default "0")
       --oci-concurrency int                     Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries. (default 6)
       --registry-mode string                    How to access the registry (valid values: nodeport, proxy, external). Proxy mode is an alpha feature
       --registry-port int                       Port to access the internal registry. In nodeport mode this is a Kubernetes NodePort, in proxy mode it is a host port
