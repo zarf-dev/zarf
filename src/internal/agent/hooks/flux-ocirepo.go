@@ -78,7 +78,8 @@ func mutateOCIRepo(ctx context.Context, r *v1.AdmissionRequest, c *cluster.Clust
 
 	patchedURL := src.Spec.URL
 	patchedRef := src.Spec.Reference
-	useMTLS := false
+	// Resolve mTLS from state on every request so updates to already patched resources keep certSecretRef.
+	useMTLS := zarfState.RegistryInfo.ShouldUseMTLS()
 
 	// Check if this is an update operation and the hostname is different from what we have in the zarfState
 	// NOTE: We mutate on updates IF AND ONLY IF the hostname in the request is different than the hostname in the zarfState
@@ -121,7 +122,6 @@ func mutateOCIRepo(ctx context.Context, r *v1.AdmissionRequest, c *cluster.Clust
 		}
 
 		var certs pki.GeneratedPKI
-		useMTLS = zarfState.RegistryInfo.ShouldUseMTLS()
 		if useMTLS {
 			certs, err = c.GetRegistryClientMTLSCert(ctx)
 			if err != nil {
