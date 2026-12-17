@@ -543,6 +543,10 @@ func internalServicesFor(components []api.Component, opts DeployOptions) state.S
 }
 
 func (d *deployer) initState(ctx context.Context, pkg api.Package, opts DeployOptions) error {
+	if err := validateProxyInjectorImage(ctx, d.c, opts); err != nil {
+		return err
+	}
+
 	// TODO: Let host-managed init components declare appliance cleanup ownership without relying on the "k3s" name.
 	applianceMode := false
 	for _, component := range pkg.Components {
@@ -566,6 +570,36 @@ func (d *deployer) initState(ctx context.Context, pkg api.Package, opts DeployOp
 		return fmt.Errorf("unable to initialize Zarf state: %w", err)
 	}
 	return nil
+}
+
+func validateProxyInjectorImage(ctx context.Context, c *cluster.Cluster, opts DeployOptions) error {
+	if opts.InjectorImage != "" {
+		return nil
+	}
+
+	previous, err := c.LoadState(ctx)
+	if kerrors.IsNotFound(err) {
+		if opts.RegistryInfo.RegistryMode == state.RegistryModeProxy {
+			return missingProxyInjectorImageError()
+		}
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("load Zarf state before initializing proxy registry: %w", err)
+	}
+
+	registryMode := opts.RegistryInfo.RegistryMode
+	if registryMode == "" {
+		registryMode = previous.RegistryInfo.RegistryMode
+	}
+	if registryMode == state.RegistryModeProxy && (previous.RegistryInfo.RegistryMode != state.RegistryModeProxy || previous.InjectorInfo.Image == "") {
+		return missingProxyInjectorImageError()
+	}
+	return nil
+}
+
+func missingProxyInjectorImageError() error {
+	return fmt.Errorf("injector image is required for proxy registry mode when no previous proxy injector image is saved in cluster state; provide --injector-image")
 }
 
 func (d *deployer) deployInitComponent(ctx context.Context, pkgLayout *layout.PackageLayout, component api.Component, opts DeployOptions) ([]state.InstalledChart, error) {
