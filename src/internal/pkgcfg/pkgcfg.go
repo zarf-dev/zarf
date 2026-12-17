@@ -1,13 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 // SPDX-FileCopyrightText: 2021-Present The Zarf Authors
 
-// Package pkgcfg loads and applies schema migrations to zarf.yaml files.
+// Package pkgcfg loads and transforms Zarf package definitions.
 package pkgcfg
 
 import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	goyaml "github.com/goccy/go-yaml"
 	"github.com/goccy/go-yaml/ast"
@@ -19,6 +20,18 @@ import (
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 )
+
+// WithoutMirroredResources returns a package definition with images, image archives, and repositories omitted.
+// It does not modify the input definition.
+func WithoutMirroredResources(pkg api.Package) api.Package {
+	pkg.Components = slices.Clone(pkg.Components)
+	for i := range pkg.Components {
+		pkg.Components[i].Images = nil
+		pkg.Components[i].ImageArchives = nil
+		pkg.Components[i].Repositories = nil
+	}
+	return pkg
+}
 
 // Decoder decodes one apiVersion's document into its native package type T and converts that into a Package.
 type Decoder[T any] struct {

@@ -64,11 +64,15 @@ func (p *PackageLayout) SetAnnotations(annotations map[string]string) {
 }
 
 // RemoveImages removes images and image archives from every component.
+//
+// Deprecated: To skip image pushes without changing the package definition, use packager.DeployOptions.SkipImagePush.
 func (p *PackageLayout) RemoveImages() {
 	p.pkg.RemoveImages()
 }
 
 // RemoveRepositories removes git repositories from every component.
+//
+// Deprecated: To skip repository pushes without changing the package definition, use packager.DeployOptions.SkipRepoPush.
 func (p *PackageLayout) RemoveRepositories() {
 	p.pkg.RemoveRepositories()
 }
