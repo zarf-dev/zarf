@@ -1326,6 +1326,7 @@ func newPackageInspectImagesCommand(v *viper.Viper, architecture *architectureOp
 		Short:   "List all container images contained in the package",
 		Example: lang.CmdPackageInspectImagesExample,
 		Args:    cobra.MaximumNArgs(1),
+		PreRunE: o.preRunE,
 		RunE:    o.run,
 	}
 
@@ -1343,16 +1344,13 @@ func (o *packageInspectImagesOptions) run(cmd *cobra.Command, args []string) err
 	if err != nil {
 		return err
 	}
-	verifyOpts, err := o.verificationOptionsForPackageOrCluster(cmd, src)
-	if err != nil {
-		return err
-	}
 
 	cachePath, err := getCachePath(ctx)
 	if err != nil {
 		return err
 	}
 
+	v := getViper()
 	cluster, _ := cluster.New(ctx) //nolint: errcheck // package source may or may not be a cluster
 	registryTLS, err := o.sourceRegistryTLS.readForPackageSource(src)
 	if err != nil {
@@ -1363,7 +1361,7 @@ func (o *packageInspectImagesOptions) run(cmd *cobra.Command, args []string) err
 		VerificationStrategy: o.verify.toStrategy(),
 		Architecture:         o.selectedArchitecture(),
 		Filter:               filters.Empty(),
-		VerifyBlobOptions:    verifyOpts,
+		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		OCIConcurrency:       o.ociConcurrency,
 		RemoteOptions:        defaultRemoteOptions(),
 		RegistryTLS:          registryTLS,
@@ -1485,6 +1483,7 @@ func newPackageInspectDefinitionCommand(v *viper.Viper, architecture *architectu
 		Short:   "Displays the 'zarf.yaml' definition for the specified package",
 		Example: lang.CmdPackageInspectDefinitionExample,
 		Args:    cobra.MaximumNArgs(1),
+		PreRunE: o.preRunE,
 		RunE:    o.run,
 	}
 
@@ -1502,16 +1501,13 @@ func (o *packageInspectDefinitionOptions) run(cmd *cobra.Command, args []string)
 	if err != nil {
 		return err
 	}
-	verifyOpts, err := o.verificationOptionsForPackageOrCluster(cmd, src)
-	if err != nil {
-		return err
-	}
 
 	cachePath, err := getCachePath(ctx)
 	if err != nil {
 		return err
 	}
 
+	v := getViper()
 	cluster, _ := cluster.New(ctx) //nolint: errcheck // package source may or may not be a cluster
 	registryTLS, err := o.sourceRegistryTLS.readForPackageSource(src)
 	if err != nil {
@@ -1522,7 +1518,7 @@ func (o *packageInspectDefinitionOptions) run(cmd *cobra.Command, args []string)
 		VerificationStrategy: o.verify.toStrategy(),
 		Architecture:         o.selectedArchitecture(),
 		Filter:               filters.Empty(),
-		VerifyBlobOptions:    verifyOpts,
+		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		OCIConcurrency:       o.ociConcurrency,
 		RemoteOptions:        defaultRemoteOptions(),
 		RegistryTLS:          registryTLS,
@@ -1713,6 +1709,7 @@ func newPackageRemoveCommand(v *viper.Viper, architecture *architectureOptions) 
 		Short:             lang.CmdPackageRemoveShort,
 		Long:              lang.CmdPackageRemoveLong,
 		Example:           lang.CmdPackageRemoveExample,
+		PreRunE:           o.preRunE,
 		RunE:              o.run,
 		ValidArgsFunction: getPackageCompletionArgs,
 	}
@@ -1740,10 +1737,6 @@ func (o *packageRemoveOptions) run(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
-	verifyOpts, err := o.verificationOptionsForPackageOrCluster(cmd, packageSource)
-	if err != nil {
-		return err
-	}
 
 	v := getViper()
 	o.setValues = mergeMap(v.GetStringMapString(VPkgRemoveSetValues), o.setValues)
@@ -1768,7 +1761,7 @@ func (o *packageRemoveOptions) run(cmd *cobra.Command, args []string) error {
 		VerificationStrategy: o.verify.toStrategy(),
 		Architecture:         o.selectedArchitecture(),
 		Filter:               filter,
-		VerifyBlobOptions:    verifyOpts,
+		VerifyBlobOptions:    o.buildVerifyBlobOptions(cmd, v),
 		OCIConcurrency:       o.ociConcurrency,
 		RemoteOptions:        defaultRemoteOptions(),
 		RegistryTLS:          registryTLS,
@@ -1836,6 +1829,7 @@ func newPackagePublishCommand(v *viper.Viper, architecture *architectureOptions)
 		Short:   lang.CmdPackagePublishShort,
 		Example: lang.CmdPackagePublishExample,
 		Args:    cobra.ExactArgs(2),
+		PreRunE: o.preRunE,
 		RunE:    o.run,
 	}
 
@@ -1859,15 +1853,8 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 	l := logger.From(ctx)
 	v := getViper()
 	isSkeletonPackage := helpers.IsDir(packageSource)
-	if isSkeletonPackage {
-		if err := o.validateSourceWithoutSignature(cmd, "a skeleton directory"); err != nil {
-			return err
-		}
-	} else {
+	if !isSkeletonPackage {
 		packageSource = zoci.NormalizeOCISource(packageSource)
-		if err := o.configureArtifactVerification(cmd, v); err != nil {
-			return err
-		}
 	}
 
 	if strings.Contains(packageDestination, "://") && !helpers.IsOCIURL(packageDestination) {
@@ -1933,9 +1920,9 @@ func (o *packagePublishOptions) run(cmd *cobra.Command, args []string) error {
 		ociOpts := packager.PublishFromOCIOptions{
 			SourceRegistryTLS:      sourceTLS,
 			DestinationRegistryTLS: destinationTLS,
-			OCIConcurrency:         loadOpts.OCIConcurrency,
-			Architecture:           loadOpts.Architecture,
-			RemoteOptions:          loadOpts.RemoteOptions,
+			OCIConcurrency:         o.ociConcurrency,
+			Architecture:           o.selectedArchitecture(),
+			RemoteOptions:          defaultRemoteOptions(),
 			Retries:                o.retries,
 		}
 
@@ -2588,12 +2575,10 @@ func (f *packageVerifyFlags) validateKeylessVerifyTlog(cmd *cobra.Command, v *vi
 	return f.insecureIgnoreTlog
 }
 
-// preRunE configures verification for commands that always use a package artifact.
+// preRunE is the cobra PreRunE handler for commands that embed packageVerifyFlags.
+// It is promoted to embedding structs automatically, so no per-command wrapper is needed.
 func (f *packageVerifyFlags) preRunE(cmd *cobra.Command, _ []string) error {
-	return f.configureArtifactVerification(cmd, getViper())
-}
-
-func (f *packageVerifyFlags) configureArtifactVerification(cmd *cobra.Command, v *viper.Viper) error {
+	v := getViper()
 	// Apply viper default for --verify when the flag was not set on the CLI. Commands without
 	// a --verify flag (package verify, component verify) always verify and ignore the config value.
 	if cmd.Flags().Lookup("verify") != nil && !cmd.Flags().Changed("verify") && v.IsSet(VPkgVerify) {
@@ -2604,40 +2589,8 @@ func (f *packageVerifyFlags) configureArtifactVerification(cmd *cobra.Command, v
 	return f.validateVerifyInputs(cmd)
 }
 
-func (f *packageVerifyFlags) verificationOptionsForPackageOrCluster(cmd *cobra.Command, source string) (*signing.VerifyBlobOptions, error) {
-	if state.DeployedPackageNameRegex(source) {
-		return nil, f.validateSourceWithoutSignature(cmd, "a deployed package name")
-	}
-	v := getViper()
-	if err := f.configureArtifactVerification(cmd, v); err != nil {
-		return nil, err
-	}
-	return f.buildVerifyBlobOptions(cmd, v), nil
-}
-
-func (f *packageVerifyFlags) validateSourceWithoutSignature(cmd *cobra.Command, source string) error {
-	if f.verify == verifyModeNever {
-		return f.validateVerifyInputs(cmd)
-	}
-	if cmd.Flags().Changed("verify") || f.hasVerificationTuning(cmd) {
-		return fmt.Errorf("signature verification is unavailable for %s", source)
-	}
-	for _, name := range verifyMaterialFlags {
-		if cmd.Flags().Changed(name) {
-			return fmt.Errorf("signature verification is unavailable for %s", source)
-		}
-	}
-	return nil
-}
-
 // verifyMaterialFlags identify the signer; providing any of them on the CLI requests verification.
 var verifyMaterialFlags = []string{"key", "certificate-identity", "certificate-identity-regexp", "certificate-oidc-issuer", "certificate-oidc-issuer-regexp"}
-
-func (f *packageVerifyFlags) hasVerificationTuning(cmd *cobra.Command) bool {
-	return cmd.Flags().Changed("trusted-root") ||
-		(cmd.Flags().Changed("use-signed-timestamps") && f.useSignedTimestamps) ||
-		(cmd.Flags().Changed("insecure-ignore-tlog") && !f.insecureIgnoreTlog)
-}
 
 // validateVerifyInputs rejects verification inputs that signal intent to verify but cannot verify
 // anything, so the if-possible mode never silently skips verification the user asked for.
@@ -2669,7 +2622,10 @@ func (f *packageVerifyFlags) validateVerifyInputs(cmd *cobra.Command) error {
 
 	// Options that only tune verification are an explicit request to verify when set on the CLI.
 	// Config-file values are site-wide defaults and must not block loading unsigned packages.
-	if f.hasVerificationTuning(cmd) {
+	tuned := cmd.Flags().Changed("trusted-root") ||
+		(cmd.Flags().Changed("use-signed-timestamps") && f.useSignedTimestamps) ||
+		(cmd.Flags().Changed("insecure-ignore-tlog") && !f.insecureIgnoreTlog)
+	if tuned {
 		return errors.New("--trusted-root, --use-signed-timestamps, and --insecure-ignore-tlog=false require --key or --certificate-identity with --certificate-oidc-issuer")
 	}
 	return nil

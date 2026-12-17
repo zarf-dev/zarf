@@ -175,31 +175,6 @@ func TestPackageSigning(t *testing.T) {
 		require.NoError(t, err, stdOut, stdErr)
 	})
 
-	// FIXME: not really worried about skeletons since they're deprecated may delete these
-	t.Run("Publishing a skeleton ignores verification defaults", func(t *testing.T) {
-		registryURL := "oci://" + testutil.SetupInMemoryRegistryDynamic(testutil.TestContext(t), t) + "/skeletons"
-		packageDir, err := filepath.Abs(filepath.Join("src", "test", "packages", "11-simple-package"))
-		require.NoError(t, err)
-		dir := t.TempDir()
-		config := "package:\n  certificate_oidc_issuer: https://accounts.google.com\n  verify: always\n"
-		require.NoError(t, os.WriteFile(filepath.Join(dir, "zarf-config.yaml"), []byte(config), 0o600))
-
-		stdOut, stdErr, err := e2e.ZarfInDir(t, dir, "package", "publish", packageDir, registryURL, "--plain-http")
-		require.NoError(t, err, stdOut, stdErr)
-		_, stdErr, err = e2e.ZarfInDir(t, dir, "package", "publish", packageDir, registryURL, "--verify=always", "--plain-http")
-		require.Error(t, err)
-		require.Contains(t, stdErr, "signature verification is unavailable for a skeleton directory")
-	})
-
-	t.Run("Verification requests for deployed package names fail before looking up the package", func(t *testing.T) {
-		for _, command := range [][]string{{"inspect", "definition"}, {"inspect", "images"}, {"remove"}} {
-			args := append([]string{"package"}, command...)
-			_, stdErr, err := e2e.Zarf(t, append(args, "deployed-package", "--verify=always")...)
-			require.Error(t, err)
-			require.Contains(t, stdErr, "signature verification is unavailable for a deployed package name")
-		}
-	})
-
 	t.Run("Re-signing honors the verify mode for the existing signature", func(t *testing.T) {
 		tmpdir := t.TempDir()
 		testCreate := filepath.Join("src", "test", "packages", "12-package-signing")
