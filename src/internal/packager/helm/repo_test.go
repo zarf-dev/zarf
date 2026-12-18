@@ -180,3 +180,43 @@ func TestLocalChartSourcesMaterializeSymlinks(t *testing.T) {
 		require.Equal(t, "value: materialized\n", string(content))
 	})
 }
+
+// TestDownloadPublishedChartFromOCIWithTagAndDigest reproduces helm/helm#33052
+// without depending on an external chart registry.
+func TestDownloadPublishedChartFromOCIWithTagAndDigest(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+
+	ch := &chartv2.Chart{Metadata: &chartv2.Metadata{
+		APIVersion: chartv2.APIVersionV2,
+		Name:       "podinfo",
+		Version:    "6.7.1",
+	}}
+	tgzPath, err := chartutil.Save(ch, t.TempDir())
+	require.NoError(t, err)
+	chartData, err := os.ReadFile(tgzPath)
+	require.NoError(t, err)
+
+	regAddr := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+	regClient, err := registry.NewClient(registry.ClientOptPlainHTTP())
+	require.NoError(t, err)
+	taggedRef := fmt.Sprintf("%s/charts/podinfo:6.7.1", regAddr)
+	pushed, err := regClient.Push(chartData, taggedRef)
+	require.NoError(t, err)
+
+	chart := api.Chart{
+		Name:      "podinfo",
+		Namespace: "podinfo",
+		OCI: &api.OCISource{
+			URL: "oci://" + taggedRef,
+			Ref: &api.OCIRef{Digest: pushed.Manifest.Digest},
+		},
+	}
+	paths := layout.ChartPaths{ChartsDir: t.TempDir(), ValuesDir: t.TempDir()}
+	err = PackageChart(ctx, chart, paths, t.TempDir(), types.RemoteOptions{PlainHTTP: true})
+	require.NoError(t, err)
+
+	downloaded, err := os.ReadFile(paths.Archive(chart.Name, chart.LegacyVersion))
+	require.NoError(t, err)
+	require.Equal(t, chartData, downloaded)
+}

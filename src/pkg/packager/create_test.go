@@ -20,6 +20,9 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/test/testutil"
+	chartv2 "helm.sh/helm/v4/pkg/chart/v2"
+	chartutil "helm.sh/helm/v4/pkg/chart/v2/util"
+	"helm.sh/helm/v4/pkg/registry"
 )
 
 // Use deterministic high-entropy text to exercise compressed Secret limits.
@@ -302,6 +305,86 @@ func TestPackageCreateDifferentialOCIPackage(t *testing.T) {
 			})
 			require.NoError(t, err)
 			require.Equal(t, filepath.Join(tmpdir, "zarf-package-differential-test-amd64-0.0.1-differential-0.0.2.tar.zst"), newPackageSource)
+		})
+	}
+}
+
+func TestPackageCreateOCIChartWithTagAndDigest(t *testing.T) {
+	t.Parallel()
+	ctx := testutil.TestContext(t)
+	regAddr := testutil.SetupInMemoryRegistryDynamic(ctx, t)
+	regClient, err := registry.NewClient(registry.ClientOptPlainHTTP())
+	require.NoError(t, err)
+
+	ch := &chartv2.Chart{Metadata: &chartv2.Metadata{
+		APIVersion: chartv2.APIVersionV2,
+		Name:       "podinfo",
+		Version:    "6.7.1",
+	}}
+	tgzPath, err := chartutil.Save(ch, t.TempDir())
+	require.NoError(t, err)
+	chartData, err := os.ReadFile(tgzPath)
+	require.NoError(t, err)
+	pushed, err := regClient.Push(chartData, regAddr+"/charts/podinfo:6.7.1")
+	require.NoError(t, err)
+
+	ch.Metadata.Version = "6.7.2"
+	otherPath, err := chartutil.Save(ch, t.TempDir())
+	require.NoError(t, err)
+	otherData, err := os.ReadFile(otherPath)
+	require.NoError(t, err)
+	other, err := regClient.Push(otherData, regAddr+"/charts/podinfo:6.7.2")
+	require.NoError(t, err)
+
+	for _, tc := range []struct {
+		name      string
+		digest    string
+		wantError bool
+	}{
+		{name: "matching digest", digest: pushed.Manifest.Digest},
+		{name: "mismatched digest", digest: other.Manifest.Digest, wantError: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			source := t.TempDir()
+			definition := fmt.Sprintf(`apiVersion: zarf.dev/v1beta1
+kind: ZarfPackageConfig
+metadata:
+  name: oci-chart-tag-and-digest
+components:
+  - name: podinfo
+    charts:
+      - name: podinfo
+        namespace: podinfo
+        oci:
+          url: oci://%s/charts/podinfo:6.7.1
+          ref:
+            digest: %s
+`, regAddr, tc.digest)
+			require.NoError(t, os.WriteFile(filepath.Join(source, layout.ZarfYAML), []byte(definition), 0o600))
+
+			packagePath, err := Create(ctx, source, t.TempDir(), CreateOptions{
+				CachePath:     t.TempDir(),
+				SkipSBOM:      true,
+				RemoteOptions: defaultTestRemoteOptions(),
+			})
+			if tc.wantError {
+				require.Error(t, err)
+				require.Empty(t, packagePath)
+				return
+			}
+			require.NoError(t, err)
+
+			pkgLayout, err := layout.LoadFromTar(ctx, packagePath, layout.PackageLayoutOptions{VerificationStrategy: layout.VerifyNever})
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, pkgLayout.Cleanup()) })
+			chartsDir, err := pkgLayout.GetComponentDir(ctx, t.TempDir(), "podinfo", layout.ChartsComponentDir)
+			require.NoError(t, err)
+			chart := pkgLayout.Definition().Components[0].Charts[0]
+			paths := layout.ChartPaths{ChartsDir: chartsDir}
+			downloaded, err := os.ReadFile(paths.Archive(chart.Name, chart.LegacyVersion))
+			require.NoError(t, err)
+			require.Equal(t, chartData, downloaded)
 		})
 	}
 }
