@@ -1,5 +1,28 @@
 # Changelog
 
+## [1.2.0](https://github.com/zarf-dev/zarf/compare/v1.1.1...v1.2.0) (2026-12-18)
+
+
+### Features
+
+* allow chunking of image and package pushes ([#5785](https://github.com/zarf-dev/zarf/issues/5785)) ([10f800c](https://github.com/zarf-dev/zarf/commit/10f800cc5e60dc43d924ed9ef3f12e9da77ed1e5))
+* **state:** add DeployedComponent.GetLastEvent with legacy status fa… ([#5722](https://github.com/zarf-dev/zarf/issues/5722)) ([6e1fcb2](https://github.com/zarf-dev/zarf/commit/6e1fcb2b4efd120112c92a1a1be71a392a84caee))
+* support skipCRDs option for v1beta1 package charts ([#5783](https://github.com/zarf-dev/zarf/issues/5783)) ([9aee1bb](https://github.com/zarf-dev/zarf/commit/9aee1bbea6ac7a0fae78d8346f2b21965c400b8a))
+
+
+### Bug Fixes
+
+* handle helm digest/tag bug on upgrade to 4.3.3 ([#5831](https://github.com/zarf-dev/zarf/issues/5831)) ([75c8663](https://github.com/zarf-dev/zarf/commit/75c8663f6fc2328209da9a6c91caef41c83071b4))
+* if-possible verification strategy hardening ([#5827](https://github.com/zarf-dev/zarf/issues/5827)) ([b44c980](https://github.com/zarf-dev/zarf/commit/b44c980874f728f75be569a607feff165f6b8a65))
+* **init:** remove invalid type from registry CA ConfigMap ([#5820](https://github.com/zarf-dev/zarf/issues/5820)) ([80a4ea7](https://github.com/zarf-dev/zarf/commit/80a4ea77e221f996ed1da9da17a4a606a7b9a7f1))
+* verify oci to oci during zarf package publish ([#5830](https://github.com/zarf-dev/zarf/issues/5830)) ([9e85355](https://github.com/zarf-dev/zarf/commit/9e85355ada08e22664a08a9e370b408a21f022bb))
+
+
+### Refactoring
+
+* **cli:** isolate embedded CLI command trees ([#5721](https://github.com/zarf-dev/zarf/issues/5721)) ([dcc0978](https://github.com/zarf-dev/zarf/commit/dcc09783fc3a16ed737904bff8be44b7215ad9af))
+* introduce oci/v2 package and upgrade to oras-go v3 ([#5734](https://github.com/zarf-dev/zarf/issues/5734)) ([7f053ec](https://github.com/zarf-dev/zarf/commit/7f053ec3022ae10eaa3570caad7680d896f56e05))
+
 ## [1.1.1](https://github.com/zarf-dev/zarf/compare/v1.1.0...v1.1.1) (2026-12-16)
 
 
