@@ -19,7 +19,6 @@ import (
 	"github.com/goccy/go-yaml"
 	"github.com/zarf-dev/zarf/src/api"
 	ptmpl "github.com/zarf-dev/zarf/src/internal/packager/template"
-	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/template"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
@@ -53,7 +52,6 @@ func Run(ctx context.Context, basePath string, actions []api.Action, opts RunOpt
 
 // Run commands that a component has provided.
 func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaults, action api.Action, variableConfig *variables.VariableConfig, values value.Values, stateAccess template.StateAccess) error {
-	var cmdEscaped string
 	var err error
 	cmd := action.Cmd
 	l := logger.From(ctx)
@@ -76,27 +74,23 @@ func runAction(ctx context.Context, basePath string, defaultCfg api.ActionDefaul
 		return nil
 	}
 
-	if action.Description != "" {
-		cmdEscaped = action.Description
-	} else {
-		cmdEscaped = helpers.Truncate(cmd, 60, false)
-	}
+	actionLabel := actionLogLabel(action)
 
 	// Apply go-templates in cmds if templating is enabled
 	if action.EnableTemplating {
 		cmd, err = template.Apply(ctx, cmd, tmplObjs)
 		if err != nil {
-			return fmt.Errorf("could not template cmd %s: %w", cmdEscaped, err)
+			return fmt.Errorf("could not template cmd %s: %w", actionLabel, err)
 		}
 	}
 
-	l.Info("running command", "cmd", cmdEscaped)
+	l.Info("running command", "action", actionLabel)
 
 	actionDefaults := actionGetCfg(ctx, defaultCfg, action, variableConfig.GetAllTemplates())
 	actionDefaults.Dir = filepath.Join(basePath, actionDefaults.Dir)
 
 	if cmd, err = actionCmdMutation(ctx, cmd, actionDefaults.Shell, runtime.GOOS); err != nil {
-		l.Error("error mutating command", "cmd", cmdEscaped, "err", err.Error())
+		l.Error("error mutating command", "action", actionLabel, "err", err.Error())
 	}
 
 	duration := time.Duration(actionDefaults.MaxTotalSeconds) * time.Second
@@ -113,7 +107,7 @@ retryCmd:
 			if err != nil {
 				return err
 			}
-			l.Info("action succeeded", "cmd", cmdEscaped)
+			l.Info("action succeeded", "action", actionLabel)
 
 			outTrimmed := strings.TrimSpace(stdout)
 
@@ -132,7 +126,7 @@ retryCmd:
 				}
 			}
 
-			l.Debug("completed action", "cmd", cmdEscaped, "duration", time.Since(start))
+			l.Debug("completed action", "action", actionLabel, "duration", time.Since(start))
 
 			// If the command ran successfully, continue to the next action.
 			return nil
@@ -140,7 +134,7 @@ retryCmd:
 
 		// If no timeout is set, run the command and return or continue retrying.
 		if actionDefaults.MaxTotalSeconds < 1 {
-			l.Info("waiting for action (no timeout)", "cmd", cmdEscaped)
+			l.Info("waiting for action (no timeout)", "action", actionLabel)
 			if err := tryCmd(ctx); err != nil {
 				continue retryCmd
 			}
@@ -149,7 +143,7 @@ retryCmd:
 		}
 
 		// Run the command on repeat until success or timeout.
-		l.Info("waiting for action", "cmd", cmdEscaped, "timeout", fmt.Sprintf("%d seconds", actionDefaults.MaxTotalSeconds))
+		l.Info("waiting for action", "action", actionLabel, "timeout", fmt.Sprintf("%d seconds", actionDefaults.MaxTotalSeconds))
 		select {
 		// On timeout break the loop to abort.
 		case <-timeout:
@@ -160,7 +154,7 @@ retryCmd:
 			ctx, cancel := context.WithTimeout(ctx, duration)
 			defer cancel()
 			if err := tryCmd(ctx); err != nil {
-				l.Warn("action failed", "cmd", cmdEscaped, "err", err.Error())
+				l.Warn("action failed", "action", actionLabel, "err", err.Error())
 				continue retryCmd
 			}
 
@@ -172,13 +166,13 @@ retryCmd:
 	case <-timeout:
 		// If we reached this point, the timeout was reached or command failed with no retries.
 		if actionDefaults.MaxTotalSeconds < 1 {
-			return fmt.Errorf("command %q failed after %d retries", cmdEscaped, actionDefaults.Retries)
+			return fmt.Errorf("action %q failed after %d retries", actionLabel, actionDefaults.Retries)
 		} else {
-			return fmt.Errorf("command %q timed out after %d seconds", cmdEscaped, actionDefaults.MaxTotalSeconds)
+			return fmt.Errorf("action %q timed out after %d seconds", actionLabel, actionDefaults.MaxTotalSeconds)
 		}
 	default:
 		// If we reached this point, the retry limit was reached.
-		return fmt.Errorf("command %q failed after %d retries", cmdEscaped, actionDefaults.Retries)
+		return fmt.Errorf("action %q failed after %d retries", actionLabel, actionDefaults.Retries)
 	}
 }
 
@@ -388,7 +382,7 @@ func actionRun(ctx context.Context, cfg api.ActionDefaults, cmd string) (string,
 	start := time.Now()
 	shell, shellArgs := exec.GetOSShell(cfg.Shell)
 
-	l.Debug("running command", "shell", shell, "cmd", cmd)
+	l.Debug("running command", "shell", shell)
 
 	execCfg := exec.Config{
 		Env:   cfg.Env,
@@ -402,6 +396,13 @@ func actionRun(ctx context.Context, cfg api.ActionDefaults, cmd string) (string,
 		l.Debug("command complete", "stdout", stdout, "stderr", stderr, "duration", time.Since(start))
 	}
 	return stdout, stderr, err
+}
+
+func actionLogLabel(action api.Action) string {
+	if action.Description != "" {
+		return action.Description
+	}
+	return "component action"
 }
 
 // MatchAllRegex wraps a get function around each substring match, returning all matches.

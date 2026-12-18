@@ -105,6 +105,33 @@ func Test_actionCmdMutation(t *testing.T) {
 	}
 }
 
+func Test_actionLogLabelDoesNotExposeCommand(t *testing.T) {
+	tests := []struct {
+		name        string
+		action      api.Action
+		expectation string
+	}{
+		{
+			name:        "description is used",
+			action:      api.Action{Cmd: `echo "token-value"`, Description: "check registry"},
+			expectation: "check registry",
+		},
+		{
+			name:        "command is not used when description is absent",
+			action:      api.Action{Cmd: `echo "token-value"`},
+			expectation: "component action",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			label := actionLogLabel(tt.action)
+			require.Equal(t, tt.expectation, label)
+			require.NotContains(t, label, "token-value")
+		})
+	}
+}
+
 func Test_parseAndSetValue(t *testing.T) {
 	tests := []struct {
 		name     string
