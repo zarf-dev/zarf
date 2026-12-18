@@ -30,6 +30,18 @@ func TestNewRemoteRejectsInvalidReference(t *testing.T) {
 	require.Nil(t, remote)
 }
 
+func TestNewRemote_negativeBlobUploadChunkSize(t *testing.T) {
+	t.Parallel()
+
+	reference := testutil.OCIReference(t, "registry.example.com", "package", "latest", "")
+	remote, err := NewRemote(t.Context(), reference, ocispec.Platform{}, RemoteOptions{
+		CredentialFunc:      credentials.StaticCredentialFunc("", credentials.EmptyCredential),
+		BlobUploadChunkSize: -1,
+	})
+	require.ErrorContains(t, err, "blob upload chunk size cannot be negative")
+	require.Nil(t, remote)
+}
+
 func TestNewRemoteTLSVerificationOverride(t *testing.T) {
 	t.Parallel()
 

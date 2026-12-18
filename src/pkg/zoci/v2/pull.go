@@ -43,7 +43,7 @@ var (
 func (r *Remote) PullPackage(ctx context.Context, root ocispec.Descriptor, destinationDir string, concurrency int, layersToPull ...ocispec.Descriptor) ([]ocispec.Descriptor, error) {
 	ref := r.Reference().String()
 	l := logger.From(ctx)
-	return pullPackage(ctx, l, ref, destinationDir, layersToPull, func(dst *file.Store, dir *os.Root) ([]ocispec.Descriptor, error) {
+	return pullPackage(ctx, l, ref, destinationDir, root.Platform, layersToPull, func(dst *file.Store, dir *os.Root) ([]ocispec.Descriptor, error) {
 		copyOpts := r.GetDefaultCopyOpts()
 		copyOpts.Concurrency = concurrency
 		progress := oci.DefaultReport(l, "package pull in progress", ref)
@@ -66,7 +66,7 @@ func (s packageFileStore) Push(ctx context.Context, layer ocispec.Descriptor, re
 	return s.Store.Push(ctx, layer, reader)
 }
 
-func pullPackage(ctx context.Context, completionLogger *slog.Logger, ref, destinationDir string, layersToPull []ocispec.Descriptor, copyLayers func(*file.Store, *os.Root) ([]ocispec.Descriptor, error)) (_ []ocispec.Descriptor, err error) {
+func pullPackage(ctx context.Context, completionLogger *slog.Logger, ref, destinationDir string, platform *ocispec.Platform, layersToPull []ocispec.Descriptor, copyLayers func(*file.Store, *os.Root) ([]ocispec.Descriptor, error)) (_ []ocispec.Descriptor, err error) {
 	start := time.Now()
 	if len(layersToPull) == 0 {
 		return nil, fmt.Errorf("no layers to pull")
@@ -77,7 +77,11 @@ func pullPackage(ctx context.Context, completionLogger *slog.Logger, ref, destin
 	}
 
 	layerSize := spec.SumDescsSize(layersToPull)
-	logger.From(ctx).Info("pulling package", "name", ref, "size", utils.ByteFormat(float64(layerSize), 2))
+	attrs := []any{"name", ref, "size", utils.ByteFormat(float64(layerSize), 2)}
+	if platform != nil && platform.Architecture != "" {
+		attrs = append(attrs, "architecture", platform.Architecture)
+	}
+	logger.From(ctx).Info("pulling package", attrs...)
 
 	dst, err := file.New(destinationDir)
 	if err != nil {

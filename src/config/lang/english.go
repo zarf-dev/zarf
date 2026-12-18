@@ -196,6 +196,7 @@ $ zarf init --git-push-password={PASSWORD} --git-push-username={USERNAME} --git-
 
 	// zarf package
 	CmdPackageShort             = "Zarf package commands for creating, deploying, and inspecting packages"
+	CmdPackageFlagOCIChunkSize  = "Chunk size for OCI blob uploads (e.g., 16MB or 32MiB). Size suffixes are case-sensitive. Only blobs larger than this size are chunked. 0 disables chunking."
 	CmdPackageFlagConcurrency   = "Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries."
 	CmdPackageFlagFlagPublicKey = "Path to public key file for validating signed packages"
 	CmdPackageFlagVerify        = "Signature verification mode (always|if-possible|never)."

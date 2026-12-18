@@ -13,13 +13,16 @@ import (
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
+	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
 	"github.com/zarf-dev/zarf/src/pkg/pki"
+	"github.com/zarf-dev/zarf/src/pkg/signing"
 	"github.com/zarf-dev/zarf/src/pkg/utils"
 	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/types"
 
 	"github.com/zarf-dev/zarf/src/pkg/oci/ref"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/assemble"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/packager/load"
@@ -32,6 +35,9 @@ const defaultPublishRetries = 1
 type PublishFromOCIOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Zero disables chunking.
+	BlobUploadChunkSize int64
 	// Architecture is the architecture we are publishing to
 	Architecture string
 	// Retries is the number of times to retry a failed push
@@ -42,13 +48,20 @@ type PublishFromOCIOptions struct {
 	SourceRegistryTLS *pki.GeneratedPKI
 	// DestinationRegistryTLS configures TLS for the destination registry.
 	DestinationRegistryTLS *pki.GeneratedPKI
+	// VerificationStrategy controls source signature verification.
+	layout.VerificationStrategy
+	// VerifyBlobOptions configures the signer and trust settings.
+	VerifyBlobOptions *signing.VerifyBlobOptions
 }
 
 // CopyPackageToRegistry copies a package between OCI repositories. It publishes
 // under the destination selector when present, then falls back to the source tag
-// or digest. A digest selector preserves the complete source graph and must match
-// its root digest.
+// or digest. A tag copies the selected architecture.
+// Copying a full index by digest requires VerifyNever or VerifyIfPossible without verification material.
 func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Reference, opts PublishFromOCIOptions) (err error) {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return err
+	}
 	l := logger.From(ctx)
 	start := time.Now()
 
@@ -78,8 +91,39 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 	if srcPackageName != dstPackageName {
 		return fmt.Errorf("source and destination repositories must have the same name")
 	}
+	if destinationDigest := dst.Digest(); destinationDigest != "" {
+		sourceDigest := src.Digest()
+		if sourceDigest == "" {
+			return errors.New("copying to a destination digest requires a source digest")
+		}
+		if sourceDigest != destinationDigest {
+			return fmt.Errorf("destination digest %s does not match source digest %s", destinationDigest, sourceDigest)
+		}
+	}
 
 	arch := helpers.ResolveArch(opts.Architecture)
+	if opts.VerificationStrategy != layout.VerifyNever {
+		copyDigest, err := verifyCopySource(ctx, src, dst, pullOCIOptions{
+			Source:               src.String(),
+			Architecture:         arch,
+			LayerSelection:       &zoci.LayerSelection{},
+			OCIConcurrency:       opts.OCIConcurrency,
+			VerificationStrategy: opts.VerificationStrategy,
+			VerifyBlobOptions:    opts.VerifyBlobOptions,
+			RemoteClientOptions: zoci.RemoteClientOptions{
+				RegistryTLS:   opts.SourceRegistryTLS,
+				RemoteOptions: opts.RemoteOptions,
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("unable to verify source package: %w", err)
+		}
+		// A source tag may move between verification and copying.
+		src, err = ref.NewReference(src.Registry(), src.Repository(), src.Tag(), copyDigest)
+		if err != nil {
+			return fmt.Errorf("unable to pin verified source package: %w", err)
+		}
+	}
 	p := zoci.PlatformForArch(arch)
 
 	// Set up remote repo clients.
@@ -91,8 +135,9 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 		return fmt.Errorf("could not instantiate source remote: %w", err)
 	}
 	dstRemote, err := zoci.NewRemote(ctx, dst, p, zoci.RemoteClientOptions{
-		RemoteOptions: opts.RemoteOptions,
-		RegistryTLS:   opts.DestinationRegistryTLS,
+		RemoteOptions:       opts.RemoteOptions,
+		RegistryTLS:         opts.DestinationRegistryTLS,
+		BlobUploadChunkSize: opts.BlobUploadChunkSize,
 	})
 	if err != nil {
 		return fmt.Errorf("could not instantiate destination remote: %w", err)
@@ -111,6 +156,34 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 
 	l.Debug("publisher2.PublishOCI done", "duration", time.Since(start))
 	return nil
+}
+
+func verifyCopySource(ctx context.Context, src, dst ref.Reference, opts pullOCIOptions) (string, error) {
+	if dst.Digest() != "" || (dst.GetReference() == "" && src.Tag() == "" && src.Digest() != "") {
+		remote, err := zoci.NewRemote(ctx, src, zoci.PlatformForArch(opts.Architecture), opts.RemoteClientOptions)
+		if err != nil {
+			return "", err
+		}
+		// Resolve the exact index or manifest without selecting an architecture.
+		root, err := remote.Repo().Resolve(ctx, src.Digest())
+		if err != nil {
+			return "", err
+		}
+		if images.IsIndex(root.MediaType) {
+			const reason = "signature verification is unavailable when copying an OCI index by digest"
+			if opts.VerificationStrategy == layout.VerifyIfPossible && !opts.VerifyBlobOptions.HasVerificationMaterial() {
+				logger.From(ctx).Warn("package signature not verified; continuing", "reason", reason)
+				return src.Digest(), nil
+			}
+			return "", errors.New(reason)
+		}
+	}
+
+	pkg, err := pullOCI(ctx, opts)
+	if err != nil {
+		return "", err
+	}
+	return pkg.Digest(), pkg.Cleanup()
 }
 
 // PublishFromOCI copies a package between OCI registries.
@@ -134,6 +207,9 @@ func PublishFromOCI(ctx context.Context, src, dst registry.Reference, opts Publi
 type PublishPackageOptions struct {
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Zero disables chunking.
+	BlobUploadChunkSize int64
 	// Retries specifies the number of retries to use
 	Retries int
 	types.RemoteOptions
@@ -153,6 +229,9 @@ type PublishResult struct {
 // dst identifies a registry or namespace. The returned artifact reference is
 // derived from the package metadata and any tag override in opts.
 func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayout, dst ref.Namespace, opts PublishPackageOptions) (PublishResult, error) {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return PublishResult{}, err
+	}
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
@@ -185,8 +264,9 @@ func PublishPackageToRegistry(ctx context.Context, pkgLayout *layout.PackageLayo
 	}
 
 	if err := pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
-		RemoteOptions: opts.RemoteOptions,
-		RegistryTLS:   opts.RegistryTLS,
+		RemoteOptions:       opts.RemoteOptions,
+		RegistryTLS:         opts.RegistryTLS,
+		BlobUploadChunkSize: opts.BlobUploadChunkSize,
 	}); err != nil {
 		return PublishResult{}, err
 	}
@@ -214,6 +294,9 @@ type PublishSkeletonOptions struct {
 	Architecture string
 	// OCIConcurrency configures the amount of layers to push in parallel
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for blob uploads.
+	// Zero disables chunking.
+	BlobUploadChunkSize int64
 	// CachePath is used to cache layers from skeleton package pulls
 	CachePath string
 	// Flavor specifies the flavor to use
@@ -237,6 +320,9 @@ type PublishSkeletonOptions struct {
 //
 // Deprecated: Only supported by deprecated v1alpha1 packages.
 func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref.Namespace, opts PublishSkeletonOptions) (_ ref.Reference, err error) {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return ref.Reference{}, err
+	}
 	l := logger.From(ctx)
 
 	// disallow infinite or negative
@@ -305,8 +391,9 @@ func PublishSkeletonToRegistry(ctx context.Context, path string, destination ref
 		return ref.Reference{}, err
 	}
 	err = pushPackageToRegistry(ctx, pkgLayout, pkgRef, opts.OCIConcurrency, opts.Retries, zoci.RemoteClientOptions{
-		RemoteOptions: opts.RemoteOptions,
-		RegistryTLS:   opts.DestinationRegistryTLS,
+		RemoteOptions:       opts.RemoteOptions,
+		RegistryTLS:         opts.DestinationRegistryTLS,
+		BlobUploadChunkSize: opts.BlobUploadChunkSize,
 	})
 	if err != nil {
 		return ref.Reference{}, err

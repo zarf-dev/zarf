@@ -472,6 +472,7 @@ type devDeployOptions struct {
 	optionalComponents    string
 	connected             bool
 	ociConcurrency        int
+	ociChunkSize          int64
 	skipVersionCheck      bool
 	skipArchitectureCheck bool
 }
@@ -512,6 +513,7 @@ func newDevDeployCommand(v *viper.Viper, architecture *architectureOptions) *cob
 	cmd.Flags().BoolVar(&o.skipArchitectureCheck, "skip-architecture-check", false, lang.CmdPackageDeployFlagSkipArchitectureCheck+" Only applies when --connected=false.")
 
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 	cmd.Flags().BoolVar(&o.skipVersionCheck, "skip-version-check", false, "Ignore version requirements when deploying the package")
 	_ = cmd.Flags().MarkHidden("skip-version-check")
 
@@ -559,6 +561,7 @@ func (o *devDeployOptions) run(cmd *cobra.Command, args []string) error {
 		Timeout:               o.timeout,
 		Retries:               o.retries,
 		OCIConcurrency:        o.ociConcurrency,
+		BlobUploadChunkSize:   o.ociChunkSize,
 		RemoteOptions:         defaultRemoteOptions(),
 		CachePath:             cachePath,
 		SkipVersionCheck:      o.skipVersionCheck,

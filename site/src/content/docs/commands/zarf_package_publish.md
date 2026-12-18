@@ -46,6 +46,7 @@ $ zarf package publish zarf-package-my-app-amd64-1.0.0.tar.zst oci://my-registry
   -h, --help                                    help for publish
       --insecure-ignore-tlog                    Skip Rekor transparency log inclusion verification. Default true for air-gap. Auto-disabled when keyless identity flags are set (keyless signatures require Rekor inclusion proof to remain verifiable past certificate expiry). (default true)
   -k, --key string                              Path to public key file for validating signed packages
+      --oci-chunk-size string                   Chunk size for OCI blob uploads (e.g., 16MB or 32MiB). Size suffixes are case-sensitive. Only blobs larger than this size are chunked. 0 disables chunking. (default "0")
       --oci-concurrency int                     Number of concurrent layer operations when pulling or pushing images or packages to/from OCI registries. (default 6)
       --retries int                             Maximum attempts for retryable Zarf operations, including image, Git, and transient Helm failures (default 1)
       --source-tls-ca string                    Path to a PEM-encoded CA bundle for the source Zarf package registry

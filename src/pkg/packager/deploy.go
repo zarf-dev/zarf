@@ -31,6 +31,7 @@ import (
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
 	"github.com/zarf-dev/zarf/src/pkg/images"
 	"github.com/zarf-dev/zarf/src/pkg/logger"
+	"github.com/zarf-dev/zarf/src/pkg/oci/v2"
 	"github.com/zarf-dev/zarf/src/pkg/packager/actions"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -71,6 +72,9 @@ type DeployOptions struct {
 	Retries int
 	// Number of layers to push concurrently per image
 	OCIConcurrency int
+	// BlobUploadChunkSize sets the target chunk size in bytes for image blob uploads.
+	// Zero disables chunking.
+	BlobUploadChunkSize int64
 	// Remote Options for image pushes
 	types.RemoteOptions
 	// How to configure Zarf state if it's not already been configured
@@ -98,6 +102,9 @@ type DeployOptions struct {
 
 // Validate checks whether the deployment options are supported by the package.
 func (opts DeployOptions) Validate(pkg api.Package) error {
+	if err := oci.ValidateBlobUploadChunkSize(opts.BlobUploadChunkSize); err != nil {
+		return err
+	}
 	if !opts.Connectivity.IsValid() {
 		return fmt.Errorf("unsupported package connectivity mode %q", opts.Connectivity)
 	}
@@ -708,6 +715,7 @@ func (d *deployer) deployComponent(ctx context.Context, pkgLayout *layout.Packag
 		}
 		pushOpts := images.PushOptions{
 			OCIConcurrency:        opts.OCIConcurrency,
+			BlobUploadChunkSize:   opts.BlobUploadChunkSize,
 			PlainHTTP:             opts.PlainHTTP,
 			NoChecksum:            noImgChecksum,
 			Retries:               opts.Retries,

@@ -33,6 +33,7 @@ func newComponentCommand() *cobra.Command {
 
 type componentPublishOptions struct {
 	ociConcurrency int
+	ociChunkSize   int64
 	retries        int
 	confirm        bool
 	packageSigningFlags
@@ -49,6 +50,7 @@ func newComponentPublishCommand(v *viper.Viper) *cobra.Command {
 	}
 
 	cmd.Flags().IntVar(&o.ociConcurrency, "oci-concurrency", v.GetInt(VPkgOCIConcurrency), lang.CmdPackageFlagConcurrency)
+	addOCIChunkSizeFlag(cmd, v, &o.ociChunkSize)
 	cmd.Flags().IntVar(&o.retries, "retries", v.GetInt(VPkgPublishRetries), lang.CmdPackageFlagRetries)
 	signingFlags := newSigningFlagSet(v, &o.packageSigningFlags, packageSigningViperKeys{
 		signingKey:         VPkgSignSigningKey,
@@ -94,6 +96,7 @@ func (o *componentPublishOptions) run(cmd *cobra.Command, args []string) error {
 	_, err = component.PublishToRegistry(cmd.Context(), args[0], destination, component.PublishOptions{
 		CachePath:           cachePath,
 		OCIConcurrency:      o.ociConcurrency,
+		BlobUploadChunkSize: o.ociChunkSize,
 		Retries:             o.retries,
 		SignManifestOptions: signOpts,
 		RemoteOptions:       defaultRemoteOptions(),
