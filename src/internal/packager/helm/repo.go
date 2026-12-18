@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -302,6 +303,21 @@ func DownloadPublishedChart(ctx context.Context, chart api.Chart, paths layout.C
 		regClient, err = registry.NewClient(clientOpts...)
 		if err != nil {
 			return fmt.Errorf("unable to create the new registry client: %w", err)
+		}
+		if strings.Contains(chartURL, "@") {
+			chartRefURL, err := url.Parse(chartURL)
+			if err != nil {
+				return fmt.Errorf("unable to parse OCI chart reference: %w", err)
+			}
+			// Validate any tag against the manifest digest, then use the digest-only
+			// URL so Helm does not compare the manifest digest with the chart archive.
+			// https://github.com/helm/helm/issues/33052
+			_, chartRefURL, err = regClient.ValidateReference(chartURL, pull.Version, chartRefURL)
+			if err != nil {
+				return fmt.Errorf("unable to resolve OCI chart reference: %w", err)
+			}
+			chartURL = chartRefURL.String()
+			pull.Version = ""
 		}
 	}
 
