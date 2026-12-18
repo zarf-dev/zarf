@@ -94,11 +94,9 @@ jobs:
 
       - name: Zarf Agent Build and Publish the Image
         run: |
-          cp build/zarf build/zarf-linux-amd64
-          cp build/zarf-arm build/zarf-linux-arm64
+          make build-agent
           docker buildx build --push --platform linux/arm64/v8,linux/amd64 \
             --tag ghcr.io/zarf-dev/zarf/agent:$CLI_VERSION .
-          rm build/zarf-linux-amd64 build/zarf-linux-arm64
           echo ZARF_AGENT_IMAGE_DIGEST=$(docker buildx imagetools inspect ghcr.io/zarf-dev/zarf/agent:$CLI_VERSION --format '{{ json . }}' | jq -r .manifest.digest) >> $GITHUB_ENV
 
       - name: Auth with AWS
@@ -141,7 +139,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: build-artifacts
-          path: build/
+          path: |
+            build/
+            !build/zarf-agent-linux-*
           retention-days: 1
 
   publish-v1beta1-init:

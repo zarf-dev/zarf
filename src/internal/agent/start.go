@@ -32,20 +32,23 @@ const (
 )
 
 // StartWebhook launches the Zarf agent mutating webhook in the cluster.
-func StartWebhook(ctx context.Context, cluster *cluster.Cluster) error {
-	// Routers
+func StartWebhook(ctx context.Context) error {
+	c, err := cluster.New(ctx)
+	if err != nil {
+		return err
+	}
+
 	mode := operations.PolicyFromEnv()
 	admissionHandler := admission.NewHandler()
-	podsMutation := hooks.NewPodMutationHook(cluster, mode)
-	fluxGitRepositoryMutation := hooks.NewGitRepositoryMutationHook(cluster, mode)
-	argocdApplicationMutation := hooks.NewApplicationMutationHook(cluster, mode)
-	argocdApplicationSetMutation := hooks.NewApplicationSetMutationHook(cluster, mode)
-	argocdAppProjectMutation := hooks.NewAppProjectMutationHook(cluster, mode)
-	argocdRepositoryMutation := hooks.NewRepositorySecretMutationHook(cluster, mode)
-	fluxHelmRepositoryMutation := hooks.NewHelmRepositoryMutationHook(cluster, mode)
-	fluxOCIRepositoryMutation := hooks.NewOCIRepositoryMutationHook(cluster, mode)
+	podsMutation := hooks.NewPodMutationHook(c, mode)
+	fluxGitRepositoryMutation := hooks.NewGitRepositoryMutationHook(c, mode)
+	argocdApplicationMutation := hooks.NewApplicationMutationHook(c, mode)
+	argocdApplicationSetMutation := hooks.NewApplicationSetMutationHook(c, mode)
+	argocdAppProjectMutation := hooks.NewAppProjectMutationHook(c, mode)
+	argocdRepositoryMutation := hooks.NewRepositorySecretMutationHook(c, mode)
+	fluxHelmRepositoryMutation := hooks.NewHelmRepositoryMutationHook(c, mode)
+	fluxOCIRepositoryMutation := hooks.NewOCIRepositoryMutationHook(c, mode)
 
-	// Routers
 	mux := http.NewServeMux()
 	mux.Handle("/mutate/pod", admissionHandler.Serve(ctx, podsMutation))
 	mux.Handle("/mutate/flux-gitrepository", admissionHandler.Serve(ctx, fluxGitRepositoryMutation))
