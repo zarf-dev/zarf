@@ -48,7 +48,7 @@ func TestDownloadPublishedChartResolvesToOCI(t *testing.T) {
 	regClient, err := registry.NewClient(registry.ClientOptPlainHTTP())
 	require.NoError(t, err)
 	ociRef := fmt.Sprintf("%s/charts/simple-chart:1.0.0", regAddr)
-	_, err = regClient.Push(chartData, ociRef)
+	pushed, err := regClient.Push(chartData, ociRef)
 	require.NoError(t, err)
 
 	// Serve a classic Helm repo index that points the chart at the OCI ref.
@@ -59,8 +59,8 @@ entries:
     name: simple-chart
     version: 1.0.0
     urls:
-    - oci://%s
-`, ociRef)
+    - oci://%s@%s
+`, ociRef, pushed.Manifest.Digest)
 	mux := http.NewServeMux()
 	mux.HandleFunc("/index.yaml", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte(index)) //nolint:errcheck
@@ -80,7 +80,9 @@ entries:
 		InsecureSkipTLSVerify: true,
 	})
 	require.NoError(t, err)
-	require.FileExists(t, paths.Archive(chart.Name, chart.LegacyVersion))
+	downloaded, err := os.ReadFile(paths.Archive(chart.Name, chart.LegacyVersion))
+	require.NoError(t, err)
+	require.Equal(t, chartData, downloaded)
 }
 
 func TestDownloadPublishedChartFromOCI(t *testing.T) {
@@ -102,25 +104,58 @@ func TestDownloadPublishedChartFromOCI(t *testing.T) {
 	regAddr := testutil.SetupInMemoryRegistryDynamic(ctx, t)
 	regClient, err := registry.NewClient(registry.ClientOptPlainHTTP())
 	require.NoError(t, err)
-	_, err = regClient.Push(chartData, fmt.Sprintf("%s/charts/simple-chart:1.0.0", regAddr))
+	pushed, err := regClient.Push(chartData, fmt.Sprintf("%s/charts/simple-chart:1.0.0", regAddr))
 	require.NoError(t, err)
 
-	chart := api.Chart{
-		Name:          "simple-chart",
-		LegacyVersion: "archive-version",
-		OCI: &api.OCISource{
-			URL: fmt.Sprintf("oci://%s/charts/simple-chart", regAddr),
-			Ref: &api.OCIRef{Tag: "1.0.0"},
-		},
-	}
-	chartPath := t.TempDir()
-	paths := layout.ChartPaths{ChartsDir: chartPath, ValuesDir: t.TempDir()}
-	err = PackageChart(ctx, chart, paths, t.TempDir(), types.RemoteOptions{
-		PlainHTTP:             true,
-		InsecureSkipTLSVerify: true,
-	})
+	ch.Metadata.Version = "2.0.0"
+	otherPath, err := chartutil.Save(ch, t.TempDir())
 	require.NoError(t, err)
-	require.FileExists(t, paths.Archive(chart.Name, chart.LegacyVersion))
+	otherData, err := os.ReadFile(otherPath)
+	require.NoError(t, err)
+	other, err := regClient.Push(otherData, fmt.Sprintf("%s/charts/simple-chart:2.0.0", regAddr))
+	require.NoError(t, err)
+
+	baseURL := fmt.Sprintf("oci://%s/charts/simple-chart", regAddr)
+	for _, tc := range []struct {
+		name    string
+		url     string
+		ref     api.OCIRef
+		wantErr string
+	}{
+		{name: "tag", url: baseURL, ref: api.OCIRef{Tag: "1.0.0"}},
+		{name: "digest", url: baseURL, ref: api.OCIRef{Digest: pushed.Manifest.Digest}},
+		{name: "tag and digest", url: baseURL + ":1.0.0", ref: api.OCIRef{Digest: pushed.Manifest.Digest}},
+		{name: "mismatched tag and digest", url: baseURL + ":1.0.0", ref: api.OCIRef{Digest: other.Manifest.Digest}, wantErr: "chart reference digest mismatch"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			chart := api.Chart{
+				Name:          "simple-chart",
+				LegacyVersion: "archive-version",
+				OCI:           &api.OCISource{URL: tc.url, Ref: &tc.ref},
+			}
+			paths := layout.ChartPaths{ChartsDir: t.TempDir(), ValuesDir: t.TempDir()}
+			cachePath := t.TempDir()
+			// A pre-fix Helm cache can contain unrelated chart bytes under a manifest
+			// digest. Digest-pinned downloads must not consume that entry.
+			cacheDir := filepath.Join(cachePath, contentCachePath, pushed.Manifest.Digest[7:9])
+			require.NoError(t, os.MkdirAll(cacheDir, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(cacheDir, pushed.Manifest.Digest[7:]+".chart"), otherData, 0o600))
+
+			err := PackageChart(ctx, chart, paths, cachePath, types.RemoteOptions{
+				PlainHTTP:             true,
+				InsecureSkipTLSVerify: true,
+			})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			downloaded, err := os.ReadFile(paths.Archive(chart.Name, chart.LegacyVersion))
+			require.NoError(t, err)
+			require.Equal(t, chartData, downloaded)
+		})
+	}
 }
 
 func TestLocalChartSourcesMaterializeSymlinks(t *testing.T) {
