@@ -337,17 +337,22 @@ func TestPackageCreateOCIChartWithTagAndDigest(t *testing.T) {
 	require.NoError(t, err)
 
 	for _, tc := range []struct {
-		name      string
-		digest    string
-		wantError bool
+		name        string
+		apiVersion  string
+		digest      string
+		digestInURL bool
+		wantError   bool
 	}{
-		{name: "matching digest", digest: pushed.Manifest.Digest},
-		{name: "mismatched digest", digest: other.Manifest.Digest, wantError: true},
+		{name: "v1beta1 matching digest", apiVersion: v1beta1.APIVersion, digest: pushed.Manifest.Digest},
+		{name: "v1beta1 mismatched digest", apiVersion: v1beta1.APIVersion, digest: other.Manifest.Digest, wantError: true},
+		{name: "v1alpha1 matching digest", apiVersion: v1alpha1.APIVersion, digest: pushed.Manifest.Digest},
+		{name: "v1alpha1 mismatched digest", apiVersion: v1alpha1.APIVersion, digest: other.Manifest.Digest, wantError: true},
+		{name: "v1beta1 digest URL with separate tag", apiVersion: v1beta1.APIVersion, digest: pushed.Manifest.Digest, digestInURL: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 			source := t.TempDir()
-			definition := fmt.Sprintf(`apiVersion: zarf.dev/v1beta1
+			definition := fmt.Sprintf(`apiVersion: %s
 kind: ZarfPackageConfig
 metadata:
   name: oci-chart-tag-and-digest
@@ -356,11 +361,24 @@ components:
     charts:
       - name: podinfo
         namespace: podinfo
-        oci:
+`, tc.apiVersion)
+			if tc.apiVersion == v1alpha1.APIVersion {
+				definition += fmt.Sprintf(`        url: oci://%s/charts/podinfo:6.7.1@%s
+        version: 6.7.1
+`, regAddr, tc.digest)
+			} else if tc.digestInURL {
+				definition += fmt.Sprintf(`        oci:
+          url: oci://%s/charts/podinfo@%s
+          ref:
+            tag: 6.7.1
+`, regAddr, tc.digest)
+			} else {
+				definition += fmt.Sprintf(`        oci:
           url: oci://%s/charts/podinfo:6.7.1
           ref:
             digest: %s
 `, regAddr, tc.digest)
+			}
 			require.NoError(t, os.WriteFile(filepath.Join(source, layout.ZarfYAML), []byte(definition), 0o600))
 
 			packagePath, err := Create(ctx, source, t.TempDir(), CreateOptions{
