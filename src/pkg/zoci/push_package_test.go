@@ -13,6 +13,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
@@ -46,7 +47,7 @@ func TestPushPackage(t *testing.T) {
 		Retries:        1,
 	})
 	require.NoError(t, err)
-	require.NotEmpty(t, desc.Digest.String())
+	require.NotEmpty(t, desc.Digest)
 	require.Positive(t, desc.Size)
 
 	fetchedRoot, err := remote.FetchRoot(ctx)
@@ -89,7 +90,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 	t.Cleanup(server.Close)
 	destination := testutil.OCIReference(t, server.Listener.Addr().String(), "multi-component", "0.0.1", "")
 
-	expected := map[string]string{}
+	expected := map[string]digest.Digest{}
 	for _, arch := range []string{"amd64", "arm64"} {
 		packagePath, err := packager.Create(ctx, "testdata/multi-component", t.TempDir(), packager.CreateOptions{
 			Architecture: arch,
@@ -109,7 +110,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 
 		desc, err := remote.PushPackage(ctx, pkgLayout, zoci.PublishOptions{Retries: 1})
 		require.NoError(t, err, "publishing %s must tolerate an unreadable newly uploaded manifest", arch)
-		require.Equal(t, pkgLayout.Digest(), desc.Digest.String())
+		require.Equal(t, pkgLayout.Digest(), desc.Digest)
 		manifest, err := oci.FetchUnmarshal[oci.Manifest](ctx, repo, json.Unmarshal, desc)
 		require.NoError(t, err)
 		localManifest, err := pkgLayout.Manifest() //nolint:staticcheck // Compare the legacy manifest returned by the SDK.
@@ -122,10 +123,10 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 	index, err := oci.FetchUnmarshal[ocispec.Index](ctx, repo, json.Unmarshal, desc)
 	require.NoError(t, err)
 	require.Len(t, index.Manifests, len(expected))
-	actual := map[string]string{}
+	actual := map[string]digest.Digest{}
 	for _, manifest := range index.Manifests {
 		require.NotNil(t, manifest.Platform)
-		actual[manifest.Platform.Architecture] = manifest.Digest.String()
+		actual[manifest.Platform.Architecture] = manifest.Digest
 	}
 	require.Equal(t, expected, actual)
 }

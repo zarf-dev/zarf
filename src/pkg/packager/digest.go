@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/opencontainers/go-digest"
 	"github.com/zarf-dev/zarf/src/config"
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/internal/split"
@@ -43,7 +44,7 @@ type PackageDigestOptions struct {
 // the package. For local tarballs the manifest is computed deterministically from the
 // package contents, producing the same digest that would result from publishing with
 // PushPackage.
-func PackageDigest(ctx context.Context, source string, opts PackageDigestOptions) (string, error) {
+func PackageDigest(ctx context.Context, source string, opts PackageDigestOptions) (digest.Digest, error) {
 	source = zoci.NormalizeOCISource(source)
 	srcType, err := identifySource(source)
 	if err != nil {
@@ -84,7 +85,10 @@ func PackageDigest(ctx context.Context, source string, opts PackageDigestOptions
 		if err != nil {
 			return "", fmt.Errorf("unable to resolve package digest: %w", err)
 		}
-		return desc.Digest.String(), nil
+		if err := desc.Digest.Validate(); err != nil {
+			return "", fmt.Errorf("invalid registry manifest digest: %w", err)
+		}
+		return desc.Digest, nil
 
 	case "split":
 		tmpDir, err := utils.MakeTempDir(config.CommonOptions.TempDirectory)

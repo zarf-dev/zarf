@@ -15,6 +15,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
@@ -149,7 +150,7 @@ func TestRemoveSelectsOnlyRequestedComponents(t *testing.T) {
 			{Name: "two", Charts: []api.Chart{{Name: "two", Namespace: "default", ReleaseName: "two"}}},
 		},
 	}
-	_, err := c.RecordPackageDeployment(ctx, pkg, "sha256:manifest", []state.DeployedComponent{
+	_, err := c.RecordPackageDeployment(ctx, pkg, digest.FromString("manifest"), []state.DeployedComponent{
 		{Name: "one", InstalledCharts: []state.InstalledChart{{Namespace: "default", ChartName: "one"}}},
 		{Name: "two", InstalledCharts: []state.InstalledChart{{Namespace: "default", ChartName: "two"}}},
 	}, 1)
@@ -318,7 +319,7 @@ func TestRemoveLocalComponentPreservesRecordedPackage(t *testing.T) {
 				ObservedGeneration: 7,
 				InstalledCharts:    []state.InstalledChart{{Namespace: "default", ChartName: "cluster"}},
 			}
-			recorded, err := c.RecordPackageDeployment(ctx, pkg, "sha256:original", []state.DeployedComponent{
+			recorded, err := c.RecordPackageDeployment(ctx, pkg, digest.FromString("original"), []state.DeployedComponent{
 				{Name: "local", ObservedGeneration: 7}, remaining,
 			}, 7, state.WithPackageNamespaceOverride("tenant"))
 			require.NoError(t, err)
@@ -339,7 +340,7 @@ func TestRemoveLocalComponentPreservesRecordedPackage(t *testing.T) {
 			actual, err := c.GetDeployedPackage(ctx, pkg.Metadata.Name, state.WithPackageNamespaceOverride("tenant"))
 			require.NoError(t, err)
 			require.Equal(t, 7, actual.Generation)
-			require.Equal(t, "sha256:original", actual.Digest)
+			require.Equal(t, digest.FromString("original"), actual.Digest)
 			require.Equal(t, "tenant", actual.NamespaceOverride)
 			require.Equal(t, recorded.Data, actual.Data)
 			actualConfig, ok := actual.GetDeployConfig()
@@ -379,7 +380,7 @@ func TestRemoveLastLocalComponentDeletesDeploymentRecord(t *testing.T) {
 		Metadata:   api.PackageMetadata{Name: "last-local"},
 		Components: []api.Component{{Name: "local"}},
 	}
-	_, err := c.RecordPackageDeployment(ctx, pkg, "sha256:original", []state.DeployedComponent{{Name: "local"}}, 3)
+	_, err := c.RecordPackageDeployment(ctx, pkg, digest.FromString("original"), []state.DeployedComponent{{Name: "local"}}, 3)
 	require.NoError(t, err)
 	require.NoError(t, Remove(ctx, pkg, RemoveOptions{Cluster: c}))
 	_, err = c.GetDeployedPackage(ctx, pkg.Metadata.Name)

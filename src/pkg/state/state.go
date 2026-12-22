@@ -820,8 +820,8 @@ type ComponentEvent struct {
 // DeployedPackage contains information about a Zarf Package that has been deployed to a cluster
 // This object is saved as the data of a k8s secret within the 'Zarf' namespace (not as part of the ZarfState secret).
 type DeployedPackage struct {
-	Name   string `json:"name"`
-	Digest string `json:"digest"`
+	Name   string        `json:"name"`
+	Digest digest.Digest `json:"digest"`
 	// Data contains the v1alpha1 definition
 	Data v1alpha1.ZarfPackage `json:"data"`
 	// PackageData contains the v1beta1 definition and future definitions
@@ -839,11 +839,53 @@ type DeployedPackage struct {
 	NamespaceOverride string `json:"namespaceOverride,omitempty"`
 }
 
+// deployedPackageJSON preserves the deployed state wire format without invoking
+// DeployedPackage's JSON methods recursively.
+type deployedPackageJSON DeployedPackage
+
+// MarshalJSON validates non-empty digests before writing deployment state.
+func (d DeployedPackage) MarshalJSON() ([]byte, error) {
+	if err := d.validateDigests(); err != nil {
+		return nil, err
+	}
+	return json.Marshal(deployedPackageJSON(d))
+}
+
+// UnmarshalJSON validates non-empty digests while accepting legacy state without them.
+func (d *DeployedPackage) UnmarshalJSON(data []byte) error {
+	if err := json.Unmarshal(data, (*deployedPackageJSON)(d)); err != nil {
+		return err
+	}
+	return d.validateDigests()
+}
+
+func (d DeployedPackage) validateDigests() error {
+	if err := validateOptionalDigest(d.Digest); err != nil {
+		return fmt.Errorf("invalid deployed package digest: %w", err)
+	}
+	for i, event := range d.Events {
+		if err := validateOptionalDigest(event.Digest); err != nil {
+			return fmt.Errorf("invalid deployed package events[%d].digest: %w", i, err)
+		}
+		if err := validateOptionalDigest(event.ConfigDigest); err != nil {
+			return fmt.Errorf("invalid deployed package events[%d].configDigest: %w", i, err)
+		}
+	}
+	return nil
+}
+
+func validateOptionalDigest(d digest.Digest) error {
+	if d == "" {
+		return nil
+	}
+	return d.Validate()
+}
+
 // NewDeployedPackage creates persisted deployment state from a package definition.
-func NewDeployedPackage(definition api.Package, digest, cliVersion string, components []DeployedComponent, generation int, opts ...DeployedPackageOptions) (*DeployedPackage, error) {
+func NewDeployedPackage(definition api.Package, packageDigest digest.Digest, cliVersion string, components []DeployedComponent, generation int, opts ...DeployedPackageOptions) (*DeployedPackage, error) {
 	deployedPackage := &DeployedPackage{
 		Name:       definition.Metadata.Name,
-		Digest:     digest,
+		Digest:     packageDigest,
 		CLIVersion: cliVersion,
 		Generation: generation,
 	}
@@ -853,6 +895,9 @@ func NewDeployedPackage(definition api.Package, digest, cliVersion string, compo
 	}
 	for _, opt := range opts {
 		opt(deployedPackage)
+	}
+	if err := deployedPackage.validateDigests(); err != nil {
+		return nil, err
 	}
 	return deployedPackage, nil
 }

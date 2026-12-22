@@ -202,7 +202,9 @@ func pullOCI(ctx context.Context, opts pullOCIOptions) (_ *layout.PackageLayout,
 	// Use the digest resolved from the registry rather than recomputing from local
 	// files. This is cheaper and accurate even for partial pulls where file-based
 	// computation would produce a different (partial) digest.
-	pkgLayout.SetRegistryDigest(desc.Digest.String())
+	if err = pkgLayout.SetRegistryDigest(desc.Digest); err != nil {
+		return nil, err
+	}
 	return pkgLayout, nil
 }
 

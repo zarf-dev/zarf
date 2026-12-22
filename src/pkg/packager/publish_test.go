@@ -183,13 +183,13 @@ func TestCopyPackageToRegistryVerifiesSource(t *testing.T) {
 	t.Cleanup(func() { require.NoError(t, copied.Cleanup()) })
 	require.Equal(t, pkg.Digest(), copied.Digest())
 
-	manifestSource := testutil.OCIReference(t, source.Registry(), published.Reference.Repository(), "", pkg.Digest())
+	manifestSource := testutil.OCIReference(t, source.Registry(), published.Reference.Repository(), "", pkg.Digest().String())
 	manifestDestination := testutil.OCIReference(t, createRegistry(ctx, t).Registry(), published.Reference.Repository(), "", "")
 	require.NoError(t, CopyPackageToRegistry(ctx, manifestSource, manifestDestination, copyOpts))
 	destination = testutil.NewRepo(t, manifestDestination.Registry()+"/"+manifestDestination.Repository())
-	manifest, err := destination.Resolve(ctx, pkg.Digest())
+	manifest, err := destination.Resolve(ctx, pkg.Digest().String())
 	require.NoError(t, err)
-	require.Equal(t, pkg.Digest(), manifest.Digest.String())
+	require.Equal(t, pkg.Digest(), manifest.Digest)
 }
 
 func TestPublishSkeleton(t *testing.T) {

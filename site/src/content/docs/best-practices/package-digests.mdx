@@ -1,0 +1,49 @@
+---
+title: Package digests in the Go SDK
+description: Use validated OCI manifest digests when identifying Zarf packages.
+---
+
+Package identity uses `github.com/opencontainers/go-digest.Digest`. The digest identifies the exact OCI manifest bytes, including the layers for package signatures. It is distinct from the package's aggregate checksum and from a deployment configuration digest.
+
+## Migrating SDK callers
+
+The following APIs now use `digest.Digest` in place of `string`:
+
+- `layout.PackageLayout.Digest()` and `packager.PackageDigest()` return a typed digest.
+- `state.DeployedPackage.Digest` stores a typed digest, matching `state.PackageEvent.Digest` and `ConfigDigest`.
+- `state.NewDeployedPackage()` and `cluster.RecordPackageDeployment()` accept a typed package digest.
+- `layout.PackageLayout.SetRegistryDigest()` accepts a typed digest and returns an error. Check this error; an empty or invalid digest leaves the layout unchanged.
+
+Use `.String()` when passing a digest to an API that requires a string. For example:
+
+```go
+packageDigest, err := packager.PackageDigest(ctx, source, opts)
+if err != nil {
+    return err
+}
+reference := packageDigest.String()
+```
+
+Use `digest.Parse` when consuming external strings, rather than casting them to `digest.Digest`. A cast alone does not validate the value:
+
+```go
+packageDigest, err := digest.Parse(input)
+if err != nil {
+    return err
+}
+if err := pkgLayout.SetRegistryDigest(packageDigest); err != nil {
+    return err
+}
+```
+
+Update variables, maps, function signatures, and test expectations that previously used `string` for package identity. Untyped string constants can still be assigned to `digest.Digest`; runtime strings require parsing or explicit conversion. Call `Validate()` on a typed value received from an untrusted caller.
+
+These are source-level SDK changes. Exported Go symbols are outside the explicit SemVer compatibility contract in the [Zarf Deprecation and Compatibility Policy](https://github.com/zarf-dev/zarf/blob/main/DEPRECATION_POLICY.md). This change does not remove existing deprecated APIs or shorten their retention windows. The policy requires deprecated SDK logic to remain available through at least three subsequent minor releases; existing deprecation notices and removal dates still apply.
+
+## Package and state compatibility
+
+The CLI output, package artifacts, signatures, and state JSON representation remain unchanged. Digests are still JSON strings such as `"sha256:<64 hexadecimal characters>"`. The top-level `digest` field remains present, and empty event digest fields remain omitted.
+
+Non-empty package and event digests, including event configuration digests, are validated when deployed state is read or written. Invalid values produce an error identifying the field. Empty or missing digests in legacy state remain readable and writable. `PackageDigest` still reports an error when asked for the identity of a legacy deployment that has no stored digest; it cannot reconstruct the original manifest from deployed state.
+
+No migration of valid persisted state or package artifacts is required. Local archives retain their deterministic manifest digest. OCI packages retain the digest resolved from the registry, including for signed packages, partial pulls, and manifests whose JSON formatting differs from the locally generated representation.

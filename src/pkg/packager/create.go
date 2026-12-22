@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"path/filepath"
 
+	"github.com/opencontainers/go-digest"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/v1beta1"
 	"github.com/zarf-dev/zarf/src/config"
@@ -196,7 +197,7 @@ func Create(ctx context.Context, packagePath string, output string, opts CreateO
 
 // Check the compressed deployment record, including compatibility copies, component
 // status, and saved overrides, before creating or deploying a package.
-func validatePackageSecretSize(pkg api.Package, digest string, deployConfig state.DeployConfig) error {
+func validatePackageSecretSize(pkg api.Package, packageDigest digest.Digest, deployConfig state.DeployConfig) error {
 	components := make([]state.DeployedComponent, 0, len(pkg.Components))
 	for _, component := range pkg.Components {
 		components = append(components, state.DeployedComponent{
@@ -205,7 +206,7 @@ func validatePackageSecretSize(pkg api.Package, digest string, deployConfig stat
 			ObservedGeneration: 1,
 		})
 	}
-	deployed, err := state.NewDeployedPackage(pkg, digest, config.CLIVersion, components, 1, state.WithPackageNamespaceOverride(deployConfig.NamespaceOverride))
+	deployed, err := state.NewDeployedPackage(pkg, packageDigest, config.CLIVersion, components, 1, state.WithPackageNamespaceOverride(deployConfig.NamespaceOverride))
 	if err != nil {
 		return err
 	}

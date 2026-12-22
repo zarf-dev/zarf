@@ -33,7 +33,7 @@ func (r *Remote) PushPackage(ctx context.Context, pkgLayout *layout.PackageLayou
 	copyOpts := r.Remote.GetDefaultCopyOpts()
 	copyOpts.Concurrency = opts.OCIConcurrency
 	// log the manifest descriptor size to monitor for any reported errors >4mb
-	manifestDesc, err := pkgLayout.Resolve(ctx, pkgLayout.Digest())
+	manifestDesc, err := pkgLayout.Resolve(ctx, pkgLayout.Digest().String())
 	if err != nil {
 		return ocispec.Descriptor{}, fmt.Errorf("resolving package manifest: %w", err)
 	}
