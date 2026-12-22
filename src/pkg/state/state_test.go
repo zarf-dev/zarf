@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/api/convert"
@@ -40,7 +41,7 @@ func TestDeployedPackagePackageDefinition(t *testing.T) {
 	}}
 	deployed, err := NewDeployedPackage(
 		definition,
-		"sha256:abc",
+		digest.FromString("abc"),
 		"v1.2.3",
 		components,
 		7,
@@ -49,7 +50,7 @@ func TestDeployedPackagePackageDefinition(t *testing.T) {
 	)
 	require.NoError(t, err)
 	require.Equal(t, "beta-package", deployed.Name)
-	require.Equal(t, "sha256:abc", deployed.Digest)
+	require.Equal(t, digest.FromString("abc"), deployed.Digest)
 	require.Equal(t, "v1.2.3", deployed.CLIVersion)
 	require.Equal(t, 7, deployed.Generation)
 	require.Equal(t, components, deployed.DeployedComponents)

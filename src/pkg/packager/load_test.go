@@ -16,6 +16,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/oras-project/oras-go/v3/content"
 	"github.com/stretchr/testify/require"
@@ -66,7 +67,7 @@ func TestLoadPackagePartialChecksUnpulledLayers(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, partial.Cleanup()) })
 	require.NoFileExists(t, filepath.Join(partial.DirPath(), filepath.FromSlash(componentPath)))
-	require.Equal(t, original.Digest.String(), partial.Digest())
+	require.Equal(t, original.Digest, partial.Digest())
 
 	componentIndex := slices.IndexFunc(root.Layers, func(layer ocispec.Descriptor) bool {
 		return layer.Annotations[ocispec.AnnotationTitle] == componentPath
@@ -406,7 +407,7 @@ func TestPackageFromSourceOrCluster(t *testing.T) {
 		APIVersion: v1beta1.APIVersion,
 		Metadata:   v1beta1.PackageMetadata{Name: "beta-test"},
 	})
-	_, err = c.RecordPackageDeployment(ctx, betaPkg, "sha256:abcdeadbeef", nil, 1)
+	_, err = c.RecordPackageDeployment(ctx, betaPkg, digest.FromString("abcdeadbeef"), nil, 1)
 	require.NoError(t, err)
 	pkg, err = GetPackageFromSourceOrCluster(ctx, c, "beta-test", "", LoadOptions{})
 	require.NoError(t, err)

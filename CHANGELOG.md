@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+### SDK changes
+
+* Package identity APIs and deployed state now use `github.com/opencontainers/go-digest.Digest`. `PackageLayout.SetRegistryDigest` also returns a validation error. SDK callers should parse external strings with `digest.Parse`, use `.String()` at string-only boundaries, and handle the setter's error. See the [SDK migration guide](site/src/content/docs/best-practices/package-digests.mdx). Existing deprecated APIs retain their documented removal timelines under [the compatibility policy](DEPRECATION_POLICY.md).
+* Non-empty persisted package and event digests are validated on read and write. Empty legacy state remains supported. OCI manifest identity, signed package compatibility, CLI output, and the existing JSON string representation are unchanged; valid state requires no migration.
+
 ## [1.2.0](https://github.com/zarf-dev/zarf/compare/v1.1.1...v1.2.0) (2026-12-18)
 
 

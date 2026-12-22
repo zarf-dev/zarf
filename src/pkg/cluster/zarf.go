@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opencontainers/go-digest"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -231,11 +232,11 @@ func (c *Cluster) StripZarfLabelsAndSecretsFromNamespaces(ctx context.Context) {
 }
 
 // RecordPackageDeployment saves metadata about a package deployment to the cluster.
-func (c *Cluster) RecordPackageDeployment(ctx context.Context, pkg api.Package, digest string, components []state.DeployedComponent, generation int, opts ...state.DeployedPackageOptions) (*state.DeployedPackage, error) {
+func (c *Cluster) RecordPackageDeployment(ctx context.Context, pkg api.Package, packageDigest digest.Digest, components []state.DeployedComponent, generation int, opts ...state.DeployedPackageOptions) (*state.DeployedPackage, error) {
 	if err := pkg.Validate(); err != nil {
 		return nil, err
 	}
-	deployedPackage, err := state.NewDeployedPackage(pkg, digest, config.CLIVersion, components, generation, opts...)
+	deployedPackage, err := state.NewDeployedPackage(pkg, packageDigest, config.CLIVersion, components, generation, opts...)
 	if err != nil {
 		return nil, err
 	}

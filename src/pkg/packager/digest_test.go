@@ -4,17 +4,26 @@
 package packager
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 
+	"github.com/opencontainers/go-digest"
+	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
+	"github.com/oras-project/oras-go/v3/content"
 	"github.com/stretchr/testify/require"
+	"github.com/zarf-dev/zarf/src/pkg/cluster"
 	"github.com/zarf-dev/zarf/src/pkg/packager/filters"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
 	"github.com/zarf-dev/zarf/src/pkg/signing"
+	"github.com/zarf-dev/zarf/src/pkg/zoci/v2"
 	"github.com/zarf-dev/zarf/src/test/testutil"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/kubernetes/fake"
 )
 
 const testTarball = "testdata/load-package/compressed/zarf-package-test-amd64-0.0.1.tar.zst"
@@ -22,10 +31,10 @@ const testTarball = "testdata/load-package/compressed/zarf-package-test-amd64-0.
 func TestPackageDigestTarball(t *testing.T) {
 	ctx := testutil.TestContext(t)
 
-	digest, err := PackageDigest(ctx, testTarball, PackageDigestOptions{})
+	actual, err := PackageDigest(ctx, testTarball, PackageDigestOptions{})
 	require.NoError(t, err)
-	require.True(t, strings.HasPrefix(digest, "sha256:"), "digest should start with sha256:")
-	require.Len(t, digest, 71, "sha256 digest string should be 7 (prefix) + 64 (hex) chars")
+	require.NoError(t, actual.Validate())
+	require.Equal(t, digest.SHA256, actual.Algorithm())
 }
 
 // TestPackageDigestDeterministic pins the exact OCI manifest digest for the test
@@ -33,18 +42,18 @@ func TestPackageDigestTarball(t *testing.T) {
 // computation shifted, which would cause packages deployed with an older Zarf
 // version to no longer match the digest stored in cluster state.
 func TestPackageDigestDeterministic(t *testing.T) {
-	const expectedDigest = "sha256:02b4fefb7469b1c156894198e44f804b647ffdc38e160624023d4897eb78401f"
+	const expectedDigest digest.Digest = "sha256:02b4fefb7469b1c156894198e44f804b647ffdc38e160624023d4897eb78401f"
 
 	ctx := testutil.TestContext(t)
 
-	digest, err := PackageDigest(ctx, testTarball, PackageDigestOptions{})
+	actual, err := PackageDigest(ctx, testTarball, PackageDigestOptions{})
 	require.NoError(t, err)
-	require.Equal(t, expectedDigest, digest,
+	require.Equal(t, expectedDigest, actual,
 		"digest changed — this breaks cluster digest tracking for packages deployed with older Zarf versions; update expectedDigest only after confirming the change is intentional")
 }
 
 func TestPackageDigestOCI(t *testing.T) {
-	const expectedDigest = "sha256:02b4fefb7469b1c156894198e44f804b647ffdc38e160624023d4897eb78401f"
+	const expectedDigest digest.Digest = "sha256:02b4fefb7469b1c156894198e44f804b647ffdc38e160624023d4897eb78401f"
 
 	ctx := testutil.TestContext(t)
 	registryRef := createRegistry(ctx, t)
@@ -57,12 +66,12 @@ func TestPackageDigestOCI(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	digest, err := PackageDigest(ctx, published.Reference.String(), PackageDigestOptions{
+	actual, err := PackageDigest(ctx, published.Reference.String(), PackageDigestOptions{
 		Architecture:  pkgLayout.Definition().Build.Architecture,
 		RemoteOptions: defaultTestRemoteOptions(),
 	})
 	require.NoError(t, err)
-	require.Equal(t, expectedDigest, digest, "the OCI digest should match the expected digest after publishing and lookup with PackageDigest")
+	require.Equal(t, expectedDigest, actual, "the OCI digest should match the expected digest after publishing and lookup with PackageDigest")
 }
 
 func testSignOpts() *signing.SignBlobOptions {
@@ -120,6 +129,56 @@ func TestPackageDigestSignedConsistency(t *testing.T) {
 		"locally computed signed digest must match the manifest digest resolved from the OCI registry")
 }
 
+func TestPackageDigestPreservesRegistryManifest(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	pkg, err := layout.LoadFromTar(ctx, testTarball, layout.PackageLayoutOptions{})
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, pkg.Cleanup()) })
+	require.NoError(t, pkg.SignPackage(ctx, testSignOpts()))
+	remoteOptions := defaultTestRemoteOptions()
+	published, err := PublishPackageToRegistry(ctx, pkg, createRegistry(ctx, t), PublishPackageOptions{RemoteOptions: remoteOptions})
+	require.NoError(t, err)
+	remote, err := zoci.NewRemote(ctx, published.Reference, zoci.PlatformForArch("amd64"), zoci.RemoteClientOptions{RemoteOptions: remoteOptions})
+	require.NoError(t, err)
+	manifest, err := pkg.OCIManifest()
+	require.NoError(t, err)
+	// Equivalent JSON with different bytes has a distinct OCI identity. A pull
+	// must retain this identity instead of reconstructing the local manifest.
+	data, err := json.MarshalIndent(manifest, "", "  ")
+	require.NoError(t, err)
+	desc := content.NewDescriptorFromBytes(ocispec.MediaTypeImageManifest, data)
+	require.NotEqual(t, pkg.Digest(), desc.Digest)
+	require.NoError(t, remote.Repo().Manifests().PushReference(ctx, desc, bytes.NewReader(data), "formatted"))
+	source := testutil.OCIReference(t, published.Reference.Registry(), published.Reference.Repository(), "formatted", "").String()
+	actual, err := PackageDigest(ctx, source, PackageDigestOptions{Architecture: "amd64", RemoteOptions: remoteOptions})
+	require.NoError(t, err)
+	require.Equal(t, desc.Digest, actual)
+	verify := signing.DefaultVerifyBlobOptions()
+	verify.Key = filepath.Join("testdata", "publish", "cosign.pub")
+	for _, partial := range []bool{false, true} {
+		t.Run(fmt.Sprintf("partial=%t", partial), func(t *testing.T) {
+			opts := LoadOptions{
+				Architecture: "amd64", CachePath: t.TempDir(), RemoteOptions: remoteOptions,
+				VerificationStrategy: layout.VerifyAlways, VerifyBlobOptions: &verify,
+			}
+			if partial {
+				opts.LayerSelection = &zoci.LayerSelection{}
+			}
+			loaded, err := LoadPackage(ctx, source, opts)
+			require.NoError(t, err)
+			t.Cleanup(func() { require.NoError(t, loaded.Cleanup()) })
+			require.Equal(t, desc.Digest, loaded.Digest())
+			require.False(t, loaded.IsPushable())
+			component := filepath.Join(loaded.DirPath(), "components", "test.tar")
+			if partial {
+				require.NoFileExists(t, component)
+			} else {
+				require.FileExists(t, component)
+			}
+		})
+	}
+}
+
 func TestPackageDigestErrors(t *testing.T) {
 	ctx := context.Background()
 
@@ -151,6 +210,44 @@ func TestPackageDigestErrors(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			_, err := PackageDigest(ctx, tc.source, tc.opts)
 			require.ErrorContains(t, err, tc.expectErr)
+		})
+	}
+}
+
+func TestPackageDigestCluster(t *testing.T) {
+	ctx := testutil.TestContext(t)
+	valid := digest.FromString("manifest")
+	for _, tc := range []struct {
+		name      string
+		data      string
+		namespace string
+		wantErr   string
+	}{
+		{name: "valid", data: fmt.Sprintf(`{"digest":%q}`, valid)},
+		{name: "namespace override", data: fmt.Sprintf(`{"digest":%q}`, valid), namespace: "tenant"},
+		{name: "empty legacy", data: `{"digest":""}`, wantErr: "does not have a stored OCI manifest digest"},
+		{name: "missing legacy", data: `{}`, wantErr: "does not have a stored OCI manifest digest"},
+		{name: "invalid", data: `{"digest":"sha256:abc"}`, wantErr: "invalid deployed package digest"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			secretName := "zarf-package-test"
+			if tc.namespace != "" {
+				secretName += "-override-" + tc.namespace
+			}
+			secret := &corev1.Secret{
+				ObjectMeta: metav1.ObjectMeta{Name: secretName, Namespace: "zarf"},
+				Data:       map[string][]byte{"data": []byte(tc.data)},
+			}
+			actual, err := PackageDigest(ctx, "test", PackageDigestOptions{
+				Cluster: &cluster.Cluster{Clientset: fake.NewClientset(secret)}, NamespaceOverride: tc.namespace,
+			})
+			if tc.wantErr != "" {
+				require.ErrorContains(t, err, tc.wantErr)
+				require.Empty(t, actual)
+				return
+			}
+			require.NoError(t, err)
+			require.Equal(t, valid, actual)
 		})
 	}
 }

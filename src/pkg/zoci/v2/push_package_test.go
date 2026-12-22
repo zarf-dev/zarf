@@ -14,6 +14,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/opencontainers/go-digest"
 	ocispec "github.com/opencontainers/image-spec/specs-go/v1"
 	"github.com/stretchr/testify/require"
 	"github.com/zarf-dev/zarf/src/api/v1alpha1"
@@ -110,7 +111,7 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 	t.Cleanup(server.Close)
 	destination := testutil.OCIReference(t, strings.TrimPrefix(server.URL, "http://"), "multi-component", "0.0.1", "")
 
-	expected := map[string]string{}
+	expected := map[string]digest.Digest{}
 	for _, arch := range []string{"amd64", "arm64"} {
 		packagePath, err := packager.Create(ctx, "../testdata/multi-component", t.TempDir(), packager.CreateOptions{
 			Architecture: arch,
@@ -135,15 +136,15 @@ func TestPushPackageManifestReadAfterWrite(t *testing.T) {
 		require.Equal(t, tagged, indexDesc)
 		index, err := oci.FetchUnmarshal[ocispec.Index](ctx, repo, json.Unmarshal, indexDesc)
 		require.NoError(t, err)
-		actual := map[string]string{}
+		actual := map[string]digest.Digest{}
 		for _, manifest := range index.Manifests {
 			require.NotNil(t, manifest.Platform)
-			actual[manifest.Platform.Architecture] = manifest.Digest.String()
+			actual[manifest.Platform.Architecture] = manifest.Digest
 		}
 		require.Len(t, index.Manifests, len(expected))
 		require.Equal(t, expected, actual)
 
-		manifestDesc, err := pkgLayout.Resolve(ctx, pkgLayout.Digest())
+		manifestDesc, err := pkgLayout.Resolve(ctx, pkgLayout.Digest().String())
 		require.NoError(t, err)
 		manifest, err := oci.FetchUnmarshal[ocispec.Manifest](ctx, repo, json.Unmarshal, manifestDesc)
 		require.NoError(t, err)

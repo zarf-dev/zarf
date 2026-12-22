@@ -14,7 +14,6 @@ import (
 
 	"helm.sh/helm/v4/pkg/storage/driver"
 
-	"github.com/opencontainers/go-digest"
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/config"
 	"github.com/zarf-dev/zarf/src/internal/packager/helm"
@@ -135,7 +134,7 @@ func Remove(ctx context.Context, definition api.Package, opts RemoveOptions) err
 			Timestamp:    time.Now(),
 			Version:      definition.Metadata.Version,
 			Flavor:       definition.Build.Flavor,
-			Digest:       digest.Digest(depPkg.Digest),
+			Digest:       depPkg.Digest,
 			ConfigDigest: removeConfigDigest,
 		}
 	}

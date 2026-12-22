@@ -271,7 +271,7 @@ func (p *PackageLayout) computeManifest(ctx context.Context) error {
 		blobs:        blobs,
 		totalSize:    totalLayerSize + int64(len(configBytes)) + root.Size,
 	}
-	p.digest = root.Digest.String()
+	p.digest = root.Digest
 	return nil
 }
 
@@ -279,9 +279,14 @@ func (p *PackageLayout) computeManifest(ctx context.Context) error {
 // It replaces the locally-computed digest and clears the manifest cache, since
 // the registry manifest may differ (e.g. partial OCI pulls). After this call
 // the layout is no longer usable as an oras.ReadOnlyTarget for pushing.
-func (p *PackageLayout) SetRegistryDigest(digest string) {
+// Invalid or empty digests return an error without modifying the layout.
+func (p *PackageLayout) SetRegistryDigest(digest godigest.Digest) error {
+	if err := digest.Validate(); err != nil {
+		return fmt.Errorf("invalid registry manifest digest: %w", err)
+	}
 	p.digest = digest
 	p.cache = nil
+	return nil
 }
 
 // IsPushable reports whether this layout has a computed manifest cache and can
@@ -366,7 +371,7 @@ func (p *PackageLayout) Resolve(_ context.Context, reference string) (ocispec.De
 	if p.cache == nil {
 		return ocispec.Descriptor{}, ocicompat.WithLegacyErrors(errdef.ErrNotFound)
 	}
-	if reference == p.digest || reference == p.Definition().Metadata.Name {
+	if reference == p.digest.String() || reference == p.Definition().Metadata.Name {
 		return p.cache.desc, nil
 	}
 	return ocispec.Descriptor{}, ocicompat.WithLegacyErrors(errdef.ErrNotFound)

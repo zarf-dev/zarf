@@ -351,7 +351,7 @@ func (d *deployer) deployPackageEvent(pkgLayout *layout.PackageLayout, opts Depl
 		Timestamp:    time.Now(),
 		Version:      pkg.Metadata.Version,
 		Flavor:       pkg.Build.Flavor,
-		Digest:       digest.Digest(pkgLayout.Digest()),
+		Digest:       pkgLayout.Digest(),
 		Source:       opts.Source,
 		ConfigDigest: d.configDigest,
 	}

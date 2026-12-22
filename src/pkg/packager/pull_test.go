@@ -81,7 +81,7 @@ func TestLoadPackagePinsManifestWhenTagMoves(t *testing.T) {
 		require.NoError(t, err)
 		index, err := remote.PushPackage(ctx, pkg, zoci.PublishOptions{})
 		require.NoError(t, err)
-		manifest, err := pkg.Resolve(ctx, pkg.Digest())
+		manifest, err := pkg.Resolve(ctx, pkg.Digest().String())
 		require.NoError(t, err)
 		return manifest, index, pkg.Definition().Metadata.Name
 	}
@@ -131,7 +131,7 @@ func TestLoadPackagePinsManifestWhenTagMoves(t *testing.T) {
 			require.NoError(t, err)
 			require.Equal(t, nextIndex.Digest, current.Digest)
 			require.Equal(t, firstName, pulled.Definition().Metadata.Name)
-			require.Equal(t, first.Digest.String(), pulled.Digest())
+			require.Equal(t, first.Digest, pulled.Digest())
 		})
 	}
 }

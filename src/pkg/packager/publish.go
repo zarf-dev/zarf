@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/opencontainers/go-digest"
 	internalv1alpha1 "github.com/zarf-dev/zarf/src/internal/api/v1alpha1"
 	"github.com/zarf-dev/zarf/src/internal/ocicompat"
 	"github.com/zarf-dev/zarf/src/pkg/helpers"
@@ -119,7 +120,7 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 			return fmt.Errorf("unable to verify source package: %w", err)
 		}
 		// A source tag may move between verification and copying.
-		src, err = ref.NewReference(src.Registry(), src.Repository(), src.Tag(), copyDigest)
+		src, err = ref.NewReference(src.Registry(), src.Repository(), src.Tag(), copyDigest.String())
 		if err != nil {
 			return fmt.Errorf("unable to pin verified source package: %w", err)
 		}
@@ -158,7 +159,7 @@ func CopyPackageToRegistry(ctx context.Context, src ref.Reference, dst ref.Refer
 	return nil
 }
 
-func verifyCopySource(ctx context.Context, src, dst ref.Reference, opts pullOCIOptions) (string, error) {
+func verifyCopySource(ctx context.Context, src, dst ref.Reference, opts pullOCIOptions) (digest.Digest, error) {
 	if dst.Digest() != "" || (dst.GetReference() == "" && src.Tag() == "" && src.Digest() != "") {
 		remote, err := zoci.NewRemote(ctx, src, zoci.PlatformForArch(opts.Architecture), opts.RemoteClientOptions)
 		if err != nil {
@@ -173,7 +174,7 @@ func verifyCopySource(ctx context.Context, src, dst ref.Reference, opts pullOCIO
 			const reason = "signature verification is unavailable when copying an OCI index by digest"
 			if opts.VerificationStrategy == layout.VerifyIfPossible && !opts.VerifyBlobOptions.HasVerificationMaterial() {
 				logger.From(ctx).Warn("package signature not verified; continuing", "reason", reason)
-				return src.Digest(), nil
+				return digest.Parse(src.Digest())
 			}
 			return "", errors.New(reason)
 		}

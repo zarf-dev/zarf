@@ -181,7 +181,7 @@ func TestDigest(t *testing.T) {
 	p, _ := newTestLayout(t)
 
 	d := p.Digest()
-	assert.Equal(t, "sha256:25242bc565875477a9f691d8ce135b433bb014340a46b87113d977f0c08bd728", d, "digest should match expected precomputed digest")
+	assert.Equal(t, godigest.Digest("sha256:25242bc565875477a9f691d8ce135b433bb014340a46b87113d977f0c08bd728"), d, "digest should match expected precomputed digest")
 }
 
 func TestComputeManifest_UsesDefinitionAPIVersionForConfig(t *testing.T) {
@@ -257,15 +257,15 @@ func TestResolve(t *testing.T) {
 	p, _ := newTestLayout(t)
 
 	t.Run("by manifest digest", func(t *testing.T) {
-		desc, err := p.Resolve(ctx, p.Digest())
+		desc, err := p.Resolve(ctx, p.Digest().String())
 		require.NoError(t, err)
-		assert.Equal(t, p.Digest(), desc.Digest.String())
+		assert.Equal(t, p.Digest(), desc.Digest)
 	})
 
 	t.Run("by package name", func(t *testing.T) {
 		desc, err := p.Resolve(ctx, convert.PackageToV1alpha1(p.Definition()).Metadata.Name)
 		require.NoError(t, err)
-		assert.Equal(t, p.Digest(), desc.Digest.String())
+		assert.Equal(t, p.Digest(), desc.Digest)
 	})
 
 	t.Run("unknown reference returns ErrNotFound", func(t *testing.T) {
@@ -379,12 +379,27 @@ func TestSetRegistryDigest(t *testing.T) {
 	require.NotEmpty(t, p.Digest())
 	require.Positive(t, p.TotalSize())
 
-	override := "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	p.SetRegistryDigest(override)
+	override := godigest.FromString("registry manifest")
+	require.NoError(t, p.SetRegistryDigest(override))
 
 	assert.Equal(t, override, p.Digest())
 	assert.Equal(t, int64(0), p.TotalSize(), "cache should be nil after SetRegistryDigest")
 
-	_, err := p.Resolve(ctx, override)
+	_, err := p.Resolve(ctx, override.String())
 	assert.ErrorIs(t, err, errdef.ErrNotFound, "Resolve should return ErrNotFound after cache is cleared")
+}
+
+func TestSetRegistryDigestInvalid(t *testing.T) {
+	t.Parallel()
+	for _, value := range []godigest.Digest{"", "invalid", "sha256:abc", "unknown:abc"} {
+		t.Run(value.String(), func(t *testing.T) {
+			p, _ := newTestLayout(t)
+			original := p.Digest()
+			cache := p.cache
+			require.ErrorContains(t, p.SetRegistryDigest(value), "invalid registry manifest digest")
+			require.Equal(t, original, p.Digest())
+			require.Same(t, cache, p.cache)
+			require.True(t, p.IsPushable())
+		})
+	}
 }

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/opencontainers/go-digest"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	kerrors "k8s.io/apimachinery/pkg/api/errors"
@@ -138,7 +139,7 @@ func TestRecordPackageDefinitionDeployment(t *testing.T) {
 		Metadata:   v1beta1.PackageMetadata{Name: "beta-package", Version: "1.2.3"},
 	})
 
-	recorded, err := c.RecordPackageDeployment(ctx, definition, "sha256:abcdeadbeef", nil, 1)
+	recorded, err := c.RecordPackageDeployment(ctx, definition, digest.FromString("abcdeadbeef"), nil, 1)
 	require.NoError(t, err)
 	recordedDefinition, err := recorded.Definition()
 	require.NoError(t, err)
@@ -387,7 +388,7 @@ func TestUpdateDeployedPackagePreservesLifecycleState(t *testing.T) {
 		APIVersion: v1beta1.APIVersion,
 		Metadata:   v1beta1.PackageMetadata{Name: "lifecycle-package", Version: "1.2.3"},
 	})
-	deployed, err := state.NewDeployedPackage(definition, "sha256:manifest", "v1", []state.DeployedComponent{{
+	deployed, err := state.NewDeployedPackage(definition, digest.FromString("manifest"), "v1", []state.DeployedComponent{{
 		Name:      "component",
 		Status:    state.ComponentStatusDeploying,
 		LastEvent: state.ComponentEvent{Type: state.EventTypeDeploy, Outcome: state.EventOutcomeInProgress, Timestamp: time.Unix(1, 0).UTC()},

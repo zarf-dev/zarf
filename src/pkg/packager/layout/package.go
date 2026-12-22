@@ -40,7 +40,7 @@ import (
 type PackageLayout struct {
 	dirPath string
 	pkg     api.Package
-	digest  string
+	digest  digest.Digest
 	cache   *manifestCache
 }
 
@@ -91,7 +91,7 @@ func (p *PackageLayout) SetChartNamespace(componentName, chartName, namespace st
 }
 
 // Digest returns the OCI manifest digest for this package layout.
-func (p *PackageLayout) Digest() string {
+func (p *PackageLayout) Digest() digest.Digest {
 	return p.digest
 }
 
