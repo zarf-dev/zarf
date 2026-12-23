@@ -280,7 +280,7 @@ require (
 	golang.org/x/vuln v1.5.0 // indirect
 	gonum.org/v1/gonum v0.17.0 // indirect
 	gopkg.in/evanphx/json-patch.v4 v4.13.0 // indirect
-	helm.sh/helm/v3 v3.21.3 // indirect
+	helm.sh/helm/v3 v3.21.4 // indirect
 	howett.net/plist v1.0.1 // indirect
 	k8s.io/component-base v0.37.4 // indirect
 	modernc.org/gc/v3 v3.2.0 // indirect
