@@ -57,7 +57,7 @@ $ zarf init --git-push-password={PASSWORD} --git-push-username={USERNAME} --git-
 ### Options
 
 ```
-      --agent-mutation-policy string            Controls agent mutation behavior: "all" mutates all resources by default, "labeled" mutates only resources labeled zarf.dev/agent: mutate (default "all")
+      --agent-mutation-policy string            Controls agent mutation behavior: "all" mutates all resources by default, "labeled" mutates only resources labeled zarf.dev/agent: mutate (default "all"). A resource `zarf.dev/agent: mutate` label overrides a namespace-level `ignore`/`skip` label.
       --agent-tls-ca string                     Path to a PEM-encoded CA certificate for the Zarf agent
       --agent-tls-cert string                   Path to a PEM-encoded TLS certificate for the Zarf agent
       --agent-tls-key string                    Path to a PEM-encoded TLS private key for the Zarf agent

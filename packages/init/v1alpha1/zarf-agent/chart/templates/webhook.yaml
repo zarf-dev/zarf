@@ -14,9 +14,7 @@ webhooks:
           values:
             # Ensure we don't mess with kube-system
             - "kube-system"
-        {{- if eq .Values.mutationPolicy "all" }}
         {{- include "zarf-agent.agentIgnoreExpr" . | nindent 8 }}
-        {{- end }}
     objectSelector:
       matchExpressions:
         # Always ignore specific resources if requested by annotation/label
@@ -54,9 +52,7 @@ webhooks:
           operator: NotIn
           values:
             - "kube-system"
-        {{- if eq .Values.mutationPolicy "all" }}
         {{- include "zarf-agent.agentIgnoreExpr" . | nindent 8 }}
-        {{- end }}
     objectSelector:
       matchExpressions:
         # Always ignore specific resources if requested by annotation/label
@@ -90,9 +86,7 @@ webhooks:
           operator: NotIn
           values:
             - "kube-system"
-        {{- if eq .Values.mutationPolicy "all" }}
         {{- include "zarf-agent.agentIgnoreExpr" . | nindent 8 }}
-        {{- end }}
     objectSelector:
       matchExpressions:
         # Always ignore specific resources if requested by annotation/label
@@ -127,9 +121,7 @@ webhooks:
           operator: NotIn
           values:
             - "kube-system"
-        {{- if eq .Values.mutationPolicy "all" }}
         {{- include "zarf-agent.agentIgnoreExpr" . | nindent 8 }}
-        {{- end }}
     objectSelector:
       matchExpressions:
         # Always ignore specific resources if requested by annotation/label
@@ -166,9 +158,7 @@ webhooks:
           operator: NotIn
           values:
             - "kube-system"
-        {{- if eq .Values.mutationPolicy "all" }}
         {{- include "zarf-agent.agentIgnoreExpr" . | nindent 8 }}
-        {{- end }}
     objectSelector:
       matchExpressions:
         # Always ignore specific resources if requested by annotation/label
@@ -201,9 +191,7 @@ webhooks:
           operator: NotIn
           values:
             - "kube-system"
-        {{- if eq .Values.mutationPolicy "all" }}
         {{- include "zarf-agent.agentIgnoreExpr" . | nindent 8 }}
-        {{- end }}
     objectSelector:
       matchExpressions:
         # Always ignore specific resources if requested by annotation/label
@@ -236,9 +224,7 @@ webhooks:
           operator: NotIn
           values:
             - "kube-system"
-        {{- if eq .Values.mutationPolicy "all" }}
         {{- include "zarf-agent.agentIgnoreExpr" . | nindent 8 }}
-        {{- end }}
     objectSelector:
       matchExpressions:
         # Always ignore specific resources if requested by annotation/label
@@ -276,9 +262,7 @@ webhooks:
           operator: NotIn
           values:
             - "kube-system"
-        {{- if eq .Values.mutationPolicy "all" }}
         {{- include "zarf-agent.agentIgnoreExpr" . | nindent 8 }}
-        {{- end }}
     objectSelector:
       matchExpressions:
         # Always ignore specific resources if requested by annotation/label

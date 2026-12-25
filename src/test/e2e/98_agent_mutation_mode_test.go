@@ -63,4 +63,53 @@ func TestAgentMutationPolicy(t *testing.T) {
 	podImage, _, err := e2e.Kubectl(t, "get", "pod", podName, "-n", nsName, "-o", "jsonpath={.spec.containers[0].image}")
 	require.NoError(t, err)
 	require.Equal(t, "ghcr.io/zarf-dev/images/alpine:3.21.3", podImage)
+
+	// Issue #5848: a namespace labeled zarf.dev/agent=ignore must not mutate pods
+	// in --agent-mutation-policy=labeled mode. This checks end-state behavior:
+	// ignored-namespace pods stay unmutated, and an explicit pod mutate label
+	// still overrides namespace ignore. Agent-down admission routing is not
+	// asserted here (environment/manual-dependent).
+	const ignoredNS = "ignored-ns"
+	const ignoredPod = "nginx-unmutated"
+	const forcedPod = "nginx-mutated"
+	t.Cleanup(func() {
+		_, _, err := e2e.Kubectl(t, "delete", "pod", ignoredPod, "-n", ignoredNS, "--force=true", "--grace-period=0", "--ignore-not-found")
+		require.NoError(t, err)
+		_, _, err = e2e.Kubectl(t, "delete", "pod", forcedPod, "-n", ignoredNS, "--force=true", "--grace-period=0", "--ignore-not-found")
+		require.NoError(t, err)
+		_, _, err = e2e.Kubectl(t, "delete", "namespace", ignoredNS, "--ignore-not-found")
+		require.NoError(t, err)
+	})
+
+	_, _, err = e2e.Kubectl(t, "create", "namespace", ignoredNS)
+	require.NoError(t, err)
+	_, _, err = e2e.Kubectl(t, "label", "namespace", ignoredNS, "zarf.dev/agent=ignore", "--overwrite")
+	require.NoError(t, err)
+
+	// Pod in ignored namespace with NO zarf.dev/agent label must not be mutated.
+	err = retry.Do(func() error {
+		_, _, err := e2e.Kubectl(t, "run", ignoredPod, "-n", ignoredNS,
+			"--image=nginx:1.27.0", "--restart=Never", "--", "sleep", "100")
+		return err
+	}, retry.Attempts(2))
+	require.NoError(t, err)
+
+	ignoredImage, _, err := e2e.Kubectl(t, "get", "pod", ignoredPod, "-n", ignoredNS, "-o", "jsonpath={.spec.containers[0].image}")
+	require.NoError(t, err)
+	require.Equal(t, "nginx:1.27.0", ignoredImage)
+
+	// Pod in same ignored namespace WITH zarf.dev/agent=mutate must be mutated
+	// (pod-level override preserved).
+	err = retry.Do(func() error {
+		_, _, err := e2e.Kubectl(t, "run", forcedPod, "-n", ignoredNS,
+			"--image=nginx:1.27.0", "--restart=Never",
+			"--labels=zarf.dev/agent=mutate", "--", "sleep", "100")
+		return err
+	}, retry.Attempts(2))
+	require.NoError(t, err)
+
+	forcedImage, _, err := e2e.Kubectl(t, "get", "pod", forcedPod, "-n", ignoredNS, "-o", "jsonpath={.spec.containers[0].image}")
+	require.NoError(t, err)
+	require.NotEqual(t, "nginx:1.27.0", forcedImage)
+	require.Contains(t, forcedImage, "/library/nginx:1.27.0-zarf-")
 }
