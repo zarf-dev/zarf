@@ -7,6 +7,12 @@
     {
       "matchManagers": ["gomod","npm","github-actions", "cargo"],
       "enabled": false
+    },
+    {
+      "matchManagers": ["github-actions"],
+      "matchDepTypes": ["uses-with"],
+      "matchPackageNames": ["goreleaser/goreleaser"],
+      "enabled": true
     }
   ],
   "platformAutomerge": true,
