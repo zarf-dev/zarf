@@ -238,9 +238,9 @@ Additionally, when Git repositories are pushed to the Zarf Git server their name
 The agent's mutation behavior is controlled by the `--agent-mutation-policy` flag on `zarf init`. It accepts two values:
 
 - **`all`** (default) — the agent mutates all applicable resources. To exclude a resource, add the label `zarf.dev/agent: ignore` to it or its namespace.
-- **`labeled`** — the agent only mutates resources (or resources in namespaces) labeled `zarf.dev/agent: mutate`. All namespaces deployed by Zarf are automatically labeled `zarf.dev/agent: mutate` unless they already carry a `zarf.dev/agent` label.
+- **`labeled`** — the agent only mutates resources (or resources in namespaces) labeled `zarf.dev/agent: mutate`. All namespaces deployed by Zarf are automatically labeled `zarf.dev/agent: mutate` unless they already carry a `zarf.dev/agent` label. In `labeled` mode, pods and resources in namespaces labeled `zarf.dev/agent: ignore` do not depend on the Zarf webhook unless the resource itself is explicitly labeled `zarf.dev/agent: mutate`.
 
-In both policies, a label on the resource always takes priority over a label on its namespace. A resource labeled `zarf.dev/agent: mutate` in a namespace labeled `zarf.dev/agent: ignore` will be mutated, and vice versa.
+In both policies, a label on the resource always takes priority over a label on its namespace. A resource labeled `zarf.dev/agent: mutate` in a namespace labeled `zarf.dev/agent: ignore` will be mutated, and vice versa. Namespaces labeled `zarf.dev/agent: ignore` are excluded from admission routing; explicitly mutate-labeled resources in those ignored namespaces are still routed so the override works.
 
 Argo CD or Flux resources can be excluded from mutation as a group with the `agent.mutationExclusions` value. The value accepts a YAML list containing:
 
