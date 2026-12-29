@@ -15,7 +15,7 @@ import (
 	"go.opentelemetry.io/otel/log"
 	"go.opentelemetry.io/otel/log/embedded"
 	"go.opentelemetry.io/otel/sdk/instrumentation"
-	semconv "go.opentelemetry.io/otel/semconv/v1.43.0"
+	semconv "go.opentelemetry.io/otel/semconv/v1.45.0"
 	"go.opentelemetry.io/otel/trace"
 )
 
@@ -26,7 +26,7 @@ const (
 	exceptionMessageKey = semconv.ExceptionMessageKey
 )
 
-// Compile-time check logger implements log.Logger.
+// This is a compile-time check that logger implements log.Logger.
 var _ log.Logger = (*logger)(nil)
 
 type logger struct {
@@ -95,13 +95,15 @@ func (l *logger) recordCreated(ctx context.Context) {
 }
 
 // Enabled returns true if at least one Processor held by the LoggerProvider
-// that created the logger will process for the provided context and param.
+// that created the logger will process a record for the provided context and
+// param.
 //
-// Enabled returns false after the LoggerProvider that created l starts shutdown.
+// Enabled returns false after the LoggerProvider that created l starts shutting
+// down.
 //
-// If it is not possible to definitively determine the record will be
+// If it is not possible to definitively determine whether the record will be
 // processed, true will be returned by default. A value of false will only be
-// returned if it can be positively verified that no Processor will process.
+// returned if it can be positively verified that no Processor will process it.
 func (l *logger) Enabled(ctx context.Context, param log.EnabledParameters) bool {
 	p := EnabledParameters{
 		InstrumentationScope: l.instrumentationScope,
@@ -142,6 +144,7 @@ func (l *logger) newRecord(ctx context.Context, r log.Record) Record {
 		resource:                  l.provider.resource,
 		scope:                     &l.instrumentationScope,
 		attributeValueLengthLimit: l.provider.attributeValueLengthLimit,
+		attributeValueDepthLimit:  l.provider.attrValueDepthLimit(),
 		attributeCountLimit:       l.provider.attributeCountLimit,
 		allowDupKeys:              l.provider.allowDupKeys,
 	}
@@ -173,7 +176,7 @@ func (l *logger) newRecord(ctx context.Context, r log.Record) Record {
 	if err := r.Err(); err != nil && (!hasExceptionMessage || !hasExceptionType) {
 		// Derive missing exception attributes by default, as required by the
 		// Logs SDK specification. Attribute limits may constrain generation,
-		// so stop once there is no capacity for another attribute.
+		// but attributes omitted due to those limits are still counted.
 		var attrs [2]attribute.KeyValue
 		n := 0
 
@@ -187,6 +190,13 @@ func (l *logger) newRecord(ctx context.Context, r log.Record) Record {
 		if !hasExceptionMessage {
 			if msg := err.Error(); msg != "" {
 				if hasLimit && remaining <= n {
+					dropped := 1
+					if !hasExceptionType {
+						// Every non-nil error has a concrete type, so avoid
+						// resolving it when it cannot be retained.
+						dropped++
+					}
+					newRecord.addDropped(dropped)
 					goto flush
 				}
 				attrs[n] = exceptionMessageKey.String(msg)
@@ -194,10 +204,11 @@ func (l *logger) newRecord(ctx context.Context, r log.Record) Record {
 			}
 		}
 		if !hasExceptionType {
+			if hasLimit && remaining <= n {
+				newRecord.addDropped(1)
+				goto flush
+			}
 			if errType := errorType(err); errType != "" {
-				if hasLimit && remaining <= n {
-					goto flush
-				}
 				attrs[n] = exceptionTypeKey.String(errType)
 				n++
 			}
@@ -219,7 +230,7 @@ func errorType(err error) string {
 		}
 	}
 
-	t := reflect.TypeOf(unwrapFmtWrapped(err))
+	t := reflect.TypeOf(unwrapError(err))
 	if t == nil {
 		return ""
 	}
@@ -239,15 +250,30 @@ func errorType(err error) string {
 	return t.String()
 }
 
-var fmtWrapErrorType = reflect.TypeOf(fmt.Errorf("wrapped: %w", errors.New("err")))
+var (
+	fmtWrapErrorType = reflect.TypeOf(fmt.Errorf("wrapped: %w", errors.New("err")))
+	errorsJoinType   = reflect.TypeOf(errors.Join(errors.New("err")))
+)
 
-func unwrapFmtWrapped(err error) error {
-	for reflect.TypeOf(err) == fmtWrapErrorType {
-		u := errors.Unwrap(err)
-		if u == nil {
-			return err // When the wrapped error is nil, use the concrete type of the wrapper.
+func unwrapError(err error) error {
+	for {
+		switch reflect.TypeOf(err) {
+		case fmtWrapErrorType:
+			u := errors.Unwrap(err)
+			if u == nil {
+				return err // When the wrapped error is nil, use the concrete type of the wrapper.
+			}
+			err = u
+		case errorsJoinType:
+			if u, ok := err.(interface{ Unwrap() []error }); ok {
+				if errs := u.Unwrap(); len(errs) == 1 && errs[0] != nil {
+					err = errs[0]
+					continue
+				}
+			}
+			return err
+		default:
+			return err
 		}
-		err = u
 	}
-	return err
 }
