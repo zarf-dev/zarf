@@ -217,6 +217,32 @@ func PackageChartFromGit(ctx context.Context, chart api.Chart, paths layout.Char
 	return PackageChartFromLocalFiles(ctx, chart, paths, cachePath, remoteOptions)
 }
 
+// findRepoEntry returns the Helm repo entry to use for repoURL, or nil if there is none.
+// Helm stores a repo URL as it was typed but downloads the same index with or without
+// a trailing slash, so entries are matched by the URL of their index. An entry with the
+// exact URL takes precedence.
+func findRepoEntry(entries []*repov1.Entry, repoURL string) *repov1.Entry {
+	indexURL, err := repov1.ResolveReferenceURL(repoURL, "index.yaml")
+	if err != nil {
+		return nil
+	}
+	var exact, sameIndex *repov1.Entry
+	for _, entry := range entries {
+		if entry.URL == repoURL {
+			exact = entry
+			continue
+		}
+		entryIndexURL, err := repov1.ResolveReferenceURL(entry.URL, "index.yaml")
+		if err == nil && entryIndexURL == indexURL {
+			sameIndex = entry
+		}
+	}
+	if exact != nil {
+		return exact
+	}
+	return sameIndex
+}
+
 // DownloadPublishedChart loads a specific chart version from a remote repo.
 func DownloadPublishedChart(ctx context.Context, chart api.Chart, paths layout.ChartPaths, cachePath string, remoteOptions types.RemoteOptions) error {
 	l := logger.From(ctx)
@@ -267,11 +293,9 @@ func DownloadPublishedChart(ctx context.Context, chart api.Chart, paths layout.C
 		if repoFile != nil {
 			// TODO: @AustinAbro321 Currently this selects the last repo with the same url
 			// We should introduce a new field in zarf to allow users to specify the local repo they want
-			for _, repo := range repoFile.Repositories {
-				if repo.URL == chart.SourceURL() {
-					username = repo.Username
-					password = repo.Password
-				}
+			if repo := findRepoEntry(repoFile.Repositories, chart.SourceURL()); repo != nil {
+				username = repo.Username
+				password = repo.Password
 			}
 		}
 

@@ -17,6 +17,7 @@ import (
 	chartv2 "helm.sh/helm/v4/pkg/chart/v2"
 	chartutil "helm.sh/helm/v4/pkg/chart/v2/util"
 	"helm.sh/helm/v4/pkg/registry"
+	repov1 "helm.sh/helm/v4/pkg/repo/v1"
 
 	"github.com/zarf-dev/zarf/src/api"
 	"github.com/zarf-dev/zarf/src/pkg/packager/layout"
@@ -83,6 +84,168 @@ entries:
 	downloaded, err := os.ReadFile(paths.Archive(chart.Name, chart.LegacyVersion))
 	require.NoError(t, err)
 	require.Equal(t, chartData, downloaded)
+}
+
+// TestDownloadPublishedChart_privateRepo covers a repository that requires the
+// credentials from the Helm repo config, which must be found even if only one of
+// the two URLs has a trailing slash.
+func TestDownloadPublishedChart_privateRepo(t *testing.T) {
+	ch := &chartv2.Chart{Metadata: &chartv2.Metadata{
+		APIVersion: chartv2.APIVersionV1,
+		Name:       "simple-chart",
+		Version:    "1.0.0",
+	}}
+	tgzPath, err := chartutil.Save(ch, t.TempDir())
+	require.NoError(t, err)
+	chartData, err := os.ReadFile(tgzPath)
+	require.NoError(t, err)
+
+	index := `apiVersion: v1
+entries:
+  simple-chart:
+  - apiVersion: v2
+    name: simple-chart
+    version: 1.0.0
+    urls:
+    - simple-chart-1.0.0.tgz
+`
+	mux := http.NewServeMux()
+	mux.HandleFunc("/charts/index.yaml", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte(index)) //nolint:errcheck
+	})
+	mux.HandleFunc("/charts/simple-chart-1.0.0.tgz", func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write(chartData) //nolint:errcheck
+	})
+	repoSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		username, password, ok := r.BasicAuth()
+		if !ok || username != "user" || password != "pass" {
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		mux.ServeHTTP(w, r)
+	}))
+	defer repoSrv.Close()
+	repoURL := repoSrv.URL + "/charts"
+
+	tests := []struct {
+		name          string
+		configuredURL string
+		chartURL      string
+	}{
+		{name: "same url", configuredURL: repoURL, chartURL: repoURL},
+		{name: "trailing slash in the chart url", configuredURL: repoURL, chartURL: repoURL + "/"},
+		{name: "trailing slash in the configured url", configuredURL: repoURL + "/", chartURL: repoURL},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			ctx := testutil.TestContext(t)
+			repoFile := repov1.NewFile()
+			repoFile.Add(&repov1.Entry{Name: "private", URL: tt.configuredURL, Username: "user", Password: "pass"})
+			repoConfig := filepath.Join(t.TempDir(), "repositories.yaml")
+			require.NoError(t, repoFile.WriteFile(repoConfig, 0o600))
+			t.Setenv("HELM_REPOSITORY_CONFIG", repoConfig)
+
+			chart := api.Chart{
+				Name:           "simple-chart",
+				LegacyVersion:  "1.0.0",
+				HelmRepository: &api.HelmRepositorySource{URL: tt.chartURL, Version: "1.0.0"},
+			}
+			paths := layout.ChartPaths{ChartsDir: t.TempDir(), ValuesDir: t.TempDir()}
+			err := PackageChart(ctx, chart, paths, t.TempDir(), types.RemoteOptions{})
+			require.NoError(t, err)
+			downloaded, err := os.ReadFile(paths.Archive(chart.Name, chart.LegacyVersion))
+			require.NoError(t, err)
+			require.Equal(t, chartData, downloaded)
+		})
+	}
+}
+
+func TestFindRepoEntry(t *testing.T) {
+	t.Parallel()
+
+	const gitlabURL = "https://gitlab.example.com/api/v4/projects/group%2Fproject/packages/helm/stable"
+	tests := []struct {
+		name           string
+		configuredURLs []string
+		repoURL        string
+		// expected is the index of the entry in configuredURLs, or -1 for none
+		expected int
+	}{
+		{
+			name:           "same url",
+			configuredURLs: []string{"https://example.com/other", "https://example.com/charts"},
+			repoURL:        "https://example.com/charts",
+			expected:       1,
+		},
+		{
+			name:           "trailing slash in the chart url",
+			configuredURLs: []string{"https://example.com/charts"},
+			repoURL:        "https://example.com/charts/",
+			expected:       0,
+		},
+		{
+			name:           "trailing slash in the configured url",
+			configuredURLs: []string{"https://example.com/"},
+			repoURL:        "https://example.com",
+			expected:       0,
+		},
+		{
+			name:           "trailing slash after an encoded path",
+			configuredURLs: []string{gitlabURL},
+			repoURL:        gitlabURL + "/",
+			expected:       0,
+		},
+		{
+			name:           "exact url takes precedence",
+			configuredURLs: []string{"https://example.com/charts", "https://example.com/charts/"},
+			repoURL:        "https://example.com/charts",
+			expected:       0,
+		},
+		{
+			name:           "last entry with the same url is used",
+			configuredURLs: []string{"https://example.com/charts", "https://example.com/charts"},
+			repoURL:        "https://example.com/charts",
+			expected:       1,
+		},
+		{
+			name:           "invalid configured url is skipped",
+			configuredURLs: []string{"https://example.com/charts", "https://example.com/%zz"},
+			repoURL:        "https://example.com/charts/",
+			expected:       0,
+		},
+		{
+			name: "different repositories",
+			configuredURLs: []string{
+				"http://example.com/charts",
+				"https://example.com:8443/charts",
+				"https://charts.example.com/charts",
+				"https://example.com/charts/stable",
+				"https://example.com",
+			},
+			repoURL:  "https://example.com/charts/",
+			expected: -1,
+		},
+		{
+			name:     "no repositories",
+			repoURL:  "https://example.com/charts",
+			expected: -1,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var entries []*repov1.Entry
+			for _, url := range tt.configuredURLs {
+				entries = append(entries, &repov1.Entry{URL: url})
+			}
+			entry := findRepoEntry(entries, tt.repoURL)
+			if tt.expected == -1 {
+				require.Nil(t, entry)
+				return
+			}
+			require.Same(t, entries[tt.expected], entry)
+		})
+	}
 }
 
 func TestDownloadPublishedChartFromOCI(t *testing.T) {
